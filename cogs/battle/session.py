@@ -1563,12 +1563,11 @@ class BattleSession:
                 other_key = k2 if key == k1 else k1
                 other_move = m2 if key == k1 else m1
                 was_attacked = (other_move in (MOVE_ATTACK, MOVE_SPECIAL)) or (am.committed_damage.get(key, 0) > 0)
-                if requiem.active(self, key, 'whip'):
-                    was_attacked = False
                 round_log.extend(sm.apply_stamina_action(
                     key, self.hp, self.type_mods.get(key),
                     attacked=was_attacked,
-                    max_hp=self.max_hp_per_player[key], gimmicks=self.type_gimmicks))
+                    max_hp=self.max_hp_per_player[key], gimmicks=self.type_gimmicks,
+                    no_hp_heal=requiem.active(self, key, 'whip')))
                 _, recovery, _ = self.type_gimmicks.recovery(key, sm._sta_stat(key))
                 round_log.extend(
                     self.stability_manager.apply_stamina_recovery(

@@ -177,6 +177,12 @@ class AttackManager:
         dmg_dealt, dmg_taken, matchup, is_crit = calc_damage(
             mmove, mstats, ostats, mblade, omove
         )
+        if mmove == MOVE_ATTACK and omove == MOVE_DEFENSE and requiem.unguarded(self.session, okey):
+            # Requiem Whip removes Defense's Attack guard reduction and counter.
+            dmg_dealt, _, _, _ = calc_damage(
+                MOVE_ATTACK, mstats, ostats, mblade, MOVE_ATTACK)
+            dmg_taken = 0
+            matchup = "win"
         guard_broken = getattr(self.session, "_guard_broken_this_round", set())
         if mmove == MOVE_ATTACK and omove == MOVE_DEFENSE and okey in guard_broken:
             from .combat_rules import base_damage
@@ -204,10 +210,17 @@ class AttackManager:
             dmg_dealt = 0
             dmg_taken = 0
         if whip_strike:
-            # Damage uses Attack's power/math; owner triggers and all original
-            # guard/recovery/cost effects still see the chosen button.
+            # Damage uses Attack's power/math; owner triggers and stamina/gauge
+            # costs still see the chosen button. Defense under Whip drops its
+            # Attack guard reduction and counter.
+            target_move = (
+                MOVE_ATTACK if omove == MOVE_DEFENSE and requiem.unguarded(self.session, okey)
+                else omove
+            )
             dmg_dealt, dmg_taken, _, _ = calc_damage(
-                MOVE_ATTACK, mstats, ostats, mblade, omove)
+                MOVE_ATTACK, mstats, ostats, mblade, target_move)
+            if target_move != omove:
+                dmg_taken = 0
             logs.append(f"⚔️ **Requiem Whip** — {mmove.title()} also delivers an Attack strike!")
         if mmove == MOVE_ATTACK:
             dmg_dealt = self.session.ability.dranzer.attack_bonus(mkey, dmg_dealt)
@@ -351,9 +364,6 @@ class AttackManager:
                         f"+**{bonus_dmg} bonus true damage**!"
                     )
                     break  # Only one KO bonus per hit
-
-        # ── Enhanced stamina steal vs Stamina-type (Vanish Fafnir) ───────────
-        logs = self._apply_extra_stamina_steal(mkey, okey, mmove, mblade, oblade, logs)
 
         # ── Gauge generation ──────────────────────────────────────────────────
         self._update_gauge(mkey, okey, mmove, dmg_dealt)
@@ -597,7 +607,7 @@ class AttackManager:
                 if dmg > 0:
                     out.append(f"Its Whip strike dealt **{dmg}** damage!")
             elif move == MOVE_DEFENSE and requiem.button_attack(self.session, key, move):
-                out.append(f"It held its guard and its Whip strike dealt **{dmg}** damage!")
+                out.append(f"It dropped its guard and its Whip strike dealt **{dmg}** damage!")
             elif move == MOVE_DEFENSE and dmg <= 0:
                 out.append("Its guard was outmaneuvered!" if matchup in ("lose", "lose_grind")
                            else "It held its guard!")
@@ -1153,38 +1163,6 @@ class AttackManager:
         name = self.session.blades.get(mkey, {}).get("name", "the attacker")
         return [f"  🔃 **Type Edge (Defense)** — **{back}** of that came "
                 f"straight back at {name}!"]
-
-    def _apply_extra_stamina_steal(
-        self,
-        mkey:   str,
-        okey:   str,
-        mmove:  str,
-        mblade: dict,
-        oblade: dict,
-        logs:   list[str],
-    ) -> list[str]:
-        """Apply enhanced stamina steal vs Stamina-type opponents (Vanish Fafnir)."""
-        if mmove not in (MOVE_ATTACK, MOVE_DEFENSE):
-            return logs
-
-        # Check if opponent is stamina type and attacker has enhanced steal
-        otype = str(oblade.get("type", "")).lower()
-        if "stamina" not in otype:
-            return logs
-
-        for ab in self.session.ability._get_abilities(mblade):
-            extra_steal = ab.get("enhanced_stamina_steal_vs_stamina_type", 0)
-            if extra_steal:
-                sta = self.session.stamina_manager.stamina
-                sta[mkey] = min(15, sta.get(mkey, 0) + extra_steal)
-                sta[okey] = max(0, sta.get(okey, 0) - extra_steal)
-                logs.append(
-                    f"  🌀 **{ab.get('name', 'Enhanced Steal')}** — "
-                    f"{mblade['name']} drains **{extra_steal} extra Stamina** from "
-                    f"Stamina-type {oblade['name']}!"
-                )
-                break
-        return logs
 
     def _update_gauge(
         self,

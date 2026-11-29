@@ -135,12 +135,27 @@ class RequiemSpecials(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(s.last_moves[key], move)
                         incoming[move] = s.attack_manager.committed_damage[enemy]
                         if move == 'defense':
-                            self.assertGreater(enemy_hp - s.hp[enemy],
-                                               s.attack_manager.committed_damage[key])
+                            # Under Requiem Whip, Defense no longer counters incoming Attacks.
+                            self.assertEqual(enemy_hp - s.hp[enemy],
+                                             s.attack_manager.committed_damage[key])
                         if move == 'stamina':
-                            self.assertGreater(s.hp[key], 5000 - incoming[move] + 8)
+                            # Under Requiem Whip, Stamina recovers Battle Stamina without healing HP
+                            # (only the +8 HP passive Requiem Spirit regen remains).
+                            self.assertEqual(s.hp[key], 5000 - incoming[move] + 8)
                             self.assertGreater(s.stamina_manager.stamina[key], 5)
-                self.assertLess(incoming['defense'], incoming['stamina'])
+                # Under Requiem Whip, Defense no longer reduces incoming Attack damage
+                # (matches unguarded Attack-vs-Attack damage instead of 0.5x guarded Defense).
+                s_guard, k_g, e_g = self.session(reverse=reverse, level=level)
+                s_guard.hp[k_g] = 5000
+                await self.turn(s_guard, k_g, e_g, 'defense', 'attack')
+                guarded_incoming = s_guard.attack_manager.committed_damage[e_g]
+                self.assertGreater(incoming['defense'], guarded_incoming)
+
+                s_neutral, k_n, e_n = self.session(reverse=reverse, level=level)
+                s_neutral.hp[k_n] = 5000
+                await self.turn(s_neutral, k_n, e_n, 'attack', 'attack')
+                neutral_incoming = s_neutral.attack_manager.committed_damage[e_n]
+                self.assertEqual(incoming['defense'], neutral_incoming)
 
     async def test_whip_keeps_selected_button_triggers_without_attack_trigger_replay(self):
         for move, trigger in (('defense', 'on_defense_win'), ('stamina', 'on_stamina_loss')):
@@ -214,18 +229,16 @@ class RequiemSpecials(unittest.IsolatedAsyncioTestCase):
                                     self.assertGreater(damage, 0)
                             self.assertEqual(gains[1] - gains[0], damage)
 
-    async def test_both_whip_defense_strikes_keep_both_guard_counters(self):
+    async def test_both_whip_defense_strikes_drop_guard_and_counter(self):
         s, key, enemy = self.session()
         s.blades[enemy] = copy.deepcopy(s.blades[key])
         s.ability._compiled.clear()
         await self.turn(s, key, enemy, 'special', 'special')
         s.hp[key] = s.hp[enemy] = 8000
         await self.turn(s, key, enemy, 'defense', 'defense')
-        from cogs.battle.damage_rules import _counter_hit
         for defender, attacker in ((key, enemy), (enemy, key)):
-            counter = _counter_hit(0, effective_stats(s, defender)['defense'])
             self.assertEqual(s.hp[defender],
-                8008 - s.attack_manager.committed_damage[attacker] - counter)
+                8008 - s.attack_manager.committed_damage[attacker])
 
 
 if __name__ == '__main__':

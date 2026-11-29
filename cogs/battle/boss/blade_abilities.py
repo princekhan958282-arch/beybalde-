@@ -55,7 +55,7 @@ UNSUPPORTED = {
 
 PASSIVE_TRIGGERS = {"passive"}
 LOW_HP_TRIGGERS  = {"on_low_hp"}
-HIT_TRIGGERS     = {"on_attack_win", "on_attack_hit", "on_hit", "on_special",
+HIT_TRIGGERS     = {"on_attack_win", "on_attack_hit", "on_attack_land", "on_hit", "on_special",
                     "on_defense_win", "on_stamina_win"}
 DAMAGE_TRIGGERS  = {"on_take_damage"}
 

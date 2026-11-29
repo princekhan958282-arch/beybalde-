@@ -137,6 +137,60 @@ class BloodyLonginusTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(t["damage"][a], 150)
         self.assertEqual(s.ability.guaranteed_crit_turns.get(a, 0), 4)
 
+    async def test_bloody_squall_stacks_and_crits_fifth_hit_across_mirrors_and_defense(self):
+        # Attack vs Attack mirrors and Attack vs Defense both trigger on_attack_hit
+        s, a, e = await session("Bloody Longinus", "Victory Valkyrie", level=1)
+        s.hp[a] = s.max_hp_per_player[a] = 5000
+        s.hp[e] = s.max_hp_per_player[e] = 5000
+
+        # Hits 1-2: Attack vs Attack (mirror)
+        for expected_stack in (1, 2):
+            await round_trace(s, a, e, "attack", "attack", roll=0.99)
+            self.assertEqual(s.ability.counters[a, "squall"], expected_stack)
+            self.assertEqual(s.ability.counters[a, "squall_cycle"], expected_stack)
+
+        # Hits 3-4: Attack vs Defense (lose, still lands damage)
+        for expected_stack in (3, 4):
+            t_def = await round_trace(s, a, e, "attack", "defense", roll=0.99)
+            self.assertGreater(t_def["damage"][a], 0)
+            self.assertEqual(s.ability.counters[a, "squall"], expected_stack)
+
+        # Shielded hit must NOT spend/reset stacks on the 5th swing
+        s.status.add_shield(e, 100000)
+        t_shield = await round_trace(s, a, e, "attack", "charge", roll=0.99)
+        self.assertEqual(t_shield["damage"][a], 0)
+        self.assertEqual(s.ability.counters[a, "squall"], 4)
+        self.assertEqual(s.ability.counters[a, "squall_cycle"], 4)
+        s.status.shield_hp.pop(e, None)
+
+        # Hit 5 (Attack mirror): triggers FOUR-DRAGON UPPER +50% AND x2 crit on Hit 5 itself
+        t5 = await round_trace(s, a, e, "attack", "attack", roll=0.99)
+        self.assertIn("FOUR-DRAGON UPPER (5th Hit)", t5["logs"])
+        self.assertGreater(t5["damage"][a], 180)
+        self.assertEqual(s.ability.counters[a, "squall"], 0)
+        self.assertEqual(s.ability.counters[a, "squall_cycle"], 0)
+        self.assertEqual(s.ability.guaranteed_crit_turns.get(a, 0), 0)
+
+    async def test_on_attack_land_alias_matches_on_attack_hit(self):
+        s, a, e = await session("Bloody Longinus", "Victory Valkyrie", level=1)
+        s.hp[a] = s.max_hp_per_player[a] = 5000
+        s.hp[e] = s.max_hp_per_player[e] = 5000
+        alias_rule = {
+            "name": "Alias Test",
+            "trigger": "on_attack_land",
+            "rules": [{"when": "on_attack_land", "do": [{"op": "add_counter", "name": "landed_alias", "amount": 1}]}],
+        }
+        s.blades[a]["ability"] = alias_rule
+        s.blades[a]["abilities"] = [alias_rule]
+        s.ability._compiled.clear()
+
+        await round_trace(s, a, e, "attack", "attack", roll=0.99)
+        self.assertEqual(s.ability.counters.get((a, "landed_alias")), 1)
+
+        s.status.add_shield(e, 100000)
+        await round_trace(s, a, e, "attack", "charge", roll=0.99)
+        self.assertEqual(s.ability.counters.get((a, "landed_alias")), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

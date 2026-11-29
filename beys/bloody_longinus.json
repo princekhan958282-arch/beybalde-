@@ -15,8 +15,8 @@
   },
   "ability": {
     "name": "Bloody Squall",
-    "trigger": "on_attack_win",
-    "description": "Each Attack win builds a Bloody Squall stack (+14 ATK, max 4) with a 40% chance to deal +50% ATK bonus damage, while dealing 40% of damage dealt as self-recoil. At 4 stacks, the 5th hit deals 150% damage with a guaranteed crit and resets the cycle — or all 4 stacks can be consumed in Dragon Scream for 200 base damage, +100% bonus damage, a critical hit, and 50% defense ignore. VS Left-Spin: gains +0.3 extra stamina drain, +15 Stamina, +8 Defense, and -7 recoil.",
+    "trigger": "on_attack_hit",
+    "description": "Each landed Attack builds a Bloody Squall stack (+14 ATK, max 4) with a 40% chance to deal +50% ATK bonus damage, while dealing 40% of damage dealt as self-recoil. At 4 stacks, the 5th landed hit deals 150% damage with a guaranteed crit and resets the cycle — or all 4 stacks can be consumed in Dragon Scream for 200 base damage, +100% bonus damage, a critical hit, and 50% defense ignore. VS Left-Spin: gains +0.3 extra stamina drain, +15 Stamina, +8 Defense, and -7 recoil.",
     "rules": [
       {
         "when": "setup",
@@ -51,7 +51,7 @@
         "_name": "Bloody Squall"
       },
       {
-        "when": "on_attack_win",
+        "when": "on_attack_hit",
         "do": [
           {
             "op": "add_counter",
@@ -63,7 +63,7 @@
         "_name": "Bloody Squall"
       },
       {
-        "when": "on_attack_win",
+        "when": "on_attack_hit",
         "if": [
           {
             "cond": "counter_below",
@@ -83,7 +83,7 @@
         "_name": "Bloody Squall"
       },
       {
-        "when": "on_attack_win",
+        "when": "on_attack_hit",
         "chance": 0.4,
         "if": [
           {
@@ -103,7 +103,7 @@
         "_name": "Bloody Squall"
       },
       {
-        "when": "on_attack_win",
+        "when": "on_attack_hit",
         "if": [
           {
             "cond": "counter_at_least",
@@ -214,8 +214,8 @@
   "abilities": [
     {
       "name": "Bloody Squall",
-      "trigger": "on_attack_win",
-      "description": "Each Attack win builds a Bloody Squall stack (+14 ATK, max 4) with a 40% chance to deal +50% ATK bonus damage, while dealing 40% of damage dealt as self-recoil. At 4 stacks, the 5th hit deals 150% damage with a guaranteed crit and resets the cycle — or all 4 stacks can be consumed in Dragon Scream for 200 base damage, +100% bonus damage, a critical hit, and 50% defense ignore. VS Left-Spin: gains +0.3 extra stamina drain, +15 Stamina, +8 Defense, and -7 recoil.",
+      "trigger": "on_attack_hit",
+      "description": "Each landed Attack builds a Bloody Squall stack (+14 ATK, max 4) with a 40% chance to deal +50% ATK bonus damage, while dealing 40% of damage dealt as self-recoil. At 4 stacks, the 5th landed hit deals 150% damage with a guaranteed crit and resets the cycle — or all 4 stacks can be consumed in Dragon Scream for 200 base damage, +100% bonus damage, a critical hit, and 50% defense ignore. VS Left-Spin: gains +0.3 extra stamina drain, +15 Stamina, +8 Defense, and -7 recoil.",
       "rules": [
         {
           "when": "setup",
@@ -250,7 +250,7 @@
           "_name": "Bloody Squall"
         },
         {
-          "when": "on_attack_win",
+          "when": "on_attack_hit",
           "do": [
             {
               "op": "add_counter",
@@ -262,7 +262,7 @@
           "_name": "Bloody Squall"
         },
         {
-          "when": "on_attack_win",
+          "when": "on_attack_hit",
           "if": [
             {
               "cond": "counter_below",
@@ -282,7 +282,7 @@
           "_name": "Bloody Squall"
         },
         {
-          "when": "on_attack_win",
+          "when": "on_attack_hit",
           "chance": 0.4,
           "if": [
             {
@@ -302,7 +302,7 @@
           "_name": "Bloody Squall"
         },
         {
-          "when": "on_attack_win",
+          "when": "on_attack_hit",
           "if": [
             {
               "cond": "counter_at_least",
