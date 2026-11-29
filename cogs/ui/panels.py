@@ -31,7 +31,7 @@ no error anywhere.
 from __future__ import annotations
 
 import logging
-from typing import Optional
+from typing import Literal, Optional
 
 import discord
 from discord import app_commands
@@ -64,6 +64,8 @@ class PlayerSpec(K.PrefixSpec):
     ACTIONS = (
         A("profile", "Profile", "your full profile card", "🪪",
           invoke="profile", needs=("user",), binds={"member": "user"}),
+        A("deck", "Rival Deck", "your 3-slot Beyblade team", "🌀",
+          invoke="deck", needs=("user",), binds={"member": "user"}),
         A("inventory", "Inventory", "every blade you own", "🎒",
           invoke="inventory", needs=("user",), binds={"member": "user"}),
         A("balance", "Balance", "your Beycoin wallet", "🪙", invoke="bal"),
@@ -377,11 +379,14 @@ class PanelCommands(commands.Cog, name="Panels"):
 
     @app_commands.command(name="rank",
                           description="Challenge a player to a ranked match")
-    @app_commands.describe(player="Player to challenge in ranked")
+    @app_commands.describe(player="Player to challenge in ranked",
+                           format="1v1 (pick 1 Bey) or 3v3 Rival (use all 3 Deck slots)")
     async def rank(self, interaction: discord.Interaction,
-                   player: discord.Member) -> None:
+                   player: discord.Member,
+                   format: Literal["1v1", "3v3"] = "1v1") -> None:
         """Start the existing ranked battle flow through a short slash command."""
-        await self._run(interaction, "battle",
+        cmd = "rivalbattle" if format == "3v3" else "battle"
+        await self._run(interaction, cmd,
                         opponent=player, mode="ranked")
 
 

@@ -623,7 +623,9 @@ class CustomBeyCog(commands.Cog):
             def equip(prof):
                 current=prof.get("custom_bey")
                 if not isinstance(current,dict): raise CustomBeyError("Your Custom Bey no longer exists.")
-                prof["active_copy"]=None; prof["active_custom_bey"]=True; prof["active_beyblade"]=current["name"]
+                prof["active_copy"]=None; prof["active_custom_bey"]=True; prof["active_beyblade"]=current["name"]; prof["active_bey_instance"]=None
+                from utils.bey_deck import sync_slot1_from_legacy
+                sync_slot1_from_legacy(prof)
             try: await mutate_user(interaction.user.id,equip)
             except CustomBeyError as exc: return await interaction.response.send_message(f"❌ {exc}",ephemeral=True)
             return await interaction.response.send_message(f"✅ **{blade['name']}** is now equipped.",ephemeral=True)
@@ -636,6 +638,13 @@ class CustomBeyCog(commands.Cog):
                 except ValueError: pass
                 prof["inventory"]=inv
                 if prof.get("active_custom_bey"): prof["active_custom_bey"]=False; prof["active_beyblade"]=None
+                from utils.bey_deck import reconcile_deck
+                deck=prof.get("equipped_deck")
+                if isinstance(deck,list):
+                    for i,s in enumerate(deck):
+                        if isinstance(s,dict) and (s.get("kind")=="custom" or str(s.get("name","")).casefold()==str(name or "").casefold()):
+                            deck[i]=None
+                    reconcile_deck(prof)
                 progress=prof.get("bey_progress")
                 if isinstance(progress,dict): progress.pop(name,None)
                 return name

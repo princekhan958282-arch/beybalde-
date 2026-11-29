@@ -62,8 +62,13 @@ def stored_used(profile: dict) -> int:
     p = profile or {}
     inv = p.get("inventory") or []
     listings = p.get("marketplace_listings") or []
-    # If a bey is active/equipped, count it outside storage cap
-    active_bey = 1 if (p.get("active_beyblade") or p.get("active_bey_instance")) and len(inv) > 0 else 0
+    # Equipped inventory copies sit outside storage cap so full bags don't block decks.
+    deck = p.get("equipped_deck")
+    if isinstance(deck, list):
+        equipped_inst = sum(1 for s in deck if isinstance(s, dict) and s.get("kind") == "instance")
+        active_bey = min(len(inv), max(equipped_inst, 1 if (p.get("active_beyblade") or p.get("active_bey_instance")) and len(inv) > 0 else 0))
+    else:
+        active_bey = 1 if (p.get("active_beyblade") or p.get("active_bey_instance")) and len(inv) > 0 else 0
     return max(0, len(inv) - active_bey) + len(listings)
 
 

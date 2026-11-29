@@ -142,6 +142,7 @@ COGS = [
     "cogs.extras.quests",
     "cogs.extras.raid",
     "cogs.extras.trade",
+    "cogs.ui.deck_ui",
     "cogs.ui.inventory_ui",
     "cogs.casino.casino_hub",
     "cogs.casino.casino_premium",

@@ -420,6 +420,13 @@ async def remove_copy(user_id: int, copy_id: str) -> Optional[dict]:
             if str(profile.get("active_copy") or "").lower() == str(copy_id).lower():
                 profile["active_copy"] = None
                 profile["active_beyblade"] = None
+            from utils.bey_deck import reconcile_deck
+            deck = profile.get("equipped_deck")
+            if isinstance(deck, list):
+                for idx, slot in enumerate(deck):
+                    if isinstance(slot, dict) and slot.get("kind") == "copy" and str(slot.get("id", "")).lower() == str(copy_id).lower():
+                        deck[idx] = None
+            reconcile_deck(profile)
             await update_user(user_id, profile)
             return gone
     return None
@@ -444,6 +451,10 @@ async def equip(user_id: int, copy_id: str) -> Optional[dict]:
         if str(c.get("id", "")).lower() == str(copy_id).lower():
             profile["active_copy"] = c["id"]
             profile["active_beyblade"] = c["name"]
+            profile["active_custom_bey"] = False
+            profile["active_bey_instance"] = None
+            from utils.bey_deck import sync_slot1_from_legacy
+            sync_slot1_from_legacy(profile)
             await update_user(user_id, profile)
             return c
     return None
@@ -455,6 +466,11 @@ async def unequip(user_id: int) -> None:
     if profile.get("active_copy"):
         profile["active_copy"] = None
         profile["active_beyblade"] = None
+        from utils.bey_deck import clear_deck_slot
+        try:
+            clear_deck_slot(profile, 0, allow_primary=True)
+        except Exception:
+            pass
         await update_user(user_id, profile)
 
 

@@ -164,18 +164,26 @@ class InventoryView(discord.ui.View):
         # to `blade`; it is read for display and handed to the info card,
         # which also only reads.
         from utils.bey_components import reconcile, assemble
+        from utils.bey_deck import is_equipped_in_deck
         reconcile(prof)
         for slot, nm in enumerate(prof.get("inventory", [])):
             name  = nm.get("name") if isinstance(nm, dict) else nm
-            blade = (custom if custom and str(name).lower() == str(custom.get("name", "")).lower()
-                     else beyblade_ref(str(name))) or {}
+            is_custom = bool(custom and str(name).lower() == str(custom.get("name", "")).lower())
+            blade = (custom if is_custom else beyblade_ref(str(name))) or {}
             instance = prof["bey_instances"][slot]
             display_blade = blade
             if "main_frame" in blade:
                 display_blade, _ = assemble(dict(prof, active_bey_instance=instance["instance_id"], active_beyblade=str(name)), blade)
+            dslot = is_equipped_in_deck(
+                prof,
+                instance_id=None if is_custom else instance["instance_id"],
+                name=str(name) if is_custom else None,
+            )
             beys.append({
                 "kind": "bey", "name": str(name),
                 "instance_id": instance["instance_id"], "inventory_slot": slot + 1,
+                "custom": is_custom,
+                "deck_slot": dslot,
                 "rarity": blade.get("rarity", "?"),
                 "type": str(blade.get("type", "")).lower(),
                 "stats": display_blade.get("stats", {}),
@@ -183,7 +191,10 @@ class InventoryView(discord.ui.View):
                 "max_hp": max_hp_for_blade(blade),
                 "blade": blade,                 # full doc — feeds the info card
                 "image": blade.get("image_url"),
-                "equipped": str(name).lower() == active and instance["instance_id"] == prof.get("active_bey_instance"),
+                "equipped": (
+                    bool(prof.get("active_custom_bey")) if is_custom
+                    else (str(name).lower() == active and instance["instance_id"] == prof.get("active_bey_instance"))
+                ),
             })
 
         # Boss copies are rolled INSTANCES, not entries in beyblades.json, so
@@ -212,6 +223,7 @@ class InventoryView(discord.ui.View):
                     "awaken_chance": c.get("awaken_chance", 0.0),
                     "loadout": c.get("loadout", ""),
                     "copy": c, "src": src,
+                    "deck_slot": is_equipped_in_deck(prof, copy_id=c.get("id")),
                     "equipped": str(c.get("id","")).lower() == active_copy,
                 })
         except Exception:
@@ -393,7 +405,8 @@ class InventoryView(discord.ui.View):
         return {"driver": "🔩", "disk": "💿", "ring": "💍"}.get(it.get("ptype"), "⚙️")
 
     def _line(self, idx: int, it: dict) -> str:
-        eq = " ✅" if it.get("equipped") else ""
+        dslot = it.get("deck_slot")
+        eq = f" ✅`[S{dslot}]`" if dslot else (" ✅" if it.get("equipped") else "")
         cnt_badge = f" `{it['count']}x`" if it.get("count", 1) > 1 else ""
         head = f"**{idx}.** {self._icon(it)} **{it['name']}**{cnt_badge}{eq}"
         if it["kind"] == "bey":
@@ -455,11 +468,17 @@ class InventoryView(discord.ui.View):
         e  = discord.Embed(title=f"{self._icon(it)} {it['name']}", color=discord.Color.blurple())
         if it["kind"] == "bey":
             e.color = rarity_colour(it["rarity"])
+            dslot = it.get("deck_slot")
+            eq_line = (
+                "\n✅ **Equipped — Deck Slot 1 (Primary)**" if dslot == 1
+                else f"\n🛡️ **Equipped — Deck Slot {dslot}**" if dslot
+                else ("\n✅ **Equipped**" if it["equipped"] else "")
+            )
             e.description = (
                 f"{RARITY_EMOJIS.get(it['rarity'], '')} {it['rarity']} • "
                 f"{it['type'].title()}\n{self._stat_sub(it)}\n"
                 f"❤️ **{it.get('hp', '?')} HP** — `{it.get('max_hp', '?')}` battle pool"
-                + ("\n✅ **Equipped**" if it["equipped"] else "")
+                + eq_line
             )
             if it.get("image"):
                 e.set_thumbnail(url=it["image"])
@@ -473,12 +492,19 @@ class InventoryView(discord.ui.View):
             if it["abilities"]: kit.append("◆ " + ", ".join(it["abilities"]))
             if it.get("awakening"):
                 kit.append(f"✨ Awakening ({it['awaken_chance'] * 100:.0f}%)")
+            dslot = it.get("deck_slot")
+            eq_line = (
+                "\n\n✅ **Equipped — Deck Slot 1 (Primary)**" if dslot == 1
+                else f"\n\n🛡️ **Equipped — Deck Slot {dslot}**" if dslot
+                else ("\n\n✅ **Equipped**" if it.get("equipped") else "")
+            )
             e.description = (
                 f"{it['emoji']} **{it['grade']}** boss copy · `#{it['id']}`\n"
                 f"❤️ {it['hp']} · ⚔️ {st['attack']} · 🛡️ {st['defense']} · "
                 f"🔋 {st['stamina']}\n"
                 f"**{it['total']}** total  *(band {lo}-{hi})*\n\n"
                 + "\n".join(kit)
+                + eq_line
             )
             e.set_footer(text=f"{it['loadout']}  •  ;copy {it['id']} for the card")
         elif it["kind"] in ("blader", "avatar", "bit_beast"):
@@ -534,10 +560,11 @@ class InventoryView(discord.ui.View):
                     # whitespace cannot produce a zero-length label — the same
                     # 400 as the empty value, one field over.
                     label=f"{self.page * per + i + 1}. "
-                          f"{_trunc(str(it['name']), 80) or '?'}",
+                          + (f"[S{it['deck_slot']}] " if it.get("deck_slot") else "")
+                          + f"{_trunc(str(it['name']), 75) or '?'}",
                     description=(f"Inventory slot #{it['inventory_slot']}" if it.get("inventory_slot") else None),
                     value=str(i),
-                    emoji="✅" if it.get("equipped") else None)
+                    emoji="✅" if (it.get("equipped") or it.get("deck_slot")) else None)
                 for i, it in enumerate(items[:MAX_SELECT_OPTIONS])
             ]
             sel = discord.ui.Select(placeholder="Select an item…", options=opts, row=1)
@@ -660,6 +687,27 @@ class InventoryView(discord.ui.View):
         back = discord.ui.Button(label="🔙 Back", style=discord.ButtonStyle.secondary, row=0)
         back.callback = self._back_cb
         self.add_item(back)
+        if self.can_edit and it["kind"] in ("bey", "copy") and max(((c.row or 0) for c in self.children), default=0) == 0:
+            dslot = it.get("deck_slot")
+            for slot_idx in (1, 2):
+                slot_num = slot_idx + 1
+                is_here = dslot == slot_num
+                sbtn = discord.ui.Button(
+                    label=f"✅ Slot {slot_num}" if is_here else f"🛡️ Slot {slot_num}",
+                    style=discord.ButtonStyle.success if is_here else discord.ButtonStyle.secondary,
+                    row=1,
+                    disabled=is_here,
+                )
+                sbtn.callback = self._make_deck_slot_cb(slot_idx)
+                self.add_item(sbtn)
+            if dslot in (2, 3):
+                cbtn = discord.ui.Button(
+                    label=f"🗑️ Clear S{dslot}",
+                    style=discord.ButtonStyle.danger,
+                    row=1,
+                )
+                cbtn.callback = self._make_clear_deck_slot_cb(dslot - 1)
+                self.add_item(cbtn)
 
     # ── Interaction plumbing ──────────────────────────────────────────────────
 
@@ -801,16 +849,63 @@ class InventoryView(discord.ui.View):
 
     # ── Equip actions ─────────────────────────────────────────────────────────
 
+    def _make_deck_slot_cb(self, slot_idx: int):
+        async def _cb(interaction: discord.Interaction):
+            it = self.detail
+            if not (it and self.can_edit):
+                return await self._refresh(interaction)
+            from utils.bey_deck import DeckError, set_deck_slot
+            try:
+                if it["kind"] == "bey":
+                    def _apply(prof: dict):
+                        if it.get("custom"):
+                            return set_deck_slot(prof, slot_idx, custom=True)
+                        return set_deck_slot(prof, slot_idx, instance_id=it["instance_id"])
+                elif it["kind"] == "copy":
+                    def _apply(prof: dict):
+                        return set_deck_slot(prof, slot_idx, copy_id=it["id"])
+                else:
+                    return await self._refresh(interaction)
+                await mutate_user(self.owner.id, _apply)
+            except DeckError as exc:
+                return await interaction.response.send_message(f"❌ {exc}", ephemeral=True)
+            await self._load_cache()
+            self.detail = self._find_refreshed(it)
+            await self._refresh(interaction)
+        return _cb
+
+    def _make_clear_deck_slot_cb(self, slot_idx: int):
+        async def _cb(interaction: discord.Interaction):
+            it = self.detail
+            if not (it and self.can_edit):
+                return await self._refresh(interaction)
+            from utils.bey_deck import DeckError, clear_deck_slot
+            try:
+                await mutate_user(self.owner.id, lambda prof: clear_deck_slot(prof, slot_idx))
+            except DeckError as exc:
+                return await interaction.response.send_message(f"❌ {exc}", ephemeral=True)
+            await self._load_cache()
+            self.detail = self._find_refreshed(it)
+            await self._refresh(interaction)
+        return _cb
+
     async def _equip_cb(self, interaction: discord.Interaction):
         it = self.detail
         if not (it and self.can_edit):
             return await self._refresh(interaction)
         if it["kind"] == "bey":
-            from utils.bey_components import select_instance, EquipmentError
-            try:
-                await mutate_user(self.owner.id, lambda prof: select_instance(prof, it["instance_id"]))
-            except EquipmentError as exc:
-                return await interaction.response.send_message(str(exc), ephemeral=True)
+            if it.get("custom"):
+                from utils.bey_deck import DeckError, set_deck_slot
+                try:
+                    await mutate_user(self.owner.id, lambda prof: set_deck_slot(prof, 0, custom=True))
+                except DeckError as exc:
+                    return await interaction.response.send_message(str(exc), ephemeral=True)
+            else:
+                from utils.bey_components import select_instance, EquipmentError
+                try:
+                    await mutate_user(self.owner.id, lambda prof: select_instance(prof, it["instance_id"]))
+                except EquipmentError as exc:
+                    return await interaction.response.send_message(str(exc), ephemeral=True)
         elif it["kind"] == "copy":
             from cogs.battle.boss import boss_copy as _bc
             await _bc.equip(self.owner.id, it["id"])

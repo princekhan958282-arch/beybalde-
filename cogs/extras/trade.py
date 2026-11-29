@@ -418,15 +418,16 @@ class TradeView(discord.ui.View):
                 raise ValueError("A personal Bey cannot be traded.")
 
             from utils.bey_components import detach_bey, attach_bey
+            from utils.bey_deck import is_equipped_in_deck
+            for prof, nm in ((a_prof, a_name), (b_prof, b_name)):
+                cnt = sum(1 for it in prof.get("inventory", []) if _item_name(it).casefold() == str(nm).casefold())
+                slot_num = is_equipped_in_deck(prof, name=nm)
+                if slot_num in (2, 3) and cnt <= 1:
+                    raise ValueError(f"{nm} is currently equipped in Deck Slot {slot_num}. Swap or clear it first.")
             a_bundle = detach_bey(a_prof, _item_name(a_item))
             b_bundle = detach_bey(b_prof, _item_name(b_item))
             attach_bey(a_prof, b_bundle)
             attach_bey(b_prof, a_bundle)
-
-            if str(a_prof.get("active_beyblade", "")).casefold() == str(a_name).casefold():
-                a_prof["active_beyblade"] = None
-            if str(b_prof.get("active_beyblade", "")).casefold() == str(b_name).casefold():
-                b_prof["active_beyblade"] = None
 
         try:
             await mutate_users([a_id, b_id], exchange)
