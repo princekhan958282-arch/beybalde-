@@ -187,7 +187,7 @@ COMMAND_DATA = {
     ],
     "battle": [
         ("/battle player [bey_level] [avatars] [format]", "Challenge 1v1 or 3v3 Burst Rival, with optional fixed levels & avatars"),
-        (";battle @user",   "Challenge another blader to a 1v1 match (pick from your deck if 2+ slots equipped)"),
+        (";battle @user",   "Challenge another blader to a 1v1 match (pick any owned Beyblade before launch)"),
         (";rivalbattle @user", "Challenge to a 3-on-3 Burst Rival match using Slots 1 → 2 → 3 (;rival, ;3v3)"),
         (";deck [@user]",   "Manage your 3-Beyblade Rival Deck (set Slot 1/2/3, swap, clear; alias: ;rivaldeck)"),
         (";battlestats",    "View your full battle history & win/loss record"),
