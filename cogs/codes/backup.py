@@ -29,8 +29,10 @@ it just refreshes the snapshot instead of wiping you.
 """
 
 import asyncio
+import copy
 import logging
 import time
+import weakref
 from typing import Optional
 
 import discord
@@ -39,7 +41,8 @@ from discord.ext import commands, tasks
 log = logging.getLogger("beyblade_bot")
 
 from cogs.casino import casino_wallet
-from utils.database import USER_STORE, _default_profile, get_user, update_user
+import utils.database as _db
+from utils.database import _default_profile, _migrate_avatar_profile, get_user, mutate_user
 
 from .code_store import BACKUP_PATH, backup_lock, load, make_code, normalise, save
 
@@ -51,6 +54,16 @@ from ..admin.actions import ADMIN_IDS, MASTER_ID
 # account and recover the version of yourself from three months ago.
 SNAPSHOT_STALE_AFTER = 6 * 3600
 REFRESH_INTERVAL_MIN = 30
+_RESTORE_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
+
+
+def _get_restore_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _RESTORE_LOCKS.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _RESTORE_LOCKS[loop] = lock
+    return lock
 
 
 def _blank() -> dict:
@@ -98,30 +111,113 @@ def _summary(snap: dict) -> str:
             f"{p.get('wins', 0)}W/{p.get('losses', 0)}L")
 
 
-async def _apply(snap: dict, target_id: int) -> None:
-    """Write a snapshot onto an account."""
-    profile = dict(snap.get("profile") or {})
+def _build_restored_profile(
+    current: dict,
+    snap_profile: dict,
+    target_id: int,
+    source_id: Optional[int] = None,
+) -> None:
+    """Populate `current` in place from `snap_profile` without stale-avatar rejection."""
+    incoming = copy.deepcopy(snap_profile)
     # The schema carries user_id inside the blob; re-point it or the restored
     # profile still claims to belong to the old account.
-    profile["user_id"] = str(target_id)
-    await update_user(target_id, profile)
+    incoming["user_id"] = str(target_id)
+    if "avatar_inventory" not in incoming and source_id is not None:
+        _migrate_avatar_profile(incoming, int(source_id))
+    current_rev = int(current.get("avatar_revision", 0) or 0)
+    incoming_rev = int(incoming.get("avatar_revision", 0) or 0)
+    # Advance revision monotonically on explicit restore instead of failing
+    # `update_user`'s stale-avatar check or discarding the transferred avatars.
+    incoming["avatar_revision"] = max(current_rev, incoming_rev) + 1
+    current.clear()
+    current.update(incoming)
 
+
+async def _restore_raw_account(
+    user_id: int,
+    raw_profile: Optional[dict],
+    raw_wallet: Optional[dict],
+) -> None:
+    """Restore raw pre-transfer profile and wallet state during rollback."""
+    uid = str(user_id)
+
+    def _revert_prof(current: dict) -> None:
+        current.clear()
+        current.update(copy.deepcopy(raw_profile) if raw_profile is not None else _default_profile(uid))
+
+    await mutate_user(user_id, _revert_prof, touch=False)
     async with casino_wallet._lock:
         data = casino_wallet._load()
-        uid  = str(target_id)
-        data.setdefault(uid, {})
-        data[uid]["balance"] = int(snap.get("casino", 0))
-        if snap.get("premium"):
-            data[uid]["premium"] = snap["premium"]
+        if data.get(uid) == raw_wallet:
+            return
+        if raw_wallet is None:
+            data.pop(uid, None)
+        else:
+            data[uid] = copy.deepcopy(raw_wallet)
         casino_wallet._save(data)
 
 
+async def _apply(
+    snap: dict,
+    target_id: int,
+    *,
+    source_id: Optional[int] = None,
+) -> None:
+    """Write a snapshot onto `target_id`; rolls back DB profile if wallet write fails."""
+    snap_profile = snap.get("profile") if isinstance(snap, dict) else None
+    if not isinstance(snap_profile, dict):
+        raise ValueError("Backup snapshot is malformed or missing profile data.")
+
+    uid = str(target_id)
+    prev_raw = _db.USER_STORE.get_one(uid)
+    prev_snapshot = copy.deepcopy(prev_raw) if prev_raw is not None else None
+
+    await mutate_user(
+        target_id,
+        lambda current: _build_restored_profile(current, snap_profile, target_id, source_id=source_id),
+    )
+
+    try:
+        async with casino_wallet._lock:
+            data = casino_wallet._load()
+            data.setdefault(uid, {})
+            data[uid]["balance"] = max(0, int(snap.get("casino", 0) or 0))
+            if snap.get("premium"):
+                data[uid]["premium"] = copy.deepcopy(snap["premium"])
+            else:
+                data[uid].pop("premium", None)
+            casino_wallet._save(data)
+    except Exception:
+        try:
+            def _revert(current: dict) -> None:
+                current.clear()
+                current.update(copy.deepcopy(prev_snapshot) if prev_snapshot is not None else _default_profile(uid))
+
+            await mutate_user(target_id, _revert, touch=False)
+        except Exception:
+            log.exception("[backup] failed rolling back target profile %s after wallet error", target_id)
+        raise
+
+
 async def _wipe(user_id: int) -> None:
-    """Reset the source account. This is what stops restore being a dupe."""
-    USER_STORE.put_one(str(user_id), _default_profile(str(user_id)))
+    """Reset the source account after transfer completes. Stops restore being a dupe."""
+    uid = str(user_id)
+
+    def _reset_profile(current: dict) -> None:
+        prev_rev = int(current.get("avatar_revision", 0) or 0)
+        fresh = _default_profile(uid)
+        # Keep empty avatar_inventory so legacy avatar_inventory.json cannot re-seed the wiped user.
+        fresh["avatar_inventory"] = []
+        fresh["avatar_copies"] = {}
+        fresh["avatar"] = {}
+        fresh["avatar_rewards"] = {}
+        fresh["avatar_revision"] = prev_rev + 1
+        current.clear()
+        current.update(fresh)
+
+    await mutate_user(user_id, _reset_profile, touch=False)
     async with casino_wallet._lock:
         data = casino_wallet._load()
-        uid  = str(user_id)
         if uid in data:
             data[uid]["balance"] = 0
             data[uid].pop("premium", None)
@@ -358,6 +454,10 @@ class BackupCog(commands.Cog, name="Backup"):
                 f"{ctx.author.mention} ❌ That code is malformed — it has no "
                 f"source account. Ask an admin to check `;backup audit`.")
 
+        if not isinstance(snap, dict) or not isinstance(snap.get("profile"), dict):
+            return await ctx.send(
+                f"{ctx.author.mention} ❌ That recovery snapshot is malformed and cannot be restored.")
+
         # ── Same account: refresh instead of wiping them ─────────────────────
         if source == ctx.author.id:
             return await ctx.send(
@@ -366,8 +466,12 @@ class BackupCog(commands.Cog, name="Backup"):
 
         # ── Overwriting real progress needs explicit consent ─────────────────
         mine = await get_user(ctx.author.id)
-        has_progress = bool(mine.get("inventory")) or mine.get("xp", 0) > 0 \
+        has_progress = (
+            bool(mine.get("inventory"))
+            or bool(mine.get("avatar_inventory"))
+            or mine.get("xp", 0) > 0
             or mine.get("coins", 0) > 0
+        )
         if has_progress:
             warn = discord.Embed(
                 title="⚠️  This account already has progress",
@@ -386,33 +490,88 @@ class BackupCog(commands.Cog, name="Backup"):
                 return await msg.edit(content=f"{ctx.author.mention} Restore cancelled.",
                                       embed=None, view=None)
 
-        # ── Consume the code inside the lock, before touching any data ───────
-        with backup_lock:
-            data  = _load()
-            entry = data["codes"].get(key)
-            if entry is None or entry.get("used_by"):
-                taken = True
-            else:
-                taken = False
-                entry["used_by"] = ctx.author.id
-                entry["used_at"] = time.time()
-                data["by_user"].pop(str(source), None)
-                data["log"].insert(0, {
-                    "from": source, "to": ctx.author.id,
-                    "at": time.time(), "summary": _summary(snap),
-                })
-                data["log"] = data["log"][:200]
-                save(BACKUP_PATH, data)
+        # Transfer onto the target FIRST and never wipe the old account or consume
+        # the recovery code until the destination save & wallet complete cleanly.
+        async with _get_restore_lock():
+            with backup_lock:
+                data  = _load()
+                entry = data["codes"].get(key)
+                if entry is None or entry.get("used_by"):
+                    taken = True
+                else:
+                    taken = False
+                    snap = entry.get("snapshot") or snap
+                    source = int(entry.get("owner") or snap.get("source_user") or source)
 
-        if taken:
-            return await ctx.send(
-                f"{ctx.author.mention} ❌ That code was just used by someone else.")
+            if taken:
+                return await ctx.send(
+                    f"{ctx.author.mention} ❌ That code was just used by someone else.")
 
-        # Order matters: wipe the source FIRST. If anything fails after this,
-        # the worst case is a player who lost the old account and has to ask an
-        # admin — not two accounts holding the same coins.
-        await _wipe(source)
-        await _apply(snap, ctx.author.id)
+            if not isinstance(snap, dict) or not isinstance(snap.get("profile"), dict):
+                return await ctx.send(
+                    f"{ctx.author.mention} ❌ That recovery snapshot is malformed and cannot be restored.")
+
+            prev_target_raw = copy.deepcopy(_db.USER_STORE.get_one(str(ctx.author.id)))
+            prev_source_raw = copy.deepcopy(_db.USER_STORE.get_one(str(source)))
+            try:
+                wallets = await casino_wallet._load_async()
+            except Exception:
+                wallets = {}
+            prev_target_wallet = copy.deepcopy(wallets.get(str(ctx.author.id)))
+            prev_source_wallet = copy.deepcopy(wallets.get(str(source)))
+
+            try:
+                await _apply(snap, ctx.author.id, source_id=source)
+            except Exception as exc:
+                log.exception("[backup] restore apply failed from %s to %s", source, ctx.author.id)
+                try:
+                    await _restore_raw_account(ctx.author.id, prev_target_raw, prev_target_wallet)
+                except Exception:
+                    log.exception("[backup] failed reverting target %s after apply error", ctx.author.id)
+                return await ctx.send(
+                    f"{ctx.author.mention} ❌ Account transfer failed (`{exc}`). "
+                    f"**Your old account and recovery code were NOT erased** and remain intact."
+                )
+
+            try:
+                await _wipe(source)
+            except Exception as exc:
+                log.exception("[backup] source wipe failed after apply from %s to %s", source, ctx.author.id)
+                try:
+                    await _restore_raw_account(ctx.author.id, prev_target_raw, prev_target_wallet)
+                except Exception:
+                    log.exception("[backup] failed reverting target %s after wipe error", ctx.author.id)
+                return await ctx.send(
+                    f"{ctx.author.mention} ❌ Account transfer failed while resetting the old account (`{exc}`). "
+                    f"Changes were rolled back and your recovery code remains valid."
+                )
+
+            try:
+                with backup_lock:
+                    data  = _load()
+                    entry = data["codes"].get(key)
+                    if entry is None or entry.get("used_by"):
+                        raise RuntimeError("That recovery code was just used by someone else.")
+                    entry["used_by"] = ctx.author.id
+                    entry["used_at"] = time.time()
+                    data["by_user"].pop(str(source), None)
+                    data["log"].insert(0, {
+                        "from": source, "to": ctx.author.id,
+                        "at": time.time(), "summary": _summary(snap),
+                    })
+                    data["log"] = data["log"][:200]
+                    save(BACKUP_PATH, data)
+            except Exception as exc:
+                log.exception("[backup] failed consuming recovery code after transfer from %s to %s", source, ctx.author.id)
+                try:
+                    await _restore_raw_account(source, prev_source_raw, prev_source_wallet)
+                    await _restore_raw_account(ctx.author.id, prev_target_raw, prev_target_wallet)
+                except Exception:
+                    log.exception("[backup] failed rolling back transfer after code store error")
+                return await ctx.send(
+                    f"{ctx.author.mention} ❌ Could not finalize recovery code (`{exc}`). "
+                    f"Transfer was rolled back and your old account remains intact."
+                )
 
         e = discord.Embed(
             title="🔐  Account Restored",
