@@ -10,16 +10,16 @@
     "attack": 81,
     "defense": 102,
     "stamina": 120,
-    "special": 105,
+    "special": 110,
     "hp": 83
   },
   "ability": {
     "name": "Spin Absorb",
-    "trigger": "passive",
-    "description": "Vanish Fafnir spins LEFT. Against RIGHT-spin Beys the rotations clash, so it spin-steals 2 Stamina every phase (4 against Stamina types) and takes full damage. Against LEFT-spin Beys the rotations match — no steal at all, but Fafnir takes 15 less damage and loses 6 stability every phase.",
+    "trigger": "on_take_damage",
+    "description": "Vanish Fafnir spins LEFT. When hit by RIGHT-spin Beys, it spin-steals 1.0 Stamina (1.5 vs Stamina types); when hit by DUAL-spin Beys, it steals 0.5 Stamina. Against LEFT-spin Beys it takes 12% less damage on hit while losing 3 stability each phase. Vanishing Maw drains 1.5 Stamina.",
     "rules": [
       {
-        "when": "passive",
+        "when": "on_take_damage",
         "if": [
           {
             "cond": "enemy_spin_is",
@@ -29,13 +29,13 @@
         "do": [
           {
             "op": "drain_stamina",
-            "value": 2
+            "value": 1.0
           }
         ],
         "_name": "Spin Absorb"
       },
       {
-        "when": "passive",
+        "when": "on_take_damage",
         "if": [
           {
             "cond": "enemy_spin_is",
@@ -49,7 +49,23 @@
         "do": [
           {
             "op": "drain_stamina",
-            "value": 2
+            "value": 0.5
+          }
+        ],
+        "_name": "Spin Absorb"
+      },
+      {
+        "when": "on_take_damage",
+        "if": [
+          {
+            "cond": "enemy_spin_is",
+            "value": "Dual"
+          }
+        ],
+        "do": [
+          {
+            "op": "drain_stamina",
+            "value": 0.5
           }
         ],
         "_name": "Spin Absorb"
@@ -64,8 +80,8 @@
         ],
         "do": [
           {
-            "op": "reduce_damage_flat",
-            "value": 15
+            "op": "reduce_damage_pct",
+            "value": 12
           }
         ],
         "_name": "Spin Absorb"
@@ -81,16 +97,26 @@
         "do": [
           {
             "op": "lose_stability",
-            "value": 6
+            "value": 3
           }
         ],
         "_name": "Spin Absorb"
+      },
+      {
+        "when": "on_special",
+        "do": [
+          {
+            "op": "drain_stamina",
+            "value": 1.5
+          }
+        ],
+        "_name": "Vanishing Maw"
       }
     ]
   },
   "special_move": {
     "name": "Vanishing Maw",
-    "description": "Fafnir opens its jaws and devours the opponent's spin energy entirely!",
+    "description": "Fafnir opens its jaws and devours the opponent's spin energy — dealing heavy damage and draining 1.5 Stamina!",
     "hits": 1,
     "damage_per_hit": 110,
     "total_damage": 110,
@@ -101,11 +127,11 @@
   "abilities": [
     {
       "name": "Spin Absorb",
-      "trigger": "passive",
-      "description": "Vanish Fafnir spins LEFT. Against RIGHT-spin Beys the rotations clash, so it spin-steals 2 Stamina every phase (4 against Stamina types) and takes full damage. Against LEFT-spin Beys the rotations match — no steal at all, but Fafnir takes 15 less damage and loses 6 stability every phase.",
+      "trigger": "on_take_damage",
+      "description": "Vanish Fafnir spins LEFT. When hit by RIGHT-spin Beys, it spin-steals 1.0 Stamina (1.5 vs Stamina types); when hit by DUAL-spin Beys, it steals 0.5 Stamina. Against LEFT-spin Beys it takes 12% less damage on hit while losing 3 stability each phase. Vanishing Maw drains 1.5 Stamina.",
       "rules": [
         {
-          "when": "passive",
+          "when": "on_take_damage",
           "if": [
             {
               "cond": "enemy_spin_is",
@@ -115,13 +141,13 @@
           "do": [
             {
               "op": "drain_stamina",
-              "value": 2
+              "value": 1.0
             }
           ],
           "_name": "Spin Absorb"
         },
         {
-          "when": "passive",
+          "when": "on_take_damage",
           "if": [
             {
               "cond": "enemy_spin_is",
@@ -135,7 +161,23 @@
           "do": [
             {
               "op": "drain_stamina",
-              "value": 2
+              "value": 0.5
+            }
+          ],
+          "_name": "Spin Absorb"
+        },
+        {
+          "when": "on_take_damage",
+          "if": [
+            {
+              "cond": "enemy_spin_is",
+              "value": "Dual"
+            }
+          ],
+          "do": [
+            {
+              "op": "drain_stamina",
+              "value": 0.5
             }
           ],
           "_name": "Spin Absorb"
@@ -150,8 +192,8 @@
           ],
           "do": [
             {
-              "op": "reduce_damage_flat",
-              "value": 15
+              "op": "reduce_damage_pct",
+              "value": 12
             }
           ],
           "_name": "Spin Absorb"
@@ -167,10 +209,20 @@
           "do": [
             {
               "op": "lose_stability",
-              "value": 6
+              "value": 3
             }
           ],
           "_name": "Spin Absorb"
+        },
+        {
+          "when": "on_special",
+          "do": [
+            {
+              "op": "drain_stamina",
+              "value": 1.5
+            }
+          ],
+          "_name": "Vanishing Maw"
         }
       ]
     }

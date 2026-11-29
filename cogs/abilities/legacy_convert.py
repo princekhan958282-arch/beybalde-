@@ -824,7 +824,7 @@ def legacy_convert(ab: dict) -> list[dict]:
 
     _off_when = trigger if trigger in {
         "passive", "on_attack_win", "on_defense_win", "on_stamina_win",
-        "on_attack_hit", "on_hit", "on_special", "on_take_damage",
+        "on_attack_hit", "on_attack_land", "on_hit", "on_special", "on_take_damage",
         "on_mirror", "turn_start"} else "passive"
     _extract_conditional(off_ops,   _off_when)
     _extract_conditional(def_ops,   "on_take_damage")

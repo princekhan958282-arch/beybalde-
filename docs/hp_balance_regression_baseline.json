@@ -483,7 +483,7 @@
     "BB023": {
       "name": "Spriggan Requiem",
       "previous_sha256": "6e149777e2934f9800a516ffe9654319ee582117a16c860588c5d78cff4a3293",
-      "sha256": "6327109643c6784bb0aa57aa905b6965bf8355e2df951fa0a4d853dc416ddeae"
+      "sha256": "715b7d40e02d9c7e0fdf079b8959d5385c5094e07f2ce9bbf11c560dd4703cc4"
     },
     "BB074": {
       "name": "Acid Anubion",
@@ -558,7 +558,7 @@
     "BB001": {
       "name": "Bloody Longinus",
       "previous_sha256": "7fc217c0446786f8b2d723f27c02419cd0079379916668975b80b90b65567d76",
-      "sha256": "474607a4943289418c3bdc0a550a325180342bec58e0a55ccfcc079cbc5f7824"
+      "sha256": "1f42506b72ac7dee5879f119b5479fe896cdade0ac4b4d490e0bf0854c910a2d"
     },
     "BB127": {
       "name": "Draciel V",
@@ -568,7 +568,7 @@
     "BB008": {
       "name": "Vanish Fafnir",
       "previous_sha256": "5870b2419508a77c320c91c9b3570aa0847321a770218d7766c62d534a7d4f75",
-      "sha256": "d1224df9a19442cbd27f9d1fad3356f2800e180564487d09535c364ce4413735"
+      "sha256": "b8ded003f0dc8f329faf19053a4fe7206f81b4cde8f9b31c31da40fbd0a3ed38"
     },
     "BB024": {
       "name": "Crimson Spriggan",

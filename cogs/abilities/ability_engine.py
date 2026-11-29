@@ -73,6 +73,7 @@ TRIGGERS = frozenset({
     "on_stamina_win", "on_stamina_loss", "on_stamina_mirror",
     "on_any_win", "on_any_loss",
     "on_attack_hit",    # owner's Attack landed (once per move)
+    "on_attack_land",   # alias for on_attack_hit
     "on_hit",           # per-hit proc (each hit of Attack / multi-hit Special)
     "on_damage_dealt",  # post-commit hook with actual HP damage dealt
     "on_special",       # owner fired their Special (once, on first hit)
@@ -96,6 +97,10 @@ TRIGGERS = frozenset({
     "on_gauge_full",       # the Special just became available
     "on_would_burst",      # fired before a lethal burst resolves
 })
+
+_TRIGGER_ALIASES = {
+    "on_attack_land": "on_attack_hit",
+}
 
 # default thresholds for threshold-triggers when the rule carries no own `if`
 _THRESHOLD_DEFAULTS = {
@@ -152,6 +157,7 @@ class AbilityEngine:
         self.revive_pool_pct: dict[str, float]      = {}   # key -> % of max HP
         self.special_pierce_pct: dict[str, float]   = {}   # key -> one-shot % DEF pierce for the next Special hit
         self.special_guaranteed_crit: dict[str, bool] = {}  # key -> guaranteed crit armed for current Special
+        self.attack_guaranteed_crit: dict[str, bool] = {}   # key -> guaranteed crit armed for current Attack hit
         self.recoil_flat_mod: dict[str, int]        = {}   # key -> flat adjustment to self-recoil damage
         self.lifesteal_pct: dict[str, float]        = {}   # key -> pct of dmg healed
         self.regen_per_turn: dict[str, int]         = {}   # key -> stamina/turn
@@ -283,6 +289,7 @@ class AbilityEngine:
             ("revive_pool_pct", dict),
             ("special_pierce_pct", dict),
             ("special_guaranteed_crit", dict),
+            ("attack_guaranteed_crit", dict),
             ("recoil_flat_mod", dict),
             ("lifesteal_pct", dict),
             ("regen_per_turn", dict),
@@ -818,7 +825,9 @@ class AbilityEngine:
 
     def _rule_fires(self, rid: int, rule: dict, when: str, key: str, okey: str,
                     move: str, matchup: str) -> bool:
-        if rule.get("when") != when:
+        rule_when = _TRIGGER_ALIASES.get(rule.get("when"), rule.get("when"))
+        want_when = _TRIGGER_ALIASES.get(when, when)
+        if rule_when != want_when:
             return False
         # Direct dispatch (round boundaries, Charge and defender reactions)
         # bypasses apply()'s offensive silence gate. Check the rule owner here
@@ -2195,6 +2204,13 @@ class AbilityEngine:
                 if kind == 'consume_stack_damage_pct' and op.get('consume', True):
                     delayed.append({'op': 'reset_counter', 'name': op.get('name', f'{name}_stacks')})
                 continue
+            if kind == 'guaranteed_crit' and move == MOVE_ATTACK and not (op.get('special') or op.get('on_special')):
+                turns = int(op.get('turns', op.get('value', 1)) or 1)
+                self.attack_guaranteed_crit[key] = True
+                delayed.append({'op': 'log', 'text': f"🎯 **{name}** — guaranteed CRIT!"})
+                if turns > 1:
+                    delayed.append({**op, 'turns': turns - 1})
+                continue
             delayed.append(op)
             # Counter-dependent riders must see this candidate hit's counters
             # in authored order, without awarding them for a dodged hit.
@@ -2225,9 +2241,10 @@ class AbilityEngine:
               logs: list[str], *, repeat_hit: bool = False) -> tuple[int, int]:
         self._ensure_state()
         rules = self._rules_for(blade, key)
-        deferred = (when in ('on_attack_hit', 'on_hit') and
+        canon_when = _TRIGGER_ALIASES.get(when, when)
+        deferred = (canon_when in ('on_attack_hit', 'on_hit') and
                     getattr(self.session, 'defer_landed_hit_effects', False) and
-                    not any(rule.get('_chain') and rule.get('when') == when for _, rule in rules))
+                    not any(rule.get('_chain') and _TRIGGER_ALIASES.get(rule.get('when'), rule.get('when')) == canon_when for _, rule in rules))
         real_counters = self.counters
         if deferred:
             self.counters = self.projected_hit_counters.setdefault(key, dict(real_counters))
@@ -2303,6 +2320,7 @@ class AbilityEngine:
             self.pending_landed_hits[mover_key] = []
             self.pending_reflection_hits[mover_key] = []
             self.special_guaranteed_crit.pop(mover_key, None)
+            self.attack_guaranteed_crit.pop(mover_key, None)
         if move == MOVE_SPECIAL and is_first_hit:
             generated = getattr(self, 'generated_special_damage', None)
             if generated is None:
@@ -2470,13 +2488,17 @@ class AbilityEngine:
                 move == MOVE_SPECIAL
                 and getattr(self, "special_guaranteed_crit", {}).get(mover_key, False)
             )
+            forced_hit = bool(
+                move == MOVE_ATTACK
+                and getattr(self, "attack_guaranteed_crit", {}).pop(mover_key, False)
+            )
             forced = self.guaranteed_crit_turns.get(mover_key, 0)
             natural = engine.critical_applies(mover_key, move)
             avatar_crit = False
-            if move == MOVE_ATTACK and not natural and not forced:
+            if move == MOVE_ATTACK and not natural and not forced and not forced_hit:
                 from cogs.battle import avatar_combat
                 avatar_crit = avatar_combat.roll_extra_crit(self.session, mover_key, False)
-            if negate_crit and (forced_special or (move == MOVE_ATTACK and forced) or avatar_crit or natural):
+            if negate_crit and (forced_special or (move == MOVE_ATTACK and (forced or forced_hit)) or avatar_crit or natural):
                 self.last_hit_was_crit = False
                 logs.append("🔮 **Obsidian Barrier** — negated enemy critical hit bonus damage!")
                 if move == MOVE_ATTACK and forced:
@@ -2490,7 +2512,7 @@ class AbilityEngine:
                     logs.append("💥 **CRITICAL!** — Special strike! Damage ×2!")
                 if is_last_hit:
                     self.special_guaranteed_crit.pop(mover_key, None)
-            elif move == MOVE_ATTACK and (forced or avatar_crit) and not natural:
+            elif move == MOVE_ATTACK and (forced or forced_hit or avatar_crit) and not natural:
                 dmg_dealt *= 2.0
                 self.last_hit_was_crit = True
                 if avatar_crit and dmg_dealt > 0:
