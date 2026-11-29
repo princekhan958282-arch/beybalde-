@@ -57,6 +57,11 @@ SPECIAL_GAUGE_MAX    = 150
 # Attack counter bonus: Attack vs Stamina — kept above base win multiplier but not excessive
 ATTACK_VS_STAMINA_MULT = 1.2   # Attack beating Stamina deals 1.2×
 
+# Universal Critical Hit on all Beyblade Attacks (distinct from Attack-type Critical Strike)
+CRITICAL_HIT_CHANCE      = 0.05  # 5% activation chance
+CRITICAL_HIT_DAMAGE_MULT = 1.50  # 150% damage
+CRITICAL_HIT_DEF_IGNORE  = 0.60  # 60% ignore enemy defense
+
 # Gauge generation per action / event
 GAUGE_PER_ATTACK     = 15   # attacking
 GAUGE_PER_DEFENSE    = 20   # defending
