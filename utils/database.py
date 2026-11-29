@@ -447,7 +447,7 @@ def _mutate_user_sync(user_id: int, fn, touch: bool = True):
             result = fn(prof)
             after = {key: prof.get(key) for key in before}
             if before != after:
-                prof['avatar_revision'] = before_revision + 1
+                prof['avatar_revision'] = max(before_revision, int(prof.get('avatar_revision', 0) or 0)) + 1
             reconcile(prof)
             return prof, result
         return USER_STORE.mutate_one(uid, apply, touch=touch)

@@ -15,6 +15,7 @@ on:
       - 'cogs/story/story_ai.py'
       - 'cogs/economy/**'
       - 'cogs/ui/**'
+      - 'cogs/codes/backup.py'
       - 'cogs/extras/trade.py'
       - 'cogs/battle/boss/boss_battle.py'
       - 'tools/**'
@@ -81,6 +82,7 @@ jobs:
           python -m unittest tools.test_void_longinus
           python tools/test_original_generation.py
           python -m unittest tools.test_avatar_skill_cap tools.test_battle_slash_options tests.test_bey_deck_and_rival
+          python -m unittest tests.test_backup_restore_transfer tests.test_admin_auth
           python -m unittest tools.test_avatar_no_hp tools.test_avatar_bonus_caps
           python tools/test_avatar_roster.py
           python -m unittest tools.test_avatar_progression
