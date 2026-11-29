@@ -287,6 +287,34 @@
           "_name": "Silver Burn"
         }
       ]
+    },
+    {
+      "name": "Radiant Core",
+      "trigger": "passive",
+      "description": "Permanent +20% overall damage amplification, +15% Defense Ignore on Attacks and Special, and a 35% Critical Hit chance on Attacks and Special dealing 150% damage with 30% Defense Penetration.",
+      "rules": [
+        {
+          "when": "setup",
+          "once": "battle",
+          "do": [
+            {
+              "op": "dmg_amp",
+              "value": 0.2
+            }
+          ],
+          "_name": "Radiant Core (+20% Damage)"
+        },
+        {
+          "when": "passive",
+          "do": [
+            {
+              "op": "ignore_defense_pct",
+              "value": 15
+            }
+          ],
+          "_name": "Radiant Core (15% Defense Ignore)"
+        }
+      ]
     }
   ],
   "main_frame": {
