@@ -169,8 +169,15 @@ class _InChannelControlPanel(discord.ui.View):
             await interaction.response.send_message("⚠️ Skill system not initialized.", ephemeral=True)
             return
         energy = sm.get_blader_energy(key)
+        win = sm.effect(key, "blader_skill_window")
+        active_note = ""
+        if win and win.get("skill_name"):
+            left = max(1, int(win.get("until", self.session.round)) - self.session.round + 1)
+            active_note = (
+                f"\n⏳ Active: **{win['skill_name']}** ({left}r left — wait for it to end to reuse it, or pick another skill)"
+            )
         await interaction.response.send_message(
-            content=f"👤 **Blader Energy**: **{energy}/100⚡**\nChoose a Blader skill to activate for this round:",
+            content=f"👤 **Blader Energy**: **{energy}/100⚡**{active_note}\nChoose a Blader skill to activate for this round:",
             view=BladerSkillPicker(self.session, key),
             ephemeral=True,
         )

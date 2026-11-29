@@ -630,6 +630,29 @@ class BattleSkillManager:
     def get_bit_beast_energy(self, key: str) -> int:
         return self._state_for(key).bit_beast_energy
 
+    def _blader_slot_block_reason(
+        self, key: str, slot: int, *, skill_name: Optional[str] = None
+    ) -> Optional[str]:
+        """Return why a Blader skill slot cannot be re-used right now, or None if available."""
+        st = self._state_for(key)
+        if st.sealed.get(slot, 0) >= self.round:
+            return "That avatar skill is sealed this round."
+        win = self.effect(key, "blader_skill_window")
+        if win and win.get("slot") == slot:
+            left = max(1, int(win.get("until", self.round)) - self.round + 1)
+            sname = win.get("skill_name") or skill_name or f"Skill {slot}"
+            return (
+                f"**{sname}** is still active ({left} round{'s' if left != 1 else ''} left) "
+                "— wait until it ends before using it again."
+            )
+        card = (getattr(self.s, "avatar_cards", None) or {}).get(key) or {}
+        if card.get("character"):
+            if slot == 3 and st.ultimate_used:
+                return "Your ultimate has already been used this battle."
+            if st.cooldowns.get(slot, 0) > self.round:
+                return f"Ready in round {st.cooldowns[slot]}."
+        return None
+
     def can_activate_blader_skill(self, key: str, slot: int) -> Tuple[bool, Optional[str]]:
         st = self._state_for(key)
         if getattr(self.s, "finished", False) or self.s.hp.get(key, 0) <= 0:
@@ -639,6 +662,9 @@ class BattleSkillManager:
         skills = self.get_blader_skills(key)
         if not (1 <= slot <= len(skills)):
             return False, "Invalid skill slot."
+        block_reason = self._blader_slot_block_reason(key, slot, skill_name=skills[slot - 1].get("name"))
+        if block_reason:
+            return False, block_reason
         cost = skills[slot - 1]["cost"]
         if st.blader_energy < cost:
             return False, f"Need {cost}⚡ Blader Energy; you have {st.blader_energy}⚡."
@@ -706,12 +732,9 @@ class BattleSkillManager:
             return 'Choose your avatar skill before your normal move.'
         if st.pending or st.used_round == self.round or st.blader_pending or st.blader_used_round == self.round:
             return 'You already selected an avatar skill this round.'
-        if st.sealed.get(slot, 0) >= self.round:
-            return 'That avatar skill is sealed this round.'
-        if slot == 3 and st.ultimate_used:
-            return 'Your ultimate has already been used this battle.'
-        if st.cooldowns.get(slot, 0) > self.round:
-            return f"Ready in round {st.cooldowns[slot]}."
+        block_reason = self._blader_slot_block_reason(key, slot)
+        if block_reason:
+            return block_reason
         skills = self.get_blader_skills(key)
         cost = skills[slot - 1]["cost"] if 1 <= slot <= len(skills) else STANDARD_SKILL_COSTS[slot - 1]
         if st.blader_energy < cost:

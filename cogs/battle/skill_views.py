@@ -32,12 +32,21 @@ class BladerSkillPicker(discord.ui.View):
             cost = skill["cost"]
             name = skill["name"]
             disabled = False
+            suffix = ""
             if sm:
-                ok, _ = sm.can_activate_blader_skill(key, slot)
+                ok, reason_msg = sm.can_activate_blader_skill(key, slot)
                 disabled = not ok
+                if disabled and reason_msg:
+                    low = reason_msg.lower()
+                    if "still active" in low:
+                        suffix = " · Active"
+                    elif "already been used" in low or "ready in round" in low:
+                        suffix = " · Cooldown"
+                    elif "sealed" in low:
+                        suffix = " · Sealed"
 
             button = discord.ui.Button(
-                label=f"{name} · {cost}⚡"[:80],
+                label=f"{name} · {cost}⚡{suffix}"[:80],
                 style=discord.ButtonStyle.primary if not disabled else discord.ButtonStyle.secondary,
                 disabled=disabled,
                 row=slot - 1,
