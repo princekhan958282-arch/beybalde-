@@ -2496,11 +2496,15 @@ class AbilityEngine:
             natural = engine.critical_applies(mover_key, move)
             am = getattr(self.session, "attack_manager", None)
             crit_map = getattr(am, "_active_crit_hits", None) if am is not None else None
-            crit_hit = bool(
-                move in (MOVE_ATTACK, MOVE_SPECIAL)
-                and isinstance(crit_map, dict)
-                and (crit_map.pop(mover_key, False) if is_last_hit else crit_map.get(mover_key, False))
-            )
+            crit_raw = None
+            if move in (MOVE_ATTACK, MOVE_SPECIAL) and isinstance(crit_map, dict):
+                crit_raw = crit_map.pop(mover_key, None) if is_last_hit else crit_map.get(mover_key)
+            crit_hit = bool(crit_raw)
+            if isinstance(crit_raw, tuple) and len(crit_raw) >= 2:
+                crit_dmg_mult, crit_def_ignore = float(crit_raw[0]), float(crit_raw[1])
+            else:
+                from cogs.battle.constants import CRITICAL_HIT_DAMAGE_MULT, CRITICAL_HIT_DEF_IGNORE
+                crit_dmg_mult, crit_def_ignore = CRITICAL_HIT_DAMAGE_MULT, CRITICAL_HIT_DEF_IGNORE
             avatar_crit = False
             if move == MOVE_ATTACK and not natural and not forced and not forced_hit and not crit_hit:
                 from cogs.battle import avatar_combat
@@ -2533,12 +2537,13 @@ class AbilityEngine:
                 if forced:
                     self.guaranteed_crit_turns[mover_key] = max(0, forced - 1)
             elif move in (MOVE_ATTACK, MOVE_SPECIAL) and crit_hit and not natural:
-                from cogs.battle.constants import CRITICAL_HIT_DAMAGE_MULT
-                dmg_dealt *= CRITICAL_HIT_DAMAGE_MULT
+                dmg_dealt *= crit_dmg_mult
                 self.last_hit_was_crit = True
                 if dmg_dealt > 0 and is_first_hit:
+                    dmg_pct = int(round(crit_dmg_mult * 100))
+                    def_pct = int(round(crit_def_ignore * 100))
                     logs.append(
-                        f"  ⚡ **Critical Hit!** {mover_blade['name']} deals **150% damage** and ignores **60% Defense**!"
+                        f"  ⚡ **Critical Hit!** {mover_blade['name']} deals **{dmg_pct}% damage** and ignores **{def_pct}% Defense**!"
                     )
             else:
                 dmg_dealt = engine.critical(mover_key, move, dmg_dealt, logs)
@@ -2575,8 +2580,7 @@ class AbilityEngine:
                 move == MOVE_SPECIAL and forced_special
             )
             if move in (MOVE_ATTACK, MOVE_SPECIAL) and crit_hit and not negate_crit and not has_strike_override:
-                from cogs.battle.constants import CRITICAL_HIT_DEF_IGNORE
-                pierce += CRITICAL_HIT_DEF_IGNORE * 100
+                pierce += crit_def_ignore * 100
             if move == MOVE_SPECIAL:
                 pierce += self.special_pierce_pct.pop(mover_key, 0) + self.tactical.special_defense_pierce(mover_key)
             if not true and not bypass:

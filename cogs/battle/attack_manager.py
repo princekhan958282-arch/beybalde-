@@ -82,26 +82,31 @@ _FULL_CRITICAL_HIT_NAMES = frozenset({
 })
 
 
-def critical_hit_allowed(blade: dict | None, move: str) -> bool:
-    """Return True when *blade* may roll the exclusive 5% Critical Hit on *move*.
+def critical_hit_spec(blade: dict | None, move: str) -> tuple[float, float, float] | None:
+    """Return ``(chance, dmg_mult, def_ignore)`` for exclusive Critical Hit, or ``None``.
 
     Exclusive eligibility:
-      - Bloody Longinus (BB001): MOVE_SPECIAL only.
-      - Azeroth Veyrath (BB041): MOVE_ATTACK and MOVE_SPECIAL.
-      - ARGUS PRIME org (BB166) / Argus Boss Copies: MOVE_ATTACK and MOVE_SPECIAL.
+      - Bloody Longinus (BB001): MOVE_SPECIAL only (5%, 150% dmg, 60% DEF ignore).
+      - Azeroth Veyrath (BB041): MOVE_ATTACK & MOVE_SPECIAL (5%, 150% dmg, 60% DEF ignore).
+      - ARGUS PRIME org (BB166) / Argus Boss Copies: MOVE_ATTACK & MOVE_SPECIAL (5%, 150% dmg, 60% DEF ignore).
     """
     if not blade or move not in (MOVE_ATTACK, MOVE_SPECIAL):
-        return False
+        return None
     bid = str(blade.get("id") or "").strip().casefold()
     name = str(blade.get("name") or "").strip().casefold()
     boss_source = str(blade.get("boss_source") or "").strip().casefold()
     if bid == "bb001" or name == "bloody longinus":
-        return move == MOVE_SPECIAL
-    return (
-        bid in _FULL_CRITICAL_HIT_IDS
-        or boss_source == "argus"
-        or name in _FULL_CRITICAL_HIT_NAMES
-    )
+        if move == MOVE_SPECIAL:
+            return (CRITICAL_HIT_CHANCE, CRITICAL_HIT_DAMAGE_MULT, CRITICAL_HIT_DEF_IGNORE)
+        return None
+    if bid in _FULL_CRITICAL_HIT_IDS or boss_source == "argus" or name in _FULL_CRITICAL_HIT_NAMES:
+        return (CRITICAL_HIT_CHANCE, CRITICAL_HIT_DAMAGE_MULT, CRITICAL_HIT_DEF_IGNORE)
+    return None
+
+
+def critical_hit_allowed(blade: dict | None, move: str) -> bool:
+    """Return True when *blade* may roll an exclusive Critical Hit on *move*."""
+    return critical_hit_spec(blade, move) is not None
 
 
 class AttackManager:
@@ -113,16 +118,55 @@ class AttackManager:
 
     def __init__(self, session: "BattleSession") -> None:
         self.session = session
-        self._active_crit_hits: dict[str, bool] = {}
+        self._active_crit_hits: dict[str, tuple[float, float]] = {}
 
-    def _roll_critical_hit(self) -> bool:
-        """Roll the 5% Critical Hit chance for eligible Beyblade moves."""
+    def _roll_critical_hit(self, chance: float = CRITICAL_HIT_CHANCE) -> bool:
+        """Roll the Critical Hit chance for eligible Beyblade moves."""
         engine = getattr(self.session, "type_gimmicks", None)
         rng_fn = getattr(engine, "rng", None) if engine is not None else None
         if not callable(rng_fn):
             rng_fn = getattr(self.session, "rng", None)
         roll = rng_fn() if callable(rng_fn) else random.random()
-        return roll < CRITICAL_HIT_CHANCE
+        return roll < chance
+
+    def _negates_crit(self, defender_key: str) -> bool:
+        """Return True if *defender_key* has an active Obsidian Barrier crit-negate effect."""
+        og = getattr(self.session, "skills_manager", None) or getattr(self.session, "original_generation", None)
+        eff = og.effect(defender_key, "obsidian_barrier") if og else None
+        return bool(eff and eff.get("negate_crit"))
+
+    def _apply_crit_fallback(
+        self,
+        mkey: str,
+        okey: str,
+        mblade: dict,
+        dmg_dealt: float,
+        logs: list[str],
+        crit_spec: tuple[float, float] | bool | None,
+        *,
+        log_hit: bool = True,
+    ) -> float:
+        """Apply Critical Hit multiplier when ``AbilityEngine.apply`` skipped ``type_gimmicks``."""
+        if not crit_spec:
+            return dmg_dealt
+        if self._negates_crit(okey):
+            self.session.ability.last_hit_was_crit = False
+            if log_hit:
+                logs.append("🔮 **Obsidian Barrier** — negated enemy critical hit bonus damage!")
+            return dmg_dealt
+        if isinstance(crit_spec, tuple) and len(crit_spec) >= 2:
+            dmg_mult, def_ignore = float(crit_spec[0]), float(crit_spec[1])
+        else:
+            dmg_mult, def_ignore = CRITICAL_HIT_DAMAGE_MULT, CRITICAL_HIT_DEF_IGNORE
+        dmg_dealt *= dmg_mult
+        self.session.ability.last_hit_was_crit = True
+        if log_hit and dmg_dealt > 0:
+            dmg_pct = int(round(dmg_mult * 100))
+            def_pct = int(round(def_ignore * 100))
+            logs.append(
+                f"  ⚡ **Critical Hit!** {mblade['name']} deals **{dmg_pct}% damage** and ignores **{def_pct}% Defense**!"
+            )
+        return dmg_dealt
 
     # =========================================================================
     #  Main entry point — resolve one player's move against the opponent
@@ -221,20 +265,22 @@ class AttackManager:
 
         # ── Raw damage from damage_rules ──────────────────────────────────────
         ostats = self.session.ability.dranzer.attack_stats(mkey, ostats)
-        if mmove == MOVE_ATTACK and critical_hit_allowed(mblade, MOVE_ATTACK):
+        crit_spec = critical_hit_spec(mblade, mmove) if mmove == MOVE_ATTACK else None
+        if crit_spec is not None:
+            crit_chance, crit_dmg_mult, crit_def_ignore = crit_spec
             engine = getattr(self.session, "type_gimmicks", None)
             has_crit_strike = bool(
                 (engine and engine.critical_applies(mkey, mmove))
                 or self.session.status.get_duration("guaranteed_crit_turns", mkey) > 0
                 or getattr(self.session.ability, "attack_guaranteed_crit", {}).get(mkey, False)
             )
-            if not has_crit_strike and self._roll_critical_hit():
-                self._active_crit_hits[mkey] = True
-                if not ostats.get("_ignore_defense", False):
+            if not has_crit_strike and self._roll_critical_hit(crit_chance):
+                self._active_crit_hits[mkey] = (crit_dmg_mult, crit_def_ignore)
+                if not ostats.get("_ignore_defense", False) and not self._negates_crit(okey):
                     ostats = dict(ostats)
                     def_before = float(ostats.get("defense", 50))
                     ostats["_counter_defense"] = def_before
-                    ostats["defense"] = max(1.0, def_before * (1.0 - CRITICAL_HIT_DEF_IGNORE))
+                    ostats["defense"] = max(1.0, def_before * (1.0 - crit_def_ignore))
         dmg_dealt, dmg_taken, matchup, is_crit = calc_damage(
             mmove, mstats, ostats, mblade, omove
         )
@@ -393,13 +439,11 @@ class AttackManager:
             mkey, okey, mblade, oblade, mmove, matchup, dmg_dealt, dmg_taken
         )
         logs.extend(ab_logs)
-        if self._active_crit_hits.pop(mkey, False):
-            dmg_dealt *= CRITICAL_HIT_DAMAGE_MULT
-            self.session.ability.last_hit_was_crit = True
-            if dmg_dealt > 0:
-                logs.append(
-                    f"  ⚡ **Critical Hit!** {mblade['name']} deals **150% damage** and ignores **60% Defense**!"
-                )
+        crit_pending = self._active_crit_hits.pop(mkey, None)
+        if crit_pending is not None:
+            dmg_dealt = self._apply_crit_fallback(
+                mkey, okey, mblade, dmg_dealt, logs, crit_pending
+            )
 
         # ── Triple Bite clone assault (Unleash the Hound active) ──────────────
         if mmove == MOVE_ATTACK and dmg_dealt > 0 and getattr(self.session.ability, "unleash_hound_active", {}).get(mkey):
@@ -1001,20 +1045,21 @@ class AttackManager:
         total_dmg = 0
         chain_crit_active = False
         has_chain_crit = bool(_sm_block.get("chain_crit"))
+        if not hasattr(self, "_active_crit_hits"):
+            self._active_crit_hits = {}
         self._active_crit_hits.pop(mkey, None)
         _tg_engine = getattr(self.session, "type_gimmicks", None)
         _has_special_crit = bool(
             (_tg_engine and _tg_engine.critical_applies(mkey, MOVE_SPECIAL))
             or getattr(ab_eng, "special_guaranteed_crit", {}).get(mkey, False)
         )
-        if (
-            not self_managed
-            and hits > 0
-            and critical_hit_allowed(mblade, MOVE_SPECIAL)
-            and not _has_special_crit
-            and self._roll_critical_hit()
-        ):
-            self._active_crit_hits[mkey] = True
+        crit_spec = (
+            critical_hit_spec(mblade, MOVE_SPECIAL)
+            if (not self_managed and hits > 0 and not _has_special_crit)
+            else None
+        )
+        if crit_spec is not None and self._roll_critical_hit(crit_spec[0]):
+            self._active_crit_hits[mkey] = (crit_spec[1], crit_spec[2])
         for hit_n in range(hits):
             base_for_hit = hit_table[hit_n] if hit_n < len(hit_table) else per_hit
             if phoenix.owned(mkey):
@@ -1061,13 +1106,11 @@ class AttackManager:
                 minimum_hit_damage=_min_hit_dmg,
             )
 
-            if _tg_engine is None and not self_managed and self._active_crit_hits.get(mkey, False):
-                hit_dmg *= CRITICAL_HIT_DAMAGE_MULT
-                ab_eng.last_hit_was_crit = True
-                if is_first and hit_dmg > 0:
-                    logs.append(
-                        f"  ⚡ **Critical Hit!** {mblade['name']} deals **150% damage** and ignores **60% Defense**!"
-                    )
+            if _tg_engine is None and not self_managed and mkey in self._active_crit_hits:
+                hit_dmg = self._apply_crit_fallback(
+                    mkey, okey, mblade, hit_dmg, logs,
+                    self._active_crit_hits.get(mkey), log_hit=is_first,
+                )
 
             # Passive flat damage reduction (Dead Phoenix / Undying Blaze)
             # Skipped if the Special explicitly ignores defense
