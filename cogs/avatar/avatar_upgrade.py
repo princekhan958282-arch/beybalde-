@@ -191,23 +191,32 @@ def build_skill_embed(profile: dict, card: dict) -> discord.Embed:
     """The skill panel: shows the 3 Blader skills, costs, and battle energy info."""
     skills = card.get("skills") or []
     costs = (25, 50, 75)
+    active_battle = bool(card.get("active_battle_skills"))
+    boss_pick = 0 if active_battle else ASK.chosen_slot(profile or {}, card.get("id"))
+    desc = (
+        "Every battle starts with **100 Blader Energy**. Skills are activated dynamically during battle using the **Blader Skill** button!"
+        if active_battle
+        else "In PvP & Story battles, skills are activated dynamically during battle using the **Blader Skill** button (**100⚡**, lasts **2 rounds**).\n"
+             "For **Boss Battles** only, `;askill <1-3>` sets your standing skill."
+    )
     e = discord.Embed(
         title=f"{RARITY_EMOJI.get(card.get('rarity'), '⚪')} {card['name']} — Blader Battle Skills",
-        description="Every battle starts with **100 Blader Energy**. Skills are activated dynamically during battle using the **Blader Skill** button!",
+        description=desc,
         colour=RARITY_COLORS.get(card.get("rarity"), 0xAAAAAA),
     )
 
     for i, sk in enumerate(skills, 1):
         authored_cost = sk.get("energy_cost")
         cost = authored_cost if authored_cost in (25, 50, 75, 100) else (costs[i - 1] if i <= len(costs) else 75)
+        mark = " ✅ [Boss Pick]" if i == boss_pick else ""
         e.add_field(
-            name=f"⚡ Skill {i}: {sk.get('name', 'Skill')} — {cost}⚡",
+            name=f"⚡ Skill {i}: {sk.get('name', 'Skill')} — {cost}⚡{mark}",
             value=sk.get("description", "No description."),
             inline=False,
         )
 
     e.set_footer(
-        text="Blader Energy: 100⚡ at start of each battle • Bit Beast Energy: 0⚡ at start, +15⚡ per turn"
+        text="Blader Energy: 100⚡ in battle • Bit Beast Energy: 0⚡ at start, +15⚡ per turn"
     )
     return e
 

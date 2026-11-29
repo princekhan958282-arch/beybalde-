@@ -47,7 +47,7 @@ def progression_embed(profile, card, slot=1):
                       f" · {sum(gain.values())} total points", inline=False)
     from .avatar_scaling import scaled_card, selected_stats
     scaled = scaled_card(profile, card)
-    active = AS.active_slot(profile, scaled)
+    active = 0
     block = AS.bonuses_for(scaled, active)
     selected = selected_stats(scaled, active)
     totals = []
@@ -56,7 +56,7 @@ def progression_embed(profile, card, slot=1):
         pct = block.get(key + '_percent', 0)
         totals.append(f"{stat.upper()}: +{flat:g} flat, +{number(pct * 100)}%")
     totals.append(f"HP: +{block.get('hp_flat', 0):g} flat, +{number(block.get('hp_percent', 0) * 100)}%")
-    e.add_field(name='Total avatar stats (current skill selection)', value='\n'.join(totals), inline=False)
+    e.add_field(name='Total avatar stats (permanent)', value='\n'.join(totals), inline=False)
     e.add_field(name='Bey bonus limit',
                 value=f"This avatar's combined ATK / DEF / STM / HP bonuses cap at +{C.avatar_bonus_cap(card):.0%} "
                       "of each equipped Bey stat (HP uses its starting battle pool). Flat gains and percentages add together; "
@@ -236,7 +236,7 @@ class ProgressionView(AvatarSkillsView):
     def configure(self, profile):
         aid = self.card['id']
         self.skill_levels = AP.card_entry(profile, aid).get('skills', {})
-        self.active_slot = AS.chosen_slot(profile, aid) if self.card.get('skills') else 0
+        self.active_slot = 0
         self.details_embed = build_avatar_embed(self.card, owned=True,
             equipped=profile.get('equipped_avatar') == aid,
             level=AP.card_level(profile, aid), skill_levels=self.skill_levels,

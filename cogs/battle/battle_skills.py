@@ -42,6 +42,7 @@ BLADER_START_ENERGY: int = 100
 BIT_BEAST_START_ENERGY: int = 0
 BIT_BEAST_CHARGE_PER_TURN: int = 15
 MAX_ENERGY: int = 100
+BLADER_SKILL_DURATION: int = 2
 
 STANDARD_SKILL_COSTS: Tuple[int, int, int] = (25, 50, 75)
 COSTS = STANDARD_SKILL_COSTS
@@ -448,6 +449,7 @@ class BattleSkillManager:
         self.action_bonus = {}
         self.action_pierce = {}
         self.sealed_bonus_snapshots = {}
+        self.base_avatar_bonuses = {}
 
     @property
     def round(self) -> int:
@@ -809,21 +811,7 @@ class BattleSkillManager:
                     st.ultimate_used |= slot == 3
                     st.last_skill = slot
                     logs.append(f"⚡ **{card.get('name', 'Blader')}: {name}** — {cost} energy!")
-                    # Switch active avatar skill slot so AbilityEngine rules use the chosen skill
-                    if hasattr(self.s, "avatar_skill_slots"):
-                        self.s.avatar_skill_slots[key] = slot
-                    # Switch active avatar bonuses so combat passives use the chosen skill
-                    try:
-                        from cogs.avatar import avatar_engine
-                        prof = (getattr(self.s, "_prefetch", None) or {}).get(key, {}).get("profile") or {}
-                        bb_card = (getattr(self.s, "bit_beast_cards", None) or {}).get(key) or {}
-                        pid = int(key) if key.isdigit() else 0
-                        new_bonuses = avatar_engine.get_battle_bonuses_for_slot(
-                            pid, slot, card=card, profile=prof, bb_card=bb_card
-                        )
-                        self.s.avatar_bonuses[key] = new_bonuses
-                    except Exception:
-                        pass
+                    self._apply_blader_slot_window(key, card, slot, name, logs)
                     self.activate(key, card.get('character'), slot, logs)
                     from cogs.avatar import avatar_config as C
                     levels = card.get('_skill_levels', [])
@@ -1365,6 +1353,8 @@ class BattleSkillManager:
             for name, effect in list(st.effects.items()):
                 if effect.get('until', 0) <= self.round:
                     st.effects.pop(name, None)
+                    if name == 'blader_skill_window':
+                        self._revert_blader_skill_window(key, effect, logs)
 
         for key in list(getattr(self.s, "blades", {}).keys()):
             if (self.debuffs.get((key, 'scorch_start'), 999999) <= self.round <= self.debuffs.get((key, 'scorch'), 0)
@@ -1373,6 +1363,108 @@ class BattleSkillManager:
                 logs.append('🔥 **Scorch** — 8 HP lost after attacking!')
 
         self.s.og_previous_moves = dict(getattr(self.s, "moves", {}) or {})
+
+    def _base_bonuses_for(self, key: str, card: dict) -> Any:
+        """Resolve and cache the slot-0 baseline AvatarBonuses for `key`."""
+        if key in self.base_avatar_bonuses:
+            return self.base_avatar_bonuses[key]
+        bonuses_map = getattr(self.s, "avatar_bonuses", None)
+        if isinstance(bonuses_map, dict) and key in bonuses_map:
+            self.base_avatar_bonuses[key] = bonuses_map[key]
+            return bonuses_map[key]
+        return None
+
+    def _adjust_stability_bonus(self, key: str, delta: int) -> None:
+        sm = getattr(self.s, "stability_manager", None)
+        if not sm or not delta:
+            return
+        if key in getattr(sm, "max", {}):
+            sm.max[key] = max(1, sm.max[key] + delta)
+        if key in getattr(sm, "stability", {}):
+            if delta > 0:
+                sm.stability[key] = max(0, min(sm.max.get(key, sm.stability[key] + delta), sm.stability[key] + delta))
+            else:
+                sm.stability[key] = max(0, min(sm.max.get(key, sm.stability[key]), sm.stability[key]))
+
+    def _revert_blader_skill_window(self, key: str, effect: dict, logs: Optional[list[str]] = None) -> None:
+        """Revert a 2-round non-OG Blader skill window back to permanent card stats."""
+        npc_key = str(getattr(getattr(self.s, "npc_controller", None), "key", ""))
+        if hasattr(self.s, "avatar_skill_slots") and key != npc_key:
+            self.s.avatar_skill_slots[key] = 0
+        self.sealed_bonus_snapshots.pop(key, None)
+        self._adjust_stability_bonus(key, -int(effect.get("stability_bonus", 0) or 0))
+        bonuses_map = getattr(self.s, "avatar_bonuses", None)
+        if isinstance(bonuses_map, dict):
+            base_bonuses = self.base_avatar_bonuses.get(key)
+            if base_bonuses is not None:
+                bonuses_map[key] = base_bonuses
+            else:
+                try:
+                    from cogs.avatar import avatar_engine
+                    card = (getattr(self.s, "avatar_cards", None) or {}).get(key) or {}
+                    prof = (getattr(self.s, "_prefetch", None) or {}).get(key, {}).get("profile") or {}
+                    bb_card = (getattr(self.s, "bit_beast_cards", None) or {}).get(key) or {}
+                    pid = int(key) if key.isdigit() else 0
+                    bonuses_map[key] = avatar_engine.get_battle_bonuses_for_slot(
+                        pid, 0, card=card, profile=prof, bb_card=bb_card
+                    )
+                except Exception:
+                    pass
+        if logs is not None and effect.get("skill_name"):
+            logs.append(f"⏳ **{effect['skill_name']}** wore off.")
+
+    def _apply_blader_slot_window(self, key: str, card: dict, slot: int, name: str, logs: list[str]) -> None:
+        """Activate a Blader card's chosen skill slot and track a 2-round window for non-OG cards."""
+        from cogs.avatar.avatar_utils import is_bit_beast
+        st = self._state_for(key)
+        prev_win = st.effects.pop("blader_skill_window", None)
+        if prev_win:
+            self._revert_blader_skill_window(key, prev_win)
+
+        if hasattr(self.s, "avatar_skill_slots"):
+            self.s.avatar_skill_slots[key] = slot
+
+        stab_delta = 0
+        try:
+            from cogs.avatar import avatar_engine
+            prof = (getattr(self.s, "_prefetch", None) or {}).get(key, {}).get("profile") or {}
+            bb_card = (getattr(self.s, "bit_beast_cards", None) or {}).get(key) or {}
+            pid = int(key) if key.isdigit() else 0
+            base_bonuses = self._base_bonuses_for(key, card)
+            if base_bonuses is None:
+                base_bonuses = avatar_engine.get_battle_bonuses_for_slot(
+                    pid, 0, card=card, profile=prof, bb_card=bb_card
+                )
+                self.base_avatar_bonuses[key] = base_bonuses
+            new_bonuses = avatar_engine.get_battle_bonuses_for_slot(
+                pid, slot, card=card, profile=prof, bb_card=bb_card
+            )
+            bonuses_map = getattr(self.s, "avatar_bonuses", None)
+            if isinstance(bonuses_map, dict):
+                bonuses_map[key] = new_bonuses
+
+            mod = (getattr(self.s, "type_mods", None) or {}).get(key)
+            base_start = float(getattr(mod, "stability_start", 100) if mod is not None else 100)
+            old_stab = int(round(base_bonuses.apply_stability_bonus(base_start))) if base_bonuses else int(round(base_start))
+            new_stab = int(round(new_bonuses.apply_stability_bonus(base_start)))
+            stab_delta = new_stab - old_stab
+            if stab_delta:
+                self._adjust_stability_bonus(key, stab_delta)
+                if stab_delta > 0:
+                    logs.append(f"🔩 **{name}** — +{stab_delta} Stability for {BLADER_SKILL_DURATION} rounds!")
+        except Exception:
+            pass
+
+        if card and card.get("skills") and not card.get("character") and not is_bit_beast(card):
+            self.put(
+                key,
+                "blader_skill_window",
+                BLADER_SKILL_DURATION,
+                slot=slot,
+                skill_name=name,
+                activated_round=self.round,
+                stability_bonus=stab_delta,
+            )
 
 
 def get_battle_skills(session) -> Optional[BattleSkillManager]:

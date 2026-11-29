@@ -23,6 +23,10 @@ class SpecialPipelineTests(unittest.IsolatedAsyncioTestCase):
         s = await H.BattleSession.create(None, H.FakeChannel(),
             H.FakePlayer(101, 'Attacker'), H.FakePlayer(102, 'Target'),
             copy.deepcopy(blade), target, ranked=False, payout=False)
+        if aid:
+            card = avatar_engine.get_avatar(aid)
+            if card and card.get('skills') and not card.get('active_battle_skills'):
+                s.skills_manager._apply_blader_slot_window('101', s.avatar_cards['101'], 3, card['skills'][2]['name'], [])
         s.type_gimmicks.rng = lambda: .99
         s.moves = {'101': 'special', '102': 'charge'}
         return s

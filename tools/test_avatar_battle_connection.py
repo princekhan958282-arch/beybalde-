@@ -19,7 +19,7 @@ from cogs.battle.type_gimmicks import passive_stat_multiplier
 
 class AvatarConnectionTests(unittest.IsolatedAsyncioTestCase):
     async def build(self, aid=None, slot=1, energy=100, locked=None,
-                    ranked=False, blade=None):
+                    ranked=False, blade=None, activate=True):
         avatar_engine.load()
         self.p1 = H.FakePlayer(101, "Avatar player")
         self.p2 = H.FakePlayer(102, "Opponent")
@@ -33,25 +33,39 @@ class AvatarConnectionTests(unittest.IsolatedAsyncioTestCase):
                  "stats": {"attack": 100, "defense": 100,
                            "stamina": 100, "special": 100, "hp": 100},
                  "abilities": []}
-        return await H.BattleSession.create(
+        s = await H.BattleSession.create(
             None, H.FakeChannel(), self.p1, self.p2,
             blade, copy.deepcopy(blade), ranked=ranked, payout=False)
+        card = avatar_engine.get_avatar(aid) if aid else None
+        if activate and card and card.get("skills") and not card.get("active_battle_skills") and slot:
+            s.skills_manager._apply_blader_slot_window("101", s.avatar_cards["101"], slot, card["skills"][slot - 1]["name"], [])
+        return s
 
-    async def test_changed_pick_replaces_stale_lock(self):
-        s = await self.build("avatar_x002", slot=1, locked=2)
-        self.assertEqual(s.skill_commit["101"]["slot"], 1)
-        self.assertEqual(s.avatar_bonuses["101"].attack_percent, .30)
+    async def test_battle_starts_without_preselected_skill_even_with_stale_lock(self):
+        s = await self.build("avatar_x002", slot=1, locked=2, activate=False)
+        self.assertEqual(s.avatar_skill_slots["101"], 0)
+        self.assertEqual(s.avatar_bonuses["101"].attack_percent, 0)
         self.assertEqual(s.avatar_bonuses["101"].crit_percent, 0)
+        self.assertEqual(effective_stats(s, "101")["attack"], (100 + 5) * passive_stat_multiplier("Balance", "attack"))
+        ok, _ = s.skills_manager.select_blader_skill("101", 1)
+        self.assertTrue(ok)
+        s.skills_manager.begin_round([])
+        self.assertEqual(s.avatar_bonuses["101"].attack_percent, .30)
         self.assertEqual(effective_stats(s, "101")["attack"], (100 + 5 + 30) * passive_stat_multiplier("Balance", "attack"))
 
     async def test_exhausted_energy_removes_bonus_skill(self):
-        s = await self.build("avatar_x002", slot=1, energy=0, ranked=True)
-        self.assertFalse(s.skill_commit["101"]["afforded"])
+        s = await self.build("avatar_x002", slot=1, energy=0, ranked=True, activate=False)
+        s.skills_manager.states["101"].blader_energy = 0
+        ok, _ = s.skills_manager.select_blader_skill("101", 1)
+        self.assertFalse(ok)
         self.assertEqual(s.avatar_bonuses["101"].attack_percent, 0)
         self.assertEqual(effective_stats(s, "101")["attack"], (100 + 5) * passive_stat_multiplier("Balance", "attack"))
 
     async def test_exhausted_energy_removes_rule_skills(self):
-        s = await self.build("avatar_s107", energy=0, ranked=True)
+        s = await self.build("avatar_s107", energy=0, ranked=True, activate=False)
+        s.skills_manager.states["101"].blader_energy = 0
+        ok, _ = s.skills_manager.select_blader_skill("101", 1)
+        self.assertFalse(ok)
         self.assertEqual(s.avatar_skill_slots["101"], 0)
         self.assertEqual(s.ability._avatar_rules_for("101"), [])
         # The card's permanent statline is retained.

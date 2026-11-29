@@ -415,18 +415,14 @@ class BattleSession:
                 bb_card = scaled_card(profile, bb_card)
             stat_mult = await get_stat_multiplier(pid, blade.get("name")) if bey_level is None else 1.0
 
+            # PvP and Story activate Blader skills strictly in-battle via
+            # BattleSkillManager rather than committing a pre-selected skill
+            # before the fight begins.
             skill_commit: dict = {}
-            try:
-                from cogs.avatar import avatar_skills as AS
-                if avatars_enabled:
-                    skill_commit = await AS.begin_battle_for(
-                        int(pid), avatar, ranked=_spend_energy) or {}
-            except Exception:                                # noqa: BLE001
-                skill_commit = {}
 
-            # Snapshot AFTER committing: the locked slot may have changed or
-            # become 0 when this round exhausts the match's energy budget.
-            bonuses = await _AE.get_battle_bonuses(pid) if avatars_enabled else NULL_BONUSES
+            # Snapshot battle-start bonuses with slot=0 (permanent card/level/star
+            # stats only — no Blader skill bonuses until activated in battle).
+            bonuses = await _AE.get_battle_bonuses(pid, slot=0) if avatars_enabled else NULL_BONUSES
             eff_spec = int(effective.get("stats", {}).get("special", 0))
             # Only level/parts scale the authored Special stat here. Avatar
             # damage bonuses are applied before hit mitigation by AttackManager.
@@ -568,12 +564,8 @@ class BattleSession:
             str(p2.id): self._bit_beast_card_for(p2.id),
         }
         self.avatar_skill_slots: dict[str, Optional[int]] = {
-            str(p1.id): (None if self._is_npc(p1.id)
-                         else int((self.skill_commit.get(str(p1.id)) or {})
-                                  .get("slot", 0) or 0)),
-            str(p2.id): (None if self._is_npc(p2.id)
-                         else int((self.skill_commit.get(str(p2.id)) or {})
-                                  .get("slot", 0) or 0)),
+            str(p1.id): (None if self._is_npc(p1.id) else 0),
+            str(p2.id): (None if self._is_npc(p2.id) else 0),
         }
         # Apply avatar HP bonuses on top of the blade's own pool
         for _pid, _bonuses in self.avatar_bonuses.items():
@@ -933,20 +925,34 @@ class BattleSession:
         except Exception:                                # noqa: BLE001
             pass
 
+    def _active_skill_names(self, key: str) -> list[str]:
+        sm = getattr(self, "skills_manager", None) or getattr(self, "original_generation", None)
+        if not sm:
+            return []
+        st = sm._state_for(key)
+        active = []
+        if st.blader_active_skill or st.blader_pending:
+            sk = st.blader_active_skill or (sm.get_blader_skills(key)[st.blader_pending - 1] if st.blader_pending else None)
+            if sk:
+                active.append(sk["name"])
+        elif hasattr(sm, "effect"):
+            win = sm.effect(key, "blader_skill_window")
+            if win and win.get("skill_name"):
+                left = max(1, int(win["until"]) - int(getattr(self, "round", 1)) + 1)
+                active.append(f"{win['skill_name']} ({left}r)")
+        if st.bit_beast_active_skill or st.bit_beast_pending:
+            sk = st.bit_beast_active_skill or (sm.get_bit_beast_skills(key)[st.bit_beast_pending - 1] if st.bit_beast_pending else None)
+            if sk:
+                active.append(sk["name"])
+        return active
+
     def skill_label(self, key: str) -> str:
         """Formatted Blader and Bit Beast energy/status for the battle UI."""
         sm = getattr(self, "skills_manager", None) or getattr(self, "original_generation", None)
         if sm:
             be = sm.get_blader_energy(key)
             bbe = sm.get_bit_beast_energy(key)
-            st = sm._state_for(key)
-            active = []
-            if st.blader_active_skill or st.blader_pending:
-                sk = st.blader_active_skill or (sm.get_blader_skills(key)[st.blader_pending - 1] if st.blader_pending else None)
-                if sk: active.append(sk["name"])
-            if st.bit_beast_active_skill or st.bit_beast_pending:
-                sk = st.bit_beast_active_skill or (sm.get_bit_beast_skills(key)[st.bit_beast_pending - 1] if st.bit_beast_pending else None)
-                if sk: active.append(sk["name"])
+            active = self._active_skill_names(key)
             act_str = f" · Active: {', '.join(active)}" if active else ""
             return f"Blader {be}/100⚡ · Bit Beast {bbe}/100⚡{act_str}"
         return ""
@@ -1100,14 +1106,7 @@ class BattleSession:
                     f"👤 Blader: **{be}**/100⚡\n"
                     f"🐉 Bit Beast: `[{bb_bar}]` **{bbe}**/100⚡\n"
                 )
-                st_sk = sm_skill._state_for(key)
-                active = []
-                if st_sk.blader_active_skill or st_sk.blader_pending:
-                    sk = st_sk.blader_active_skill or (sm_skill.get_blader_skills(key)[st_sk.blader_pending - 1] if st_sk.blader_pending else None)
-                    if sk: active.append(sk["name"])
-                if st_sk.bit_beast_active_skill or st_sk.bit_beast_pending:
-                    sk = st_sk.bit_beast_active_skill or (sm_skill.get_bit_beast_skills(key)[st_sk.bit_beast_pending - 1] if st_sk.bit_beast_pending else None)
-                    if sk: active.append(sk["name"])
+                active = self._active_skill_names(key)
                 if active:
                     skill_block += f"✨ *{', '.join(active)}*\n"
             else:

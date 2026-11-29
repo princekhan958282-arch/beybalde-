@@ -373,11 +373,10 @@ def build_avatar_embed(avatar: dict, owned: bool = False, equipped: bool = False
                 + "\n\nStart at 0 energy; gain 20 per completed round. Use **Avatar Skill** before your move. One skill per round; ultimate once per battle.", inline=False)
         else:
             embed.add_field(
-            name="⚡ Skills — one per battle",
+            name="⚡ Battle Skills",
             value="\n\n".join(lines)
-                  + "\n\n*Pick with `;askill <1-3>`. Casual is free. Ranked "
-                    "spends from a pool of 100 that has to cover the whole "
-                    "match, and recovers +25 every 5 minutes.*",
+                  + "\n\n*Activate in PvP/Story battles using the **Blader Skill** button "
+                    "(100⚡ pool, lasts 2 rounds). Boss Battles only: `;askill <1-3>`.*",
             inline=False)
 
     if avatar.get("limited"):

@@ -358,13 +358,21 @@ class AvatarSkillsView(discord.ui.View):
         emoji = RARITY_EMOJI.get(rarity, "⚪")
         embed = discord.Embed(
             title=f"{emoji} {av['name']} — Skills",
-            description=("Activate skills during battle. Start at 0 energy; gain 20 per round. One skill per round." if av.get("active_battle_skills") else "Choose **one** signature skill per battle."),
+            description=(
+                "Activate skills during battle. Start at 0 energy; gain 20 per round. One skill per round."
+                if av.get("active_battle_skills")
+                else "Activate skills during PvP/Story battles using the **Blader Skill** button (100⚡, lasts 2 rounds)."
+            ),
             color=RARITY_COLORS.get(rarity, 0xAAAAAA),
         )
 
         skills = av.get("skills") or []
         for slot, skill in enumerate(skills, 1):
-            selected = "▫️ Active battle skill" if av.get("active_battle_skills") else ("✅ Selected" if slot == self.active_slot else "▫️ Available")
+            selected = (
+                "▫️ Active battle skill"
+                if av.get("active_battle_skills")
+                else ("✅ Boss Battle pick" if slot == self.active_slot else "▫️ Battle skill")
+            )
             level = skill_level(av, self.skill_levels, slot)
             embed.add_field(
                 name=(f"{selected}  •  {slot}. {skill.get('name', 'Skill')} "
@@ -376,7 +384,13 @@ class AvatarSkillsView(discord.ui.View):
         image = av.get("image", "")
         if image.startswith(("http://", "https://")) and is_renderable_image(image):
             embed.set_thumbnail(url=image)
-        embed.set_footer(text=("Use the Avatar Skill battle button. Ultimate: once per battle." if av.get("active_battle_skills") else "Change selection with ;askill <1-3>"))
+        embed.set_footer(
+            text=(
+                "Use the Avatar Skill battle button. Ultimate: once per battle."
+                if av.get("active_battle_skills")
+                else "In PvP/Story: use the Blader Skill battle button • Boss Battles only: ;askill <1-3>"
+            )
+        )
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
@@ -776,11 +790,9 @@ class AvatarShop(commands.Cog, name="Avatar"):
                 from . import avatar_collection as AC
                 stars = AC.stars(prof, avatar["id"])
                 skill_lvls = AP.card_entry(prof, avatar["id"]).get("skills") or {}
-                # The standing pick, not the in-battle lock: ;ainfo is read
-                # between fights, and what a player wants to know is which
-                # skill their NEXT battle will use.
-                if avatar.get("skills"):
-                    active_slot = AS.chosen_slot(prof, avatar["id"])
+                # PvP and Story activate Blader skills in-battle rather than
+                # pre-selecting one on ;ainfo, so no slot is highlighted here.
+                active_slot = 0
             except Exception:                            # noqa: BLE001
                 pass
 
