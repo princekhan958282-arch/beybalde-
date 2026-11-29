@@ -799,6 +799,81 @@ class TestNewBitBeastAvatarsAndShop(unittest.TestCase):
 
         asyncio.run(run_async())
 
+    def test_cannot_reuse_active_blader_skill_until_it_ends_or_is_replaced(self):
+        from tools import sim_story as H
+
+        async def run_async():
+            self.engine.load()
+            p1 = H.FakePlayer(101, "Player 1")
+            p2 = H.FakePlayer(102, "Player 2")
+            H.seed_profile(101, equipped_avatar="avatar_s107")  # Valt Aoi (costs 25 / 50 / 75)
+            H.seed_profile(102)
+            blade = {"name": "Test", "type": "Balance", "stats": {"attack": 100, "defense": 100, "stamina": 100, "special": 100, "hp": 100}, "abilities": []}
+
+            # Path A: Use Skill 1 in Round 1 -> blocked in Round 2 (while active), allowed in Round 3 after expiry
+            s = await H.BattleSession.create(None, H.FakeChannel(), p1, p2, blade, blade, ranked=False)
+            ok1, _ = s.skills_manager.select_blader_skill("101", 1)
+            self.assertTrue(ok1)
+            s.moves = {"101": "attack", "102": "defense"}
+            s.skills_manager.begin_round([])
+            s.skills_manager.end_round([])
+
+            s.round = 2
+            s.moves = {"101": None, "102": None}
+            can_r2_s1, reason_r2 = s.skills_manager.can_activate_blader_skill("101", 1)
+            self.assertFalse(can_r2_s1)
+            self.assertIn("still active", reason_r2)
+            ok_dup, _ = s.skills_manager.select_blader_skill("101", 1)
+            self.assertFalse(ok_dup)
+            self.assertEqual(s.skills_manager.get_blader_energy("101"), 75)
+
+            # Other skills (2 and 3) remain usable in Round 2; picker shows Skill 1 disabled (Active)
+            self.assertTrue(s.skills_manager.can_activate_blader_skill("101", 2)[0])
+            self.assertTrue(s.skills_manager.can_activate_blader_skill("101", 3)[0])
+            picker_r2 = BladerSkillPicker(s, "101")
+            buttons_r2 = [c for c in picker_r2.children if hasattr(c, "disabled")]
+            self.assertTrue(buttons_r2[0].disabled)
+            self.assertIn("Active", buttons_r2[0].label)
+            self.assertFalse(buttons_r2[1].disabled)
+            self.assertFalse(buttons_r2[2].disabled)
+
+            # Resolve Round 2 without switching skills -> Skill 1 expires -> usable again in Round 3
+            s.moves = {"101": "attack", "102": "defense"}
+            s.skills_manager.begin_round([])
+            s.skills_manager.end_round([])
+            s.round = 3
+            s.moves = {"101": None, "102": None}
+            self.assertTrue(s.skills_manager.can_activate_blader_skill("101", 1)[0])
+            picker_r3 = BladerSkillPicker(s, "101")
+            buttons_r3 = [c for c in picker_r3.children if hasattr(c, "disabled")]
+            self.assertFalse(buttons_r3[0].disabled)
+
+            # Path B: Switch to Skill 2 in Round 2 while Skill 1 is active -> Skill 2 becomes active/locked in Round 3,
+            # while Skill 1 (ended when replaced) becomes usable again in Round 3!
+            s2 = await H.BattleSession.create(None, H.FakeChannel(), p1, p2, blade, blade, ranked=False)
+            self.assertTrue(s2.skills_manager.select_blader_skill("101", 1)[0])
+            s2.moves = {"101": "attack", "102": "defense"}
+            s2.skills_manager.begin_round([])
+            s2.skills_manager.end_round([])
+
+            s2.round = 2
+            s2.moves = {"101": "attack", "102": "defense"}
+            self.assertTrue(s2.skills_manager.select_blader_skill("101", 2)[0])  # energy: 75 -> 25
+            s2.skills_manager.begin_round([])
+            s2.skills_manager.end_round([])
+
+            s2.round = 3
+            s2.moves = {"101": None, "102": None}
+            self.assertEqual(s2.skills_manager.get_blader_energy("101"), 25)
+            can_r3_s2, reason_r3_s2 = s2.skills_manager.can_activate_blader_skill("101", 2)
+            self.assertFalse(can_r3_s2)
+            self.assertIn("still active", reason_r3_s2)
+            self.assertTrue(s2.skills_manager.can_activate_blader_skill("101", 1)[0])
+            ok_r3_s1, _ = s2.skills_manager.select_blader_skill("101", 1)
+            self.assertTrue(ok_r3_s1)
+
+        asyncio.run(run_async())
+
 
 if __name__ == "__main__":
     unittest.main()
