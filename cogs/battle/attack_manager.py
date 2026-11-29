@@ -73,6 +73,37 @@ if TYPE_CHECKING:
     from .session import BattleSession
 
 
+_FULL_CRITICAL_HIT_IDS = frozenset({"bb041", "bb166"})
+_FULL_CRITICAL_HIT_NAMES = frozenset({
+    "azeroth veyrath",
+    "argus prime org",
+    "argus prime",
+    "argus",
+})
+
+
+def critical_hit_allowed(blade: dict | None, move: str) -> bool:
+    """Return True when *blade* may roll the exclusive 5% Critical Hit on *move*.
+
+    Exclusive eligibility:
+      - Bloody Longinus (BB001): MOVE_SPECIAL only.
+      - Azeroth Veyrath (BB041): MOVE_ATTACK and MOVE_SPECIAL.
+      - ARGUS PRIME org (BB166) / Argus Boss Copies: MOVE_ATTACK and MOVE_SPECIAL.
+    """
+    if not blade or move not in (MOVE_ATTACK, MOVE_SPECIAL):
+        return False
+    bid = str(blade.get("id") or "").strip().casefold()
+    name = str(blade.get("name") or "").strip().casefold()
+    boss_source = str(blade.get("boss_source") or "").strip().casefold()
+    if bid == "bb001" or name == "bloody longinus":
+        return move == MOVE_SPECIAL
+    return (
+        bid in _FULL_CRITICAL_HIT_IDS
+        or boss_source == "argus"
+        or name in _FULL_CRITICAL_HIT_NAMES
+    )
+
+
 class AttackManager:
     """Owns the full attack-resolution pipeline for one BattleSession.
 
@@ -85,7 +116,7 @@ class AttackManager:
         self._active_crit_hits: dict[str, bool] = {}
 
     def _roll_critical_hit(self) -> bool:
-        """Roll the universal 5% Critical Hit chance for any Beyblade Attack."""
+        """Roll the 5% Critical Hit chance for eligible Beyblade moves."""
         engine = getattr(self.session, "type_gimmicks", None)
         rng_fn = getattr(engine, "rng", None) if engine is not None else None
         if not callable(rng_fn):
@@ -190,7 +221,7 @@ class AttackManager:
 
         # ── Raw damage from damage_rules ──────────────────────────────────────
         ostats = self.session.ability.dranzer.attack_stats(mkey, ostats)
-        if mmove == MOVE_ATTACK:
+        if mmove == MOVE_ATTACK and critical_hit_allowed(mblade, MOVE_ATTACK):
             engine = getattr(self.session, "type_gimmicks", None)
             has_crit_strike = bool(
                 (engine and engine.critical_applies(mkey, mmove))
@@ -970,6 +1001,20 @@ class AttackManager:
         total_dmg = 0
         chain_crit_active = False
         has_chain_crit = bool(_sm_block.get("chain_crit"))
+        self._active_crit_hits.pop(mkey, None)
+        _tg_engine = getattr(self.session, "type_gimmicks", None)
+        _has_special_crit = bool(
+            (_tg_engine and _tg_engine.critical_applies(mkey, MOVE_SPECIAL))
+            or getattr(ab_eng, "special_guaranteed_crit", {}).get(mkey, False)
+        )
+        if (
+            not self_managed
+            and hits > 0
+            and critical_hit_allowed(mblade, MOVE_SPECIAL)
+            and not _has_special_crit
+            and self._roll_critical_hit()
+        ):
+            self._active_crit_hits[mkey] = True
         for hit_n in range(hits):
             base_for_hit = hit_table[hit_n] if hit_n < len(hit_table) else per_hit
             if phoenix.owned(mkey):
@@ -1016,6 +1061,14 @@ class AttackManager:
                 minimum_hit_damage=_min_hit_dmg,
             )
 
+            if _tg_engine is None and not self_managed and self._active_crit_hits.get(mkey, False):
+                hit_dmg *= CRITICAL_HIT_DAMAGE_MULT
+                ab_eng.last_hit_was_crit = True
+                if is_first and hit_dmg > 0:
+                    logs.append(
+                        f"  ⚡ **Critical Hit!** {mblade['name']} deals **150% damage** and ignores **60% Defense**!"
+                    )
+
             # Passive flat damage reduction (Dead Phoenix / Undying Blaze)
             # Skipped if the Special explicitly ignores defense
             if not ignores_def and not getattr(self.session, "type_gimmicks", None):
@@ -1044,6 +1097,7 @@ class AttackManager:
             if hits > 1:
                 logs.append(f"  💥 **Hit {hit_n + 1}/{hits}** — **{hit_dmg} dmg** before avatar defenses")
 
+        self._active_crit_hits.pop(mkey, None)
         if hits > 1:
             logs.append(f"  🔥 **Special damage before avatar defenses: {total_dmg}**")
 

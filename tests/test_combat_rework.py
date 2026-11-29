@@ -114,79 +114,179 @@ class RealRounds(unittest.IsolatedAsyncioTestCase):
         await turn(critical, 'attack', 'charge')
         self.assertLessEqual(abs((c - critical.hp[E]) - 2 * (n - normal.hp[E])), 1)
 
-    async def test_universal_critical_hit_five_percent_boundary_all_types_and_distinct_from_strike(self):
+    async def test_exclusive_critical_hit_eligibility_and_mechanics(self):
+        import copy
+        import json
+        from pathlib import Path
+        from unittest.mock import patch
         from cogs.battle.constants import WINNING_BONUS_MULT
-        # 5% activation boundary on Attack move for non-Attack Beyblades too
-        for btype in ('Defense', 'Stamina', 'Balance', 'Unknown'):
-            for roll, expect_crit in ((0.049999, True), (0.05, False), (0.99, False)):
-                s = self.session(btype, 'Unknown')
-                s.type_gimmicks.rng = lambda r=roll: r
-                before = s.hp[E]
-                s.moves = {P: 'attack', E: 'charge'}
-                await s._BattleSession__resolve_round_body()
-                dmg = before - s.hp[E]
-                eff_p = effective_stats(s, P)
+        from cogs.battle.boss import argus as ag
+        from cogs.battle.boss.boss_copy import roll_copy, to_blade as boss_copy_to_blade
+        from tools.sim_battle_ticks import BattleSession, FakeChannel, FakePlayer, get_beyblade
+
+        root = Path(__file__).resolve().parents[1] / "beys"
+        bloody_longinus = json.loads((root / "bloody_longinus.json").read_text(encoding="utf-8"))
+        azeroth_veyrath = json.loads((root / "azeroth_veyrath.json").read_text(encoding="utf-8"))
+        argus_prime_org = json.loads((root / "argus_prime_org.json").read_text(encoding="utf-8"))
+        argus_boss_copy = boss_copy_to_blade(roll_copy(ag.ARGUS, forced_grade="Perfect"), ag.ARGUS)
+
+        def make_session(p_blade, e_type="Defense"):
+            p_copy = copy.deepcopy(p_blade)
+            p_copy["stats"] = dict(p_copy.get("stats") or {}, hp=500)
+            foe = copy.deepcopy(get_beyblade("Void Longinus"))
+            foe["name"], foe["type"], foe["abilities"] = "Target", e_type, []
+            foe.pop("id", None)
+            foe["stats"].update(hp=500, attack=300, defense=300, stamina=200)
+            s = BattleSession(
+                None, FakeChannel(), FakePlayer(int(P), "A"),
+                FakePlayer(int(E), "B"), p_copy, foe, payout=False,
+            )
+            for key in (P, E):
+                s._prefetch[key] = {"profile": {"wins": 0, "losses": 0, "coins": 0, "xp": 0}}
+                s.stamina_manager.max_stamina[key] = 20
+                s.stamina_manager.stamina[key] = 20
+                s.bey_levels[key] = 100
+            s.special_stats[P] = p_blade["stats"].get("special", p_blade["stats"].get("attack", 100))
+            return s
+
+        # 1. Non-eligible Beyblades NEVER trigger Critical Hit (Attack or Special)
+        for btype in ("Defense", "Stamina", "Balance", "Unknown"):
+            s_atk = self.session(btype, "Unknown")
+            s_atk.type_gimmicks.rng = lambda: 0.0
+            before = s_atk.hp[E]
+            s_atk.moves = {P: "attack", E: "charge"}
+            await s_atk._BattleSession__resolve_round_body()
+            eff_p = effective_stats(s_atk, P)
+            self.assertEqual(
+                before - s_atk.hp[E],
+                hp_damage(base_damage(100, 100, eff_p["attack"], 300) * WINNING_BONUS_MULT),
+            )
+            sent_text = " ".join(str(m["embed"].to_dict() if isinstance(m, dict) and m.get("embed") else m) for m in s_atk.channel.sent)
+            self.assertNotIn("Critical Hit!", sent_text)
+
+            s_sp = self.session(btype, "Unknown")
+            s_sp.blades[P]["special_move"] = {"hits": 1, "damage_per_hit": 200}
+            s_sp.special_stats[P] = s_sp.blades[P]["stats"]["special"]
+            s_sp.stamina_manager.gauge[P] = 150
+            s_sp.type_gimmicks.rng = lambda: 0.0
+            before_sp = s_sp.hp[E]
+            s_sp.moves = {P: "special", E: "charge"}
+            await s_sp._BattleSession__resolve_round_body()
+            self.assertEqual(before_sp - s_sp.hp[E], 200)
+
+        # Generic Attack Bey still keeps its own Critical Strike gimmick, never Critical Hit
+        s_gen_atk = self.session("Attack", "Unknown")
+        rolls = iter([0.99, 0.0])  # gimmick Critical Strike misses, Attack Critical Hit would roll 0.0
+        s_gen_atk.type_gimmicks.rng = lambda: next(rolls)
+        before_ga = s_gen_atk.hp[E]
+        s_gen_atk.moves = {P: "attack", E: "charge"}
+        await s_gen_atk._BattleSession__resolve_round_body()
+        self.assertEqual(
+            before_ga - s_gen_atk.hp[E],
+            hp_damage(base_damage(100, 100, effective_stats(s_gen_atk, P)["attack"], 300) * WINNING_BONUS_MULT),
+        )
+
+        # 2. Bloody Longinus (BB001): Special ONLY (no Critical Hit on Attack)
+        s_bl_atk = make_session(bloody_longinus, "Unknown")
+        eff_bl = effective_stats(s_bl_atk, P)
+        rolls = iter([0.99, 0.0])  # suppress Attack Critical Strike; roll 0.0 for Critical Hit
+        s_bl_atk.type_gimmicks.rng = lambda: next(rolls)
+        before_bl_a = s_bl_atk.hp[E]
+        s_bl_atk.moves = {P: "attack", E: "charge"}
+        with patch("cogs.abilities.ability_engine.random.random", return_value=0.99):
+            await s_bl_atk._BattleSession__resolve_round_body()
+        sent_bl_a = " ".join(str(m["embed"].to_dict() if isinstance(m, dict) and m.get("embed") else m) for m in s_bl_atk.channel.sent)
+        self.assertNotIn("Critical Hit!", sent_bl_a)
+        self.assertEqual(
+            before_bl_a - s_bl_atk.hp[E],
+            hp_damage(base_damage(100, 100, eff_bl["attack"], 300) * WINNING_BONUS_MULT),
+        )
+
+        # Bloody Longinus Special: 5% boundary + Defense passive 60% pierce
+        for roll, expect_crit in ((0.049999, True), (0.05, False)):
+            s_bl_sp = make_session(bloody_longinus, "Defense")
+            s_bl_sp.stamina_manager.gauge[P] = 150
+            s_bl_sp.type_gimmicks.rng = lambda r=roll: r
+            before_bl_s = s_bl_sp.hp[E]
+            s_bl_sp.moves = {P: "special", E: "charge"}
+            with patch("cogs.abilities.ability_engine.random.random", return_value=0.99):
+                await s_bl_sp._BattleSession__resolve_round_body()
+            base_sp = 200
+            if expect_crit:
+                expected_sp = hp_damage(base_sp * 1.5 * (1 - 0.14 * 0.40))
+            else:
+                expected_sp = hp_damage(base_sp * (1 - 0.14))
+            self.assertEqual(before_bl_s - s_bl_sp.hp[E], expected_sp, f"Bloody Longinus Special @ roll={roll}")
+
+        # Bloody Longinus 4-stack Awakened Dragon Scream uses x2.0 + 50% pierce and does NOT stack Critical Hit
+        s_bl_4 = make_session(bloody_longinus, "Defense")
+        s_bl_4.ability.counters[(P, "squall")] = 4
+        s_bl_4.stamina_manager.gauge[P] = 150
+        s_bl_4.type_gimmicks.rng = lambda: 0.01
+        before_bl_4 = s_bl_4.hp[E]
+        s_bl_4.moves = {P: "special", E: "charge"}
+        with patch("cogs.abilities.ability_engine.random.random", return_value=0.99):
+            await s_bl_4._BattleSession__resolve_round_body()
+        self.assertEqual(before_bl_4 - s_bl_4.hp[E], hp_damage(400 * 2.0 * (1 - 0.14 * 0.50)))
+        sent_bl_4 = " ".join(str(m["embed"].to_dict() if isinstance(m, dict) and m.get("embed") else m) for m in s_bl_4.channel.sent)
+        self.assertNotIn("ignores **60% Defense**", sent_bl_4)
+
+        # 3. Azeroth Veyrath (BB041), ARGUS PRIME org (BB166), and Argus Boss Copy (ARGUS PRIME):
+        #    FULL eligibility -> 5% Critical Hit on BOTH Attack and Special (60% DEF ignore + 150% dmg)
+        for label, b_def in (
+            ("Azeroth Veyrath", azeroth_veyrath),
+            ("ARGUS PRIME org", argus_prime_org),
+            ("ARGUS PRIME copy", argus_boss_copy),
+        ):
+            atk_dmgs = {}
+            for crit_roll, expect_crit in ((0.049999, True), (0.05, False)):
+                s_full_a = make_session(b_def, "Defense")
+                roll_seq = iter([0.99, crit_roll])
+                s_full_a.type_gimmicks.rng = lambda it=roll_seq: next(it)
+                before_fa = s_full_a.hp[E]
+                s_full_a.moves = {P: "attack", E: "charge"}
+                with patch("cogs.abilities.ability_engine.random.random", return_value=0.99):
+                    await s_full_a._BattleSession__resolve_round_body()
+                dmg_fa = before_fa - s_full_a.hp[E]
+                atk_dmgs[expect_crit] = dmg_fa
+                sent_fa = " ".join(str(m["embed"].to_dict() if isinstance(m, dict) and m.get("embed") else m) for m in s_full_a.channel.sent)
                 if expect_crit:
-                    # 60% DEF ignore in calc_damage (* WINNING_BONUS_MULT for Attack vs Charge), then * 1.5 Critical Hit
-                    expected = hp_damage(base_damage(100, 100, eff_p['attack'], 300 * 0.40) * WINNING_BONUS_MULT * 1.5)
-                    self.assertEqual(dmg, expected, f"{btype} @ roll={roll}")
-                    sent_text = " ".join(str(m["embed"].to_dict() if isinstance(m, dict) and m.get("embed") else m) for m in s.channel.sent)
-                    self.assertIn("Critical Hit!", sent_text)
-                    self.assertNotIn("Critical Strike", sent_text)
+                    self.assertIn("Critical Hit!", sent_fa, f"{label} Attack should trigger Critical Hit at {crit_roll}")
                 else:
-                    expected = hp_damage(base_damage(100, 100, eff_p['attack'], 300) * WINNING_BONUS_MULT)
-                    self.assertEqual(dmg, expected, f"{btype} @ roll={roll}")
+                    self.assertNotIn("Critical Hit!", sent_fa, f"{label} Attack should NOT trigger Critical Hit at {crit_roll}")
+            self.assertGreater(atk_dmgs[True], atk_dmgs[False], f"{label} Attack Critical Hit must deal more damage")
 
-        # Exact math check: 300 ATK vs 300 DEF (Attack vs Attack mirror -> base 102 without crit, 252 * 1.5 = 378 with Critical Hit)
-        s_plain = self.session('Unknown', 'Unknown')
-        s_crit = self.session('Unknown', 'Unknown')
-        s_plain.type_gimmicks.rng = lambda: 0.99
-        s_crit.type_gimmicks.rng = lambda: 0.01
-        before_p, before_c = s_plain.hp[E], s_crit.hp[E]
-        s_plain.moves = {P: 'attack', E: 'attack'}
-        s_crit.moves = {P: 'attack', E: 'attack'}
-        await s_plain._BattleSession__resolve_round_body()
-        await s_crit._BattleSession__resolve_round_body()
-        self.assertEqual(before_p - s_plain.hp[E], 102)
-        self.assertEqual(before_c - s_crit.hp[E], 378)
+            sp_dmgs = {}
+            for crit_roll, expect_crit in ((0.049999, True), (0.05, False)):
+                s_full_s = make_session(b_def, "Defense")
+                s_full_s.stamina_manager.gauge[P] = 150
+                s_full_s.type_gimmicks.rng = lambda r=crit_roll: r
+                before_fs = s_full_s.hp[E]
+                s_full_s.moves = {P: "special", E: "charge"}
+                with patch("cogs.abilities.ability_engine.random.random", return_value=0.99):
+                    await s_full_s._BattleSession__resolve_round_body()
+                sp_dmgs[expect_crit] = before_fs - s_full_s.hp[E]
+                sent_fs = " ".join(str(m["embed"].to_dict() if isinstance(m, dict) and m.get("embed") else m) for m in s_full_s.channel.sent)
+                if expect_crit:
+                    self.assertIn("Critical Hit!", sent_fs, f"{label} Special should trigger Critical Hit at {crit_roll}")
+                else:
+                    self.assertNotIn("Critical Hit!", sent_fs, f"{label} Special should NOT trigger Critical Hit at {crit_roll}")
+            self.assertGreater(sp_dmgs[True], sp_dmgs[False], f"{label} Special Critical Hit must deal more damage")
 
-        # Defense-type target (Attack vs Charge = 567): 60% DEF stat ignore + 60% reduction of Defense passive (-14% -> -5.6%)
-        s_def = self.session('Unknown', 'Defense')
-        s_def.type_gimmicks.rng = lambda: 0.01
-        before_d = s_def.hp[E]
-        s_def.moves = {P: 'attack', E: 'charge'}
-        await s_def._BattleSession__resolve_round_body()
-        self.assertEqual(before_d - s_def.hp[E], hp_damage(567 * (1 - 0.14 * 0.40)))
-
-        # Distinct from Critical Strike:
-        # 1) Attack Bey rolling 0.99 on gimmick begin_round and 0.01 on Attack still lands Critical Hit
-        s_atk = self.session('Attack', 'Unknown')
-        rolls = iter([0.99, 0.01])
-        s_atk.type_gimmicks.rng = lambda: next(rolls)
-        before_a = s_atk.hp[E]
-        s_atk.moves = {P: 'attack', E: 'charge'}
-        await s_atk._BattleSession__resolve_round_body()
-        self.assertEqual(before_a - s_atk.hp[E], hp_damage(base_damage(100, 100, 330, 120) * WINNING_BONUS_MULT * 1.5))
-
-        # 2) Critical Hit does NOT trigger on Specials and does NOT pierce Kinetic Counter (unlike Critical Strike)
-        s_kin = self.session('Balance', 'Defense')
-        s_kin.type_gimmicks.forced.add((E, 'kinetic_counter'))
-        s_kin.type_gimmicks.rng = lambda: 0.01
-        before_k_e, before_k_p = s_kin.hp[E], s_kin.hp[P]
-        s_kin.moves = {P: 'attack', E: 'defense'}
-        await s_kin._BattleSession__resolve_round_body()
-        self.assertEqual(s_kin.hp[E], before_k_e)
-        self.assertEqual(s_kin.hp[P], before_k_p)
-
-        s_spec = self.session('Stamina', 'Unknown')
-        s_spec.blades[P]['special_move'] = {'hits': 1, 'damage_per_hit': 200}
-        s_spec.special_stats[P] = s_spec.blades[P]['stats']['special']
-        s_spec.stamina_manager.gauge[P] = 150
-        s_spec.type_gimmicks.rng = lambda: 0.01
-        before_sp = s_spec.hp[E]
-        s_spec.moves = {P: 'special', E: 'charge'}
-        await s_spec._BattleSession__resolve_round_body()
-        self.assertEqual(before_sp - s_spec.hp[E], 200)
+        # Azeroth Attack Critical Hit vs Defense counter keeps defender's full defense for counter-damage
+        s_cnt = make_session(azeroth_veyrath, "Defense")
+        s_cnt_plain = make_session(azeroth_veyrath, "Defense")
+        rolls_cnt = iter([0.99, 0.99, 0.01])
+        rolls_pln = iter([0.99, 0.99, 0.99])
+        s_cnt.type_gimmicks.rng = lambda: next(rolls_cnt, 0.99)
+        s_cnt_plain.type_gimmicks.rng = lambda: next(rolls_pln, 0.99)
+        before_p_cnt, before_p_pln = s_cnt.hp[P], s_cnt_plain.hp[P]
+        s_cnt.moves = {P: "attack", E: "defense"}
+        s_cnt_plain.moves = {P: "attack", E: "defense"}
+        with patch("cogs.abilities.ability_engine.random.random", return_value=0.99):
+            await s_cnt._BattleSession__resolve_round_body()
+            await s_cnt_plain._BattleSession__resolve_round_body()
+        self.assertEqual(before_p_cnt - s_cnt.hp[P], before_p_pln - s_cnt_plain.hp[P])
 
     async def test_defense_passive_unconditional(self):
         defense, neutral = self.session('Unknown', 'Defense'), self.session('Unknown', 'Unknown')
