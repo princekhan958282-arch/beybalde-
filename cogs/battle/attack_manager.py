@@ -80,6 +80,11 @@ _FULL_CRITICAL_HIT_NAMES = frozenset({
     "argus prime",
     "argus",
 })
+_RADIANT_CRITICAL_HIT_NAMES = frozenset({
+    "radiant valkyrie",
+    "radiant valkyrie: silver flame",
+})
+_RADIANT_CRITICAL_HIT_SPEC = (0.35, 1.50, 0.30)
 
 
 def critical_hit_spec(blade: dict | None, move: str) -> tuple[float, float, float] | None:
@@ -89,6 +94,7 @@ def critical_hit_spec(blade: dict | None, move: str) -> tuple[float, float, floa
       - Bloody Longinus (BB001): MOVE_SPECIAL only (5%, 150% dmg, 60% DEF ignore).
       - Azeroth Veyrath (BB041): MOVE_ATTACK & MOVE_SPECIAL (5%, 150% dmg, 60% DEF ignore).
       - ARGUS PRIME org (BB166) / Argus Boss Copies: MOVE_ATTACK & MOVE_SPECIAL (5%, 150% dmg, 60% DEF ignore).
+      - Radiant Valkyrie (BB113): MOVE_ATTACK & MOVE_SPECIAL (35%, 150% dmg, 30% DEF ignore).
     """
     if not blade or move not in (MOVE_ATTACK, MOVE_SPECIAL):
         return None
@@ -101,6 +107,8 @@ def critical_hit_spec(blade: dict | None, move: str) -> tuple[float, float, floa
         return None
     if bid in _FULL_CRITICAL_HIT_IDS or boss_source == "argus" or name in _FULL_CRITICAL_HIT_NAMES:
         return (CRITICAL_HIT_CHANCE, CRITICAL_HIT_DAMAGE_MULT, CRITICAL_HIT_DEF_IGNORE)
+    if bid == "bb113" or name in _RADIANT_CRITICAL_HIT_NAMES:
+        return _RADIANT_CRITICAL_HIT_SPEC
     return None
 
 

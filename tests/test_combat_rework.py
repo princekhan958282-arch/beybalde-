@@ -328,6 +328,116 @@ class RealRounds(unittest.IsolatedAsyncioTestCase):
             )
         self.assertGreater(dmg_stub, 200)
 
+    async def test_radiant_valkyrie_passive_buff_defense_ignore_and_crit_hit(self):
+        import copy
+        import json
+        import math
+        from pathlib import Path
+        from unittest.mock import patch
+        from cogs.battle.constants import WINNING_BONUS_MULT
+        from tools.sim_battle_ticks import BattleSession, FakeChannel, FakePlayer, get_beyblade
+
+        root = Path(__file__).resolve().parents[1] / "beys"
+        rv = json.loads((root / "radiant_valkyrie.json").read_text(encoding="utf-8"))
+
+        def make_rv(e_type="Defense", e_def=300):
+            p_copy = copy.deepcopy(rv)
+            p_copy["stats"] = dict(p_copy["stats"], hp=500)
+            foe = copy.deepcopy(get_beyblade("Void Longinus"))
+            foe["name"], foe["type"], foe["abilities"] = "Target", e_type, []
+            foe.pop("id", None)
+            foe["stats"].update(hp=500, attack=300, defense=e_def, stamina=200)
+            s = BattleSession(
+                None, FakeChannel(), FakePlayer(int(P), "A"),
+                FakePlayer(int(E), "B"), p_copy, foe, payout=False,
+            )
+            for key in (P, E):
+                s._prefetch[key] = {"profile": {"wins": 0, "losses": 0, "coins": 0, "xp": 0}}
+                s.stamina_manager.max_stamina[key] = 20
+                s.stamina_manager.stamina[key] = 20
+                s.bey_levels[key] = 100
+            s.special_stats[P] = rv["stats"]["special"]
+            return s
+
+        # 1. Permanent +20% dmg_amp + 15% passive Defense Ignore on Attack, and 35% Crit Hit (150% dmg + 30% DEF ignore)
+        s0 = make_rv("Defense", 300)
+        self.assertAlmostEqual(s0.status.get_dmg_amp(P), 0.20)
+        self.assertAlmostEqual(s0.ability.pierce_pct(P, s0.blades[P]), 15.0)
+
+        for roll, expect_crit in ((0.349999, True), (0.35, False)):
+            s_a = make_rv("Defense", 300)
+            eff_p = effective_stats(s_a, P)
+            r_it = iter([0.99, roll])  # skip Critical Strike gimmick, test 35% boundary
+            s_a.type_gimmicks.rng = lambda it=r_it: next(it, 0.99)
+            before = s_a.hp[E]
+            s_a.moves = {P: "attack", E: "charge"}
+            with patch("cogs.abilities.ability_engine.random.random", return_value=0.99):
+                await s_a._BattleSession__resolve_round_body()
+            dmg = before - s_a.hp[E]
+
+            # 15% passive pierce toward neutral (= max(1, min(300, ATK)))
+            neutral = max(1, min(300, max(1, eff_p["attack"])))
+            def_after_15 = 300 - (300 - neutral) * 0.15
+            def_eff = max(1.0, def_after_15 * 0.70) if expect_crit else def_after_15
+            raw = base_damage(100, 100, eff_p["attack"], def_eff) * WINNING_BONUS_MULT
+            amp_raw = raw + math.ceil(raw * 0.20)
+            rush = math.ceil(eff_p["attack"] * (0.13 + 0.08))
+            after_rush = amp_raw + rush
+            if expect_crit:
+                expected = hp_damage(after_rush * 1.50 * (1 - 0.14 * 0.70))
+            else:
+                expected = hp_damage(after_rush * (1 - 0.14))
+            self.assertEqual(dmg, expected, f"Radiant Valkyrie Attack @ roll={roll}")
+            sent_a = " ".join(str(m["embed"].to_dict() if isinstance(m, dict) and m.get("embed") else m) for m in s_a.channel.sent)
+            if expect_crit:
+                self.assertIn("150% damage", sent_a)
+                self.assertIn("30% Defense", sent_a)
+            else:
+                self.assertNotIn("Critical Hit!", sent_a)
+
+        # 2. Special move: 15% Defense Ignore passive + +20% permanent dmg_amp + Silver Flame Awakening (+11%)
+        #    and 35% Crit Hit (+30% DEF ignore -> 45% total Special pierce, x1.50 dmg)
+        for roll, expect_crit in ((0.349999, True), (0.35, False)):
+            s_sp = make_rv("Defense", 300)
+            eff_sp = effective_stats(s_sp, P)
+            s_sp.stamina_manager.gauge[P] = 150
+            s_sp.type_gimmicks.rng = lambda r=roll: r
+            before_sp = s_sp.hp[E]
+            s_sp.moves = {P: "special", E: "charge"}
+            with patch("cogs.abilities.ability_engine.random.random", return_value=0.99):
+                await s_sp._BattleSession__resolve_round_body()
+            dmg_sp = before_sp - s_sp.hp[E]
+            base_sp = 170 + math.ceil(170 * 0.20) + round(eff_sp["attack"] * 0.52)
+            pierce_pct = 45 if expect_crit else 15
+            if expect_crit:
+                expected_sp = hp_damage(base_sp * 1.50 * (1 - 0.14 * (1 - pierce_pct / 100)))
+            else:
+                expected_sp = hp_damage(base_sp * (1 - 0.14 * (1 - pierce_pct / 100)))
+            self.assertEqual(dmg_sp, expected_sp, f"Radiant Valkyrie Special @ roll={roll}")
+            # Silver Flame adds +11% timed dmg_amp on top of permanent +20%
+            self.assertAlmostEqual(s_sp.status.get_dmg_amp(P), 0.31, places=4)
+            self.assertEqual(s_sp.blades[P]["name"], "Radiant Valkyrie: Silver Flame")
+
+        # 3. Silver Flame expiry preserves permanent +20% dmg_amp AND Silver Flame form still retains 35% Critical Hit
+        s_sf = make_rv("Defense", 300)
+        s_sf.stamina_manager.gauge[P] = 150
+        s_sf.type_gimmicks.rng = lambda: 0.99
+        s_sf.moves = {P: "special", E: "charge"}
+        with patch("cogs.abilities.ability_engine.random.random", return_value=0.99):
+            await s_sf._BattleSession__resolve_round_body()
+        # Next round while evolved to "Radiant Valkyrie: Silver Flame" -> 35% Critical Hit still triggers
+        s_sf.stamina_manager.gauge[P] = 0
+        s_sf.type_gimmicks.rng = lambda it=iter([0.99, 0.25]): next(it, 0.99)
+        s_sf.moves = {P: "attack", E: "charge"}
+        with patch("cogs.abilities.ability_engine.random.random", return_value=0.99):
+            await s_sf._BattleSession__resolve_round_body()
+        sent_sf = " ".join(str(m["embed"].to_dict() if isinstance(m, dict) and m.get("embed") else m) for m in s_sf.channel.sent)
+        self.assertIn("Radiant Valkyrie: Silver Flame deals **150% damage** and ignores **30% Defense**", sent_sf)
+        # Advance remaining Silver Flame turns and verify permanent +20% dmg_amp survives
+        s_sf.ability.tick_dmg_amps()
+        s_sf.ability.tick_dmg_amps()
+        self.assertAlmostEqual(s_sf.status.get_dmg_amp(P), 0.20, places=4)
+
     async def test_defense_passive_unconditional(self):
         defense, neutral = self.session('Unknown', 'Defense'), self.session('Unknown', 'Unknown')
         before_d, before_n = defense.hp[E], neutral.hp[E]
