@@ -26,6 +26,7 @@ class BonusCaps(unittest.IsolatedAsyncioTestCase):
                  'stats': {'attack': attack, 'defense': 1000, 'stamina': 1000, 'hp': 100}}
         s = await H.BattleSession.create(None, H.FakeChannel(), H.FakePlayer(101, 'A'),
             H.FakePlayer(102, 'B'), blade, copy.deepcopy(blade), payout=False)
+        s.skills_manager._apply_blader_slot_window('101', s.avatar_cards['101'], 1, card['skills'][0]['name'], [])
         return s, p, card
 
     async def test_each_progression_source_increases_damage_below_cap(self):

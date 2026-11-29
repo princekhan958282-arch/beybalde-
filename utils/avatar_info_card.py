@@ -221,7 +221,7 @@ def render_avatar_info_card(avatar, *, owned=False, equipped=False, level=1,
             paragraph(summary,(621,460,818),2,23)
             if skills:
                 text('Use Avatar Skill during battle' if avatar.get('active_battle_skills')
-                     else 'Select one signature skill',(621,515,815),19,dim)
+                     else 'Use Blader Skill during battle',(621,515,815),19,dim)
         levels = skill_levels if isinstance(skill_levels,dict) else {}
         for i,y in enumerate([644,699,754]):
             if i<len(skills):

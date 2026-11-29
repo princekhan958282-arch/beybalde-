@@ -655,22 +655,24 @@ class TestNewBitBeastAvatarsAndShop(unittest.TestCase):
 
     def test_in_battle_skill_activation_updates_avatar_bonuses_and_rules(self):
         from tools import sim_story as H
+        from cogs.battle.boss import boss_battle as BB
 
         async def run_async():
             self.engine.load()
             p1 = H.FakePlayer(101, "Player 1")
             p2 = H.FakePlayer(102, "Player 2")
-            H.seed_profile(101, equipped_avatar="avatar_x002")  # Argus
+            H.seed_profile(101, equipped_avatar="avatar_x002", avatar_skill={"avatar_x002": 3})  # Argus
             H.seed_profile(102)
             blade = {"name": "Test", "type": "Balance", "stats": {"attack": 100, "defense": 100, "stamina": 100, "special": 100, "hp": 100}, "abilities": []}
             s = await H.BattleSession.create(None, H.FakeChannel(), p1, p2, blade, blade, ranked=False)
 
-            # Initially slot 1 from a info
-            self.assertEqual(s.avatar_skill_slots["101"], 1)
+            # PvP/Story must NOT pre-activate any Blader skill from ;ainfo / ;askill at battle start
+            self.assertEqual(s.avatar_skill_slots["101"], 0)
             self.assertEqual(s.avatar_bonuses["101"].crit_percent, 0)
-            self.assertEqual(s.avatar_bonuses["101"].attack_percent, 0.3)
+            self.assertEqual(s.avatar_bonuses["101"].attack_percent, 0)
+            self.assertEqual(s.avatar_bonuses["101"].immortal_rounds, 0)
 
-            # Player selects skill 2 (Piercing Gaze: crit_percent=0.4, gauge_on_crit=50) in battle
+            # Player activates skill 2 (Piercing Gaze: crit_percent=0.4, gauge_on_crit=50) in battle
             ok, msg = s.skills_manager.select_blader_skill("101", 2)
             self.assertTrue(ok)
             self.assertEqual(s.avatar_skill_slots["101"], 2)
@@ -679,28 +681,121 @@ class TestNewBitBeastAvatarsAndShop(unittest.TestCase):
             s.moves = {"101": "attack", "102": "defense"}
             s.skills_manager.begin_round(logs)
 
-            # Check bonuses dynamically updated to skill 2
+            # Check bonuses dynamically updated to skill 2 for round 1
             self.assertEqual(s.avatar_skill_slots["101"], 2)
             self.assertEqual(s.avatar_bonuses["101"].crit_percent, 0.4)
             self.assertEqual(s.avatar_bonuses["101"].gauge_on_crit, 50.0)
             self.assertEqual(s.avatar_bonuses["101"].attack_percent, 0)
 
-            # Now test Valt Aoi rule-based activation
-            H.seed_profile(101, equipped_avatar="avatar_s107")  # Valt Aoi
+            # End of Round 1: 2-round window must still remain active for Round 2
+            end_logs_r1 = []
+            s.skills_manager.end_round(end_logs_r1)
+            self.assertEqual(s.avatar_skill_slots["101"], 2)
+            self.assertEqual(s.avatar_bonuses["101"].crit_percent, 0.4)
+
+            # Round 2 resolves, then at end of Round 2 the 2-round window expires
+            s.round = 2
+            s.moves = {"101": "attack", "102": "defense"}
+            s.skills_manager.begin_round([])
+            self.assertEqual(s.avatar_bonuses["101"].crit_percent, 0.4)
+            end_logs_r2 = []
+            s.skills_manager.end_round(end_logs_r2)
+            self.assertEqual(s.avatar_skill_slots["101"], 0)
+            self.assertEqual(s.avatar_bonuses["101"].crit_percent, 0)
+            self.assertEqual(s.avatar_bonuses["101"].gauge_on_crit, 0)
+            self.assertTrue(any("wore off" in line for line in end_logs_r2))
+
+            # Boss Battles still honor the ;askill standing pick
+            with patch.object(BB.bcopy, "equipped_blade", return_value=(blade, None)):
+                boss_fighter, _ = await BB._player_fighter(101)
+            self.assertEqual(boss_fighter.avatar_skill_slot, 3)
+
+            # Now test Valt Aoi rule-based activation & 2-round expiry
+            H.seed_profile(101, equipped_avatar="avatar_s107", avatar_skill={"avatar_s107": 1})  # Valt Aoi
             s2 = await H.BattleSession.create(None, H.FakeChannel(), p1, p2, blade, blade, ranked=False)
-            initial_rules = [r["_name"] for _, r in s2.ability._avatar_rules_for("101")]
-            self.assertEqual(initial_rules, ["Valkyrie Strike"])
+            self.assertEqual(s2.avatar_skill_slots["101"], 0)
+            self.assertEqual(s2.ability._avatar_rules_for("101"), [])
 
             # Select skill 2 (Brave Sword) in battle
             ok2, _ = s2.skills_manager.select_blader_skill("101", 2)
             self.assertTrue(ok2)
-            logs2 = []
             s2.moves = {"101": "attack", "102": "defense"}
-            s2.skills_manager.begin_round(logs2)
+            s2.skills_manager.begin_round([])
 
-            # Check rules dynamically switched to Brave Sword
-            after_rules = [r["_name"] for _, r in s2.ability._avatar_rules_for("101")]
-            self.assertEqual(after_rules, ["Brave Sword", "Brave Sword"])
+            # Rules active in Round 1 and Round 2, then revert to [] after Round 2
+            self.assertEqual([r["_name"] for _, r in s2.ability._avatar_rules_for("101")], ["Brave Sword", "Brave Sword"])
+            s2.skills_manager.end_round([])
+            self.assertEqual([r["_name"] for _, r in s2.ability._avatar_rules_for("101")], ["Brave Sword", "Brave Sword"])
+            s2.round = 2
+            s2.skills_manager.begin_round([])
+            s2.skills_manager.end_round([])
+            self.assertEqual(s2.avatar_skill_slots["101"], 0)
+            self.assertEqual(s2.ability._avatar_rules_for("101"), [])
+
+            # Test stability skill delta (Abyssal Warden slot 2: +30% stability) activates for 2 rounds and reverts
+            H.seed_profile(101, equipped_avatar="avatar_m002")
+            s3 = await H.BattleSession.create(None, H.FakeChannel(), p1, p2, blade, blade, ranked=False)
+            base_stab_max = s3.stability_manager.max["101"]
+            ok3, _ = s3.skills_manager.select_blader_skill("101", 2)
+            self.assertTrue(ok3)
+            s3.moves = {"101": "defense", "102": "attack"}
+            s3.skills_manager.begin_round([])
+            self.assertGreater(s3.stability_manager.max["101"], base_stab_max)
+            s3.skills_manager.end_round([])
+            self.assertGreater(s3.stability_manager.max["101"], base_stab_max)
+            s3.round = 2
+            s3.skills_manager.begin_round([])
+            s3.skills_manager.end_round([])
+            self.assertEqual(s3.stability_manager.max["101"], base_stab_max)
+
+            # Test Dyrroth defence break activated mid-battle on Round 4 works for Rounds 4 and 5 then expires
+            from cogs.battle import avatar_combat as AVC
+            H.seed_profile(101, equipped_avatar="avatar_x003")
+            s4 = await H.BattleSession.create(None, H.FakeChannel(), p1, p2, blade, blade, ranked=False)
+            s4.round = 4
+            ok4, _ = s4.skills_manager.select_blader_skill("101", 2)
+            self.assertTrue(ok4)
+            s4.moves = {"101": "attack", "102": "defense"}
+            s4.skills_manager.begin_round([])
+            broken_r4, _ = AVC.apply_defence_break(s4, "101", {"defense": 100})
+            self.assertLess(broken_r4["defense"], 100)
+            s4.skills_manager.end_round([])
+            s4.round = 5
+            s4.skills_manager.begin_round([])
+            broken_r5, _ = AVC.apply_defence_break(s4, "101", {"defense": 100})
+            self.assertLess(broken_r5["defense"], 100)
+            s4.skills_manager.end_round([])
+            s4.round = 6
+            expired_r6, _ = AVC.apply_defence_break(s4, "101", {"defense": 100})
+            self.assertEqual(expired_r6["defense"], 100)
+
+        asyncio.run(run_async())
+
+    def test_ainfo_does_not_preselect_skill_slot_and_keeps_skill_level_up(self):
+        from cogs.avatar.avatar_shop import AvatarShop
+        from cogs.avatar.avatar_progression_ui import ProgressionView, ActionSelect
+        from utils import avatar_info_card as AIC
+
+        async def run_async():
+            self.engine.load()
+            card = self.engine.get_avatar("avatar_x002")
+            profile = {"coins": 500000, "avatar_inventory": ["avatar_x002"], "equipped_avatar": "avatar_x002", "avatar_skill": {"avatar_x002": 2}}
+            fake = SimpleNamespace(
+                bot=None,
+                _resolve_avatar_query=lambda q: card,
+                _get_owned_avatar_ids=lambda uid: ["avatar_x002"],
+                _get_equipped_id=AsyncMock(return_value="avatar_x002"),
+            )
+            ctx = SimpleNamespace(author=SimpleNamespace(id=101), send=AsyncMock())
+            with patch("utils.database.get_user", AsyncMock(return_value=profile)), \
+                 patch.object(AIC, "render_avatar_info_card", return_value=None) as render_mock:
+                await AvatarShop.avatar_info.callback(fake, ctx, query="Argus")
+            self.assertEqual(render_mock.call_args.kwargs["active_skill_slot"], 0)
+            view = ctx.send.call_args.kwargs["view"]
+            self.assertIsInstance(view, ProgressionView)
+            self.assertEqual(view.active_slot, 0)
+            menu = next(c for c in view.children if isinstance(c, ActionSelect))
+            self.assertIn("skills", [o.value for o in menu.options])
 
         asyncio.run(run_async())
 

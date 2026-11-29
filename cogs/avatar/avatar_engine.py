@@ -518,7 +518,8 @@ class AvatarEngine:
         except Exception:                                # noqa: BLE001
             return {"attack": 0, "defense": 0, "stamina": 0}
 
-    async def _active_bonuses(self, player_id: int, avatar: dict, profile=None) -> dict:
+    async def _active_bonuses(self, player_id: int, avatar: dict, profile=None, *,
+                              slot: Optional[int] = None) -> dict:
         """The card's bonus block, narrowed to the skill in play.
 
         Swallows everything and falls back to the whole block: if the skill
@@ -531,9 +532,9 @@ class AvatarEngine:
             prof = profile if profile is not None else await get_user(player_id)
             from .avatar_scaling import scaled_card, selected_stats
             card = scaled_card(prof, avatar)
-            slot = AS.active_slot(prof, card)
-            block = AS.bonuses_for(card, slot)
-            for stat, gain in selected_stats(card, slot).items():
+            resolved_slot = AS.active_slot(prof, card) if slot is None else max(0, int(slot))
+            block = AS.bonuses_for(card, resolved_slot)
+            for stat, gain in selected_stats(card, resolved_slot).items():
                 key = 'defence_flat' if stat == 'defense' else stat + '_flat'
                 block[key] = block.get(key, 0) + gain
             return block
@@ -542,33 +543,12 @@ class AvatarEngine:
 
     # ── Battle API (the only method session.py needs to call) ─────────────────
 
-    async def get_battle_bonuses(self, player_id: int) -> AvatarBonuses:
+    async def get_battle_bonuses(self, player_id: int, slot: Optional[int] = None) -> AvatarBonuses:
         """
-        Called ONCE at battle start by session.py.
-        Returns an AvatarBonuses snapshot for the entire fight.
-        If no avatar is equipped, returns NULL_BONUSES (no effect).
-
-        The card's LEVEL is folded in here, and deliberately only here. Every
-        consumer of avatar bonuses — PvP, boss, Story, both card renderers and
-        their fallback embed paths — reaches them through this one method via
-        `loadout.avatar_bonuses()`, so levelling lands everywhere at once. That
-        is the same reasoning `utils/loadout.py` exists for: v55–v58 shipped
-        avatar bonuses that applied in PvP but not in boss fights and not on
-        either card, because four callers each did their own resolution.
-
-        Level 1 includes its first 15-point allocation. Star and level
-        bonuses are derived once from this same profile snapshot.
-
-        SIGNATURE SKILLS are filtered here for the same reason. A card with a
-        `skills` block now contributes only the ONE skill the player committed
-        to, and the choke point is what makes that true everywhere at once —
-        PvP, boss, Story and both card renderers — instead of in whichever
-        engine remembered to ask. The 27 cards with no skills are unaffected:
-        `avatar_skills.bonuses_for` hands their block back whole.
-
-        Card level bonuses are added AFTER the filter and are never gated. They
-        were bought with coins and belong to the card, not to a skill, so they
-        apply even when the player is out of energy for a skill entirely.
+        Called ONCE at battle start by session.py (with slot=0 so PvP/Story
+        battles never auto-activate a pre-selected skill before the player
+        uses the in-battle Blader Skill button) and by Boss/profile callers
+        (slot=None, reading AS.active_slot as before).
         """
         from utils.database import get_user
         profile = await get_user(player_id)
@@ -579,7 +559,7 @@ class AvatarEngine:
         if blader_id and ('avatar_inventory' not in profile or blader_id in profile['avatar_inventory']):
             blader = self.get_avatar(blader_id)
             if blader:
-                b = await self._active_bonuses(player_id, blader, profile)
+                b = await self._active_bonuses(player_id, blader, profile, slot=slot)
                 level_bonus = await self._level_bonus(player_id, blader_id, blader, profile)
                 from .avatar_config import avatar_bonus_cap
                 blader_bonuses = self.bonuses_from_block(b, level_bonus, stat_bonus_cap=avatar_bonus_cap(blader))
@@ -590,7 +570,8 @@ class AvatarEngine:
         if bb_id and ('avatar_inventory' not in profile or bb_id in profile['avatar_inventory']):
             bb = self.get_avatar(bb_id)
             if bb:
-                b = await self._active_bonuses(player_id, bb, profile)
+                bb_slot = 0 if slot is not None else None
+                b = await self._active_bonuses(player_id, bb, profile, slot=bb_slot)
                 level_bonus = await self._level_bonus(player_id, bb_id, bb, profile)
                 from .avatar_config import avatar_bonus_cap
                 bb_bonuses = self.bonuses_from_block(b, level_bonus, stat_bonus_cap=avatar_bonus_cap(bb))
@@ -633,7 +614,7 @@ class AvatarEngine:
         bb_bonuses = NULL_BONUSES
         if bb:
             scard_bb = scaled_card(prof, bb)
-            bb_slot = AS.active_slot(prof, scard_bb)
+            bb_slot = 0
             block_bb = AS.bonuses_for(scard_bb, bb_slot)
             for stat, gain in selected_stats(scard_bb, bb_slot).items():
                 key = 'defence_flat' if stat == 'defense' else stat + '_flat'

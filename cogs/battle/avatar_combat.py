@@ -74,11 +74,17 @@ def on_crit(session, key: str) -> list[str]:
 # ── Defence break ────────────────────────────────────────────────────────────
 
 def apply_defence_break(session, key: str, ostats: dict) -> tuple[dict, list[str]]:
-    """Shave a rolled fraction off the defender's DEF for the opening rounds."""
+    """Shave a rolled fraction off the defender's DEF for the active rounds."""
     av = _av(session, key)
     if av is None or av.defence_break_rounds <= 0:
         return ostats, []
-    frac = av.roll_defence_break(getattr(session, "round", 1))
+    round_no = getattr(session, "round", 1)
+    sm = getattr(session, "skills_manager", None) or getattr(session, "original_generation", None)
+    if sm and hasattr(sm, "effect"):
+        win = sm.effect(key, "blader_skill_window")
+        if win and win.get("activated_round"):
+            round_no = max(1, int(round_no) - int(win["activated_round"]) + 1)
+    frac = av.roll_defence_break(round_no)
     if frac <= 0.0:
         return ostats, []
     out = dict(ostats)

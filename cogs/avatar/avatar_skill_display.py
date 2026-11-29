@@ -110,7 +110,7 @@ def skill_stat_text(card, level):
     if card.get('active_battle_skills'):
         pct = number(C.EMPOWER_PERCENT_STEP * steps * 100)
         return f'After activation: +{pct}% ATK / DEF for {C.EMPOWER_ROUNDS} rounds.'
-    return ('While selected: ' + ' / '.join(
+    return ('While active (2 rounds): ' + ' / '.join(
         f'+{number(gain * steps)} {stat}' for stat, gain in
         [('ATK', C.SKILL_STAT_GAIN['attack']), ('DEF', C.SKILL_STAT_GAIN['defense']),
          ('STM', C.SKILL_STAT_GAIN['stamina'])]) + '.')
