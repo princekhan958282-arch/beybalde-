@@ -230,3 +230,182 @@ def test_service_create_and_metadata(monkeypatch, temp_db):
     assert aud.get("broadcast_mode") == "both"
     assert aud.get("reward") == {"coins": 1000, "exp": 100}
     assert aud.get("fixed_reports") == ["rep_1234"]
+
+    # Passing broadcast_mode inside audience without kwarg must NOT silently revert to dms
+    row2 = SV.create(
+        event="UPDATE_RELEASED",
+        title="Audience Mode Preserved",
+        body="Test",
+        audience={"kind": "all", "skip_no_beys": True, "broadcast_mode": "both"},
+    )
+    assert row2["audience"]["broadcast_mode"] == "both"
+    assert row2["audience"]["scope"] == "public"
+
+
+def test_verification_deduplication_and_stats(monkeypatch, temp_db):
+    from utils import database as DB
+    monkeypatch.setattr(DB, "USER_STORE", temp_db)
+
+    upd_id = "upd_verify_test_1"
+    assert S.verify_update(upd_id, "111") is True
+    assert S.is_verified(upd_id, "111") is True
+    assert S.verify_update(upd_id, "111") is False  # deduplicated
+    assert S.verify_update(upd_id, "222") is True
+
+    stats = S.verification_stats(upd_id)
+    assert stats["count"] == 2
+    assert {r["user_id"] for r in stats["recent"]} == {"111", "222"}
+
+
+@pytest.mark.asyncio
+async def test_public_updates_filter_and_whatsnew_sections(monkeypatch, temp_db):
+    from types import SimpleNamespace
+    from utils import database as DB
+    from cogs.updates import cog as UC
+    from cogs.updates import worker as W
+
+    monkeypatch.setattr(DB, "USER_STORE", temp_db)
+
+    # Seed a released public update with sections
+    pub = SV.create(
+        event="UPDATE_RELEASED",
+        title="v1.7 Update",
+        body="Intro line\n\n## ✨ Features\n- New Arena\n\n## ⚖️ Balance\n- Attack +5\n\n## 🐛 Fixes\n- Fixed crash",
+        version="v1.7",
+        state=SV.DONE,
+        broadcast_mode="both",
+        scope="public",
+    )
+    # Seed a DRAFT, a CANCELLED, a future scheduled update, and 30 private notify_user DMs
+    draft = SV.create(event="UPDATE_RELEASED", title="Secret Draft", body="Hidden", state=SV.DRAFT)
+    cancelled = SV.create(event="UPDATE_RELEASED", title="Cancelled", body="Hidden", state=SV.CANCELLED)
+    future = SV.create(
+        event="UPDATE_RELEASED", title="Future", body="Hidden",
+        state=SV.QUEUED, scheduled_at=9999999999.0,
+    )
+    for i in range(30):
+        await SV.notify_user(None, 5000 + i, event="IMPORTANT_NOTICE", title=f"Private DM {i}", body="Secret")
+
+    public_rows = S.list_public_updates(25)
+    pub_ids = [r["update_id"] for r in public_rows]
+    assert pub["update_id"] in pub_ids
+    assert draft["update_id"] not in pub_ids
+    assert cancelled["update_id"] not in pub_ids
+    assert future["update_id"] not in pub_ids
+    assert all((r.get("audience") or {}).get("scope") != "private" for r in public_rows)
+
+    view = UC.WhatsNewView(None, author_id=12345)
+    assert [u["update_id"] for u in view.updates] == [pub["update_id"]]
+    assert "New Arena" in view.build_embed().description
+
+    view.filter_cat = "FEATURES"
+    feat_desc = view.build_embed().description
+    assert "New Arena" in feat_desc
+    assert "Fixed crash" not in feat_desc
+
+    view.filter_cat = "BALANCE"
+    bal_desc = view.build_embed().description
+    assert "Attack +5" in bal_desc
+    assert "New Arena" not in bal_desc
+
+    view.filter_cat = "FIXES"
+    fix_desc = view.build_embed().description
+    assert "Fixed crash" in fix_desc
+    assert "Attack +5" not in fix_desc
+
+    # Author guard blocks hijacking from other users
+    class _FakeResp:
+        def __init__(self):
+            self.msg = None
+
+        async def send_message(self, content, ephemeral=False):
+            self.msg = (content, ephemeral)
+
+    other = SimpleNamespace(user=SimpleNamespace(id=99999), response=_FakeResp())
+    assert await view.interaction_check(other) is False
+    assert other.response.msg is not None and other.response.msg[1] is True
+
+    # Invalid image URL is sanitized cleanly
+    assert SV.clean_image_url("not-a-url") is None
+    assert SV.clean_image_url("https://example.com/banner.png") == "https://example.com/banner.png"
+    assert W.build_embed({**pub, "image_url": "bad-url"}).image.url is None
+
+
+@pytest.mark.asyncio
+async def test_compose_view_layout_reward_parser_and_checks_panel(monkeypatch, temp_db):
+    from utils import database as DB
+    from cogs.updates import update_panel as UP
+    from cogs.updates import worker as W
+
+    monkeypatch.setattr(DB, "USER_STORE", temp_db)
+
+    assert UP.parse_reward_input("500 coins, 50 xp") == {"coins": 500, "exp": 50}
+    assert UP.parse_reward_input("50 xp") == {"exp": 50}
+    assert UP.parse_reward_input("250 c") == {"coins": 250}
+
+    row = SV.create(
+        event="UPDATE_RELEASED",
+        title="Composer Check",
+        body="Body",
+        version="v1.7",
+        reward={"coins": 500, "exp": 50},
+        broadcast_mode="both",
+        state=SV.DONE,
+    )
+    # Must construct without raising ValueError: item would not fit at row 2
+    cv = UP.ComposeView(row["update_id"])
+    assert any(type(c).__name__ == "BroadcastModeSelect" and c.row == 2 for c in cv.children)
+    assert any(type(c).__name__ == "SkipNoBeysButton" and c.row == 3 for c in cv.children)
+    assert any(type(c).__name__ == "SendButton" and c.row == 4 for c in cv.children)
+
+    # Verify & ChecksTrackerView
+    S.verify_update(row["update_id"], "4242")
+    dm_v = W.update_dm_view(4242, row["update_id"])
+    assert any(type(c).__name__ == "UpdateVerifyButton" for c in dm_v.children)
+
+    tracker = UP.ChecksTrackerView(None, None, selected_id=row["update_id"])
+    emb = tracker.build_embed()
+    assert "Checks & Verify" in emb.title
+    assert any("1" in (f.value or "") and "Verify" in (f.value or "") for f in emb.fields)
+
+
+@pytest.mark.asyncio
+async def test_claim_reward_blocks_draft_and_grants_xp_level(monkeypatch, temp_db):
+    from types import SimpleNamespace
+    from utils import database as DB
+    from cogs.updates import worker as W
+
+    monkeypatch.setattr(DB, "USER_STORE", temp_db)
+
+    class _Resp:
+        def __init__(self):
+            self.sent = None
+
+        async def send_message(self, content, ephemeral=False):
+            self.sent = (content, ephemeral)
+
+    # Draft update must refuse reward claim
+    draft = SV.create(
+        event="UPDATE_RELEASED", title="Draft", body="b",
+        reward={"coins": 100, "exp": 500}, state=SV.DRAFT,
+    )
+    btn_draft = W.UpdateClaimButton(draft["update_id"])
+    it1 = SimpleNamespace(user=SimpleNamespace(id=7771), response=_Resp())
+    await btn_draft.callback(it1)
+    assert "not available" in it1.response.sent[0]
+    assert temp_db.update_reward_claimed(draft["update_id"], "7771") is False
+
+    # Released update grants coins and updates level via grant_xp
+    temp_db.put_one("7772", {"user_id": "7772", "coins": 0, "xp": 0, "level": 0, "inventory": ["Valkyrie"]})
+    pub = SV.create(
+        event="UPDATE_RELEASED", title="Live", body="b",
+        reward={"coins": 250, "exp": 5000}, state=SV.DONE,
+    )
+    btn_pub = W.UpdateClaimButton(pub["update_id"])
+    it2 = SimpleNamespace(user=SimpleNamespace(id=7772), response=_Resp())
+    await btn_pub.callback(it2)
+    prof = temp_db.get_one("7772")
+    assert prof["coins"] >= 250
+    assert prof["xp"] == 5000
+    assert prof["level"] > 0
+    assert "Reward Claimed" in it2.response.sent[0]

@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from typing import Optional
 
@@ -79,16 +80,98 @@ def tune() -> dict:
     return out
 
 
-def build_embed(upd: dict) -> discord.Embed:
+SECTION_META = {
+    "FEATURES": ("✨", "Features"),
+    "BALANCE":  ("⚖️", "Balance"),
+    "FIXES":    ("🐛", "Fixes"),
+}
+
+_SECTION_HEADING_RE = re.compile(
+    r"^\s*(?:#{1,3}\s*|\*{2})?(?:[✨⚖️🐛📜🎉🔥]+\s*)?"
+    r"(features?|new\s+features?|balance(?:\s+changes?)?|fixes?|bug\s+fixes?)"
+    r"(?:\*{2})?\s*:?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _heading_key(raw: str) -> str:
+    low = raw.strip().lower()
+    if "feature" in low:
+        return "FEATURES"
+    if "balance" in low:
+        return "BALANCE"
+    return "FIXES"
+
+
+def parse_sections(upd: dict) -> dict[str, str]:
+    """Extract SUMMARY / FEATURES / BALANCE / FIXES text from audience or body headings."""
+    aud = (upd or {}).get("audience") or {}
+    explicit = aud.get("sections") or {}
+    out: dict[str, str] = {"SUMMARY": "", "FEATURES": "", "BALANCE": "", "FIXES": ""}
+    if isinstance(explicit, dict) and any(str(explicit.get(k) or "").strip() for k in ("FEATURES", "BALANCE", "FIXES")):
+        for k in ("SUMMARY", "FEATURES", "BALANCE", "FIXES"):
+            val = str(explicit.get(k) or "").strip()
+            if val:
+                out[k] = val
+        return out
+
+    body = str((upd or {}).get("body") or "")
+    current = "SUMMARY"
+    buckets: dict[str, list[str]] = {"SUMMARY": [], "FEATURES": [], "BALANCE": [], "FIXES": []}
+    for line in body.splitlines():
+        m = _SECTION_HEADING_RE.match(line)
+        if m:
+            current = _heading_key(m.group(1))
+            continue
+        buckets[current].append(line)
+    for k, lines in buckets.items():
+        text = "\n".join(lines).strip()
+        if text:
+            out[k] = text
+    return out
+
+
+def compose_body_from_sections(summary: str, sections: dict[str, str]) -> str:
+    """Render structured sections back into a readable patch-notes markdown body."""
+    parts: list[str] = []
+    clean_sum = (summary or "").strip()
+    if clean_sum:
+        parts.append(clean_sum)
+    for key in ("FEATURES", "BALANCE", "FIXES"):
+        val = str((sections or {}).get(key) or "").strip()
+        if val:
+            emoji, label = SECTION_META[key]
+            parts.append(f"## {emoji} {label}\n{val}")
+    return "\n\n".join(parts).strip()
+
+
+def build_embed(upd: dict, *, filter_cat: str = "ALL") -> discord.Embed:
     """The update embed a player or server channel receives."""
     emoji, label, colour = P.PRIORITY_LABEL.get(
         P.normalise(upd.get("priority")), P.PRIORITY_LABEL[P.NORMAL])
     title = f"{emoji} {upd.get('title') or 'Beycord'}"
+
+    cat = str(filter_cat or "ALL").upper()
+    if cat in SECTION_META:
+        secs = parse_sections(upd)
+        cat_emoji, cat_label = SECTION_META[cat]
+        sec_text = secs.get(cat, "").strip()
+        has_any_section = any(secs.get(k) for k in SECTION_META)
+        if sec_text:
+            desc = f"{cat_emoji} **{cat_label}**\n\n{sec_text}"
+        elif cat == "BALANCE" and str(upd.get("event") or "").upper() == "BALANCE_CHANGE" and not has_any_section:
+            desc = str(upd.get("body") or "")
+        else:
+            desc = f"*No {cat_label.lower()} entries in this update — switch to 📜 **All** to view the full notes.*"
+    else:
+        desc = str(upd.get("body") or "")
+
     e = discord.Embed(title=title[:250],
-                      description=(upd.get("body") or "")[:4000],
+                      description=desc[:4000],
                       colour=colour)
-    if upd.get("image_url"):
-        e.set_image(url=upd["image_url"])
+    clean_img = SV.clean_image_url(upd.get("image_url"))
+    if clean_img:
+        e.set_image(url=clean_img)
     reward = (upd.get("audience") or {}).get("reward")
     if reward:
         r_parts = []
@@ -113,7 +196,8 @@ class UpdateDMButton(discord.ui.DynamicItem[discord.ui.Button],
                      template=r"beyupdate:(?P<uid>\d+):(?P<update>[A-Za-z0-9_]+):(?P<act>off|interested)"):
     """Persistent actions attached to every update DM."""
 
-    def __init__(self, user_id: int, update_id: str, action: str) -> None:
+    def __init__(self, user_id: int, update_id: str, action: str, *,
+                 row: Optional[int] = None) -> None:
         self.user_id = int(user_id)
         self.update_id = str(update_id)
         self.action = action
@@ -122,7 +206,7 @@ class UpdateDMButton(discord.ui.DynamicItem[discord.ui.Button],
         else:
             label, emoji, style = "Interested", "⭐", discord.ButtonStyle.success
         super().__init__(discord.ui.Button(
-            label=label, emoji=emoji, style=style,
+            label=label, emoji=emoji, style=style, row=row,
             custom_id=f"beyupdate:{self.user_id}:{self.update_id}:{action}"))
 
     @classmethod
@@ -159,14 +243,44 @@ class UpdateDMButton(discord.ui.DynamicItem[discord.ui.Button],
             ephemeral=True)
 
 
+class UpdateVerifyButton(discord.ui.DynamicItem[discord.ui.Button],
+                         template=r"beyverify:(?P<update>[A-Za-z0-9_]+)"):
+    """Persistent Verify button attached to outgoing update DMs."""
+
+    def __init__(self, update_id: str, *, row: Optional[int] = None) -> None:
+        self.update_id = str(update_id)
+        super().__init__(discord.ui.Button(
+            label="Verify", emoji="✅", style=discord.ButtonStyle.primary, row=row,
+            custom_id=f"beyverify:{self.update_id}"))
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match, /):
+        return cls(match["update"])
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        upd = S.get_update(self.update_id)
+        if not upd or upd.get("state") in (SV.DRAFT, SV.CANCELLED):
+            return await interaction.response.send_message(
+                "This update is no longer active.", ephemeral=True)
+        fresh = S.verify_update(self.update_id, str(interaction.user.id))
+        if fresh:
+            await interaction.response.send_message(
+                "✅ **Verified!** Thank you for checking this update.",
+                ephemeral=True)
+        else:
+            await interaction.response.send_message(
+                "✅ You have already verified this update.",
+                ephemeral=True)
+
+
 class UpdateClaimButton(discord.ui.DynamicItem[discord.ui.Button],
                         template=r"beyclaim:(?P<update>[A-Za-z0-9_]+)"):
     """Persistent claim button for update rewards."""
 
-    def __init__(self, update_id: str) -> None:
+    def __init__(self, update_id: str, *, row: Optional[int] = None) -> None:
         self.update_id = str(update_id)
         super().__init__(discord.ui.Button(
-            label="Claim Reward", emoji="🎁", style=discord.ButtonStyle.success,
+            label="Claim Reward", emoji="🎁", style=discord.ButtonStyle.success, row=row,
             custom_id=f"beyclaim:{self.update_id}"))
 
     @classmethod
@@ -175,10 +289,19 @@ class UpdateClaimButton(discord.ui.DynamicItem[discord.ui.Button],
 
     async def callback(self, interaction: discord.Interaction) -> None:
         upd = S.get_update(self.update_id)
-        if not upd:
+        if not upd or upd.get("state") in (SV.DRAFT, SV.CANCELLED):
             return await interaction.response.send_message(
-                "That update is no longer available.", ephemeral=True)
+                "That update is not available to claim.", ephemeral=True)
+        sched = upd.get("scheduled_at")
+        if sched is not None and float(sched) > time.time():
+            return await interaction.response.send_message(
+                "That update has not released yet.", ephemeral=True)
         aud = upd.get("audience") or {}
+        if aud.get("scope") == "private" and aud.get("kind") == "users":
+            allowed_ids = {str(x) for x in (aud.get("ids") or [])}
+            if str(interaction.user.id) not in allowed_ids:
+                return await interaction.response.send_message(
+                    "This reward is not for your account.", ephemeral=True)
         reward = aud.get("reward")
         if not reward:
             return await interaction.response.send_message(
@@ -189,18 +312,22 @@ class UpdateClaimButton(discord.ui.DynamicItem[discord.ui.Button],
             return await interaction.response.send_message(
                 "🎁 You have already claimed this update's reward!", ephemeral=True)
 
-        from utils.database import mutate_user
+        from utils.database import grant_xp, mutate_user
 
         coins_gained = int(reward.get("coins", 0) or 0)
         exp_gained = int(reward.get("exp", 0) or 0)
 
-        def grant(profile):
-            if coins_gained > 0:
+        if coins_gained > 0:
+            def grant_coins(profile):
                 profile["coins"] = profile.get("coins", 0) + coins_gained
-            if exp_gained > 0:
-                profile["xp"] = profile.get("xp", 0) + exp_gained
+            await mutate_user(interaction.user.id, grant_coins)
 
-        await mutate_user(interaction.user.id, grant)
+        leveled_msg = ""
+        if exp_gained > 0:
+            new_level, _total_xp, leveled_up = await asyncio.to_thread(
+                grant_xp, interaction.user.id, exp_gained, False)
+            if leveled_up:
+                leveled_msg = f" 🎉 **Level Up! Now Level {new_level}!**"
 
         gains = []
         if coins_gained > 0:
@@ -209,7 +336,7 @@ class UpdateClaimButton(discord.ui.DynamicItem[discord.ui.Button],
             gains.append(f"⚡ **{exp_gained:,} EXP**")
 
         await interaction.response.send_message(
-            f"🎁 **Reward Claimed!** You received {' and '.join(gains) or 'your rewards'}.",
+            f"🎁 **Reward Claimed!** You received {' and '.join(gains) or 'your rewards'}.{leveled_msg}",
             ephemeral=True)
 
 
@@ -223,12 +350,12 @@ class UpdateRatingButton(discord.ui.DynamicItem[discord.ui.Button],
         "issues": ("Issues", "⚠️", discord.ButtonStyle.secondary),
     }
 
-    def __init__(self, update_id: str, val: str) -> None:
+    def __init__(self, update_id: str, val: str, *, row: Optional[int] = None) -> None:
         self.update_id = str(update_id)
         self.val = str(val).lower()
         label, emoji, style = self.LABELS.get(self.val, ("Feedback", "💬", discord.ButtonStyle.secondary))
         super().__init__(discord.ui.Button(
-            label=label, emoji=emoji, style=style,
+            label=label, emoji=emoji, style=style, row=row,
             custom_id=f"beyrate:{self.update_id}:{self.val}"))
 
     @classmethod
@@ -248,13 +375,21 @@ def update_view(user_id: Optional[int], update_id: str, is_dm: bool = True) -> d
     view = discord.ui.View(timeout=None)
     upd = S.get_update(update_id) or {}
     reward = (upd.get("audience") or {}).get("reward")
-    if reward:
-        view.add_item(UpdateClaimButton(update_id))
-    view.add_item(UpdateRatingButton(update_id, "loved"))
-    view.add_item(UpdateRatingButton(update_id, "good"))
-    view.add_item(UpdateRatingButton(update_id, "issues"))
-    if is_dm and user_id:
-        view.add_item(UpdateDMButton(user_id, update_id, "off"))
+    if is_dm:
+        view.add_item(UpdateVerifyButton(update_id, row=0))
+        if reward:
+            view.add_item(UpdateClaimButton(update_id, row=0))
+        if user_id:
+            view.add_item(UpdateDMButton(user_id, update_id, "off", row=0))
+        view.add_item(UpdateRatingButton(update_id, "loved", row=1))
+        view.add_item(UpdateRatingButton(update_id, "good", row=1))
+        view.add_item(UpdateRatingButton(update_id, "issues", row=1))
+    else:
+        if reward:
+            view.add_item(UpdateClaimButton(update_id, row=0))
+        view.add_item(UpdateRatingButton(update_id, "loved", row=0))
+        view.add_item(UpdateRatingButton(update_id, "good", row=0))
+        view.add_item(UpdateRatingButton(update_id, "issues", row=0))
     return view
 
 
@@ -262,11 +397,14 @@ def update_dm_view(user_id: int, update_id: str) -> discord.ui.View:
     return update_view(user_id, update_id, is_dm=True)
 
 
+_BG_TASKS: set[asyncio.Task] = set()
+
+
 async def broadcast_guilds_async(bot, update_id: str) -> dict:
     from utils.database import get_announce_channel
     upd = S.get_update(update_id)
     if not upd:
-        return {"sent": 0, "failed": 0}
+        return {"sent": 0, "failed": 0, "total": 0}
     embed = build_embed(upd)
     view = update_view(None, update_id, is_dm=False)
     sent, failed = 0, 0
@@ -279,17 +417,35 @@ async def broadcast_guilds_async(bot, update_id: str) -> dict:
             try:
                 await channel.send(embed=embed, view=view)
                 sent += 1
-            except Exception:
+            except Exception as exc:
                 failed += 1
+                log.warning("[updates] guild broadcast failed in %s (%s): %s",
+                            getattr(guild, "id", "?"), cid, exc)
+            await asyncio.sleep(0.25)
+        else:
+            failed += 1
+    fresh = S.get_update(update_id)
+    if fresh:
+        aud = dict(fresh.get("audience") or {})
+        aud["guild_broadcast"] = {
+            "pending": False,
+            "sent": sent,
+            "failed": failed,
+            "total": sent + failed,
+            "finished_at": time.time(),
+        }
+        S.put_update({**fresh, "audience": aud})
     log.info("[updates] broadcast %s to %d server channels (%d failed)", update_id, sent, failed)
-    return {"sent": sent, "failed": failed}
+    return {"sent": sent, "failed": failed, "total": sent + failed}
 
 
 def broadcast_guilds(bot, update_id: str) -> None:
     try:
-        asyncio.create_task(broadcast_guilds_async(bot, update_id))
+        task = asyncio.create_task(broadcast_guilds_async(bot, update_id))
+        _BG_TASKS.add(task)
+        task.add_done_callback(_BG_TASKS.discard)
     except Exception:
-        pass
+        log.exception("[updates] could not schedule guild broadcast for %s", update_id)
 
 
 class DeliveryWorker:

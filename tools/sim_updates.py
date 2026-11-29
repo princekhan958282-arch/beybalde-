@@ -543,25 +543,21 @@ async def suite() -> None:
     sel = menu.children[0]
     check("the /update menu offers every operation",
           {o.value for o in sel.options} ==
-          {"create", "preview", "send", "status", "cancel", "history",
+          {"create", "preview", "send", "checks", "status", "cancel", "history",
            "reports"},
           {o.value for o in sel.options})
-    for key in ("preview", "send", "status", "cancel", "history", "reports"):
+    for key in ("preview", "send", "checks", "status", "cancel", "history", "reports"):
         check(f"...and `{key}` has a handler behind it",
               callable(getattr(C.UpdateActions, f"_{key}", None)))
 
     draft = SV.create(event="UPDATE_RELEASED", title="Panel", body="b")
     view = UP.ComposeView(draft["update_id"])
     kinds = [type(c).__name__ for c in view.children]
-    # The bug this whole section 13 exists for: the compose screen used to
-    # offer priority/audience/no-blades and NOTHING that could send — an
-    # admin could write an update and have no button to finish with. This
-    # assertion is what a fixed panel looks like: Preview and Send are on the
-    # same screen the draft was written on, not a second, disconnected menu.
-    check("the composer offers priority, audience, the no-blades toggle, "
-          "AND a way to preview and send — not a dead end",
-          kinds == ["PrioritySelect", "AudienceSelect", "SkipNoBeysButton",
-                    "PreviewButton", "SendButton"],
+    check("the composer offers priority, audience, delivery route, toggles, "
+          "section/draft editors, and preview/send/discard without overflowing rows",
+          kinds == ["PrioritySelect", "AudienceSelect", "BroadcastModeSelect",
+                    "SkipNoBeysButton", "EditSectionsButton", "EditDraftButton",
+                    "PreviewButton", "SendButton", "DiscardDraftButton"],
           kinds)
     prefs_view = await C.PrefsView.create(3003)
     check("the preferences view has both switches",
@@ -809,6 +805,31 @@ async def suite() -> None:
     check("update_panel.py actually defines both — the shared functions "
           "are not just imagined by the check above",
           "def preview_embeds(" in panel_src and "def send_stats(" in panel_src)
+
+    # ── 15. DM Verify button and Checks & Verify panel ──────────────────────
+    print("\n── 15. DM Verify button and Checks & Verify panel ───────────────")
+    dm_view = W.update_dm_view(9101, draft2["update_id"])
+    dm_kinds = [type(c).__name__ for c in dm_view.children]
+    check("update DM includes the Verify button",
+          "UpdateVerifyButton" in dm_kinds, dm_kinds)
+    verify_btn = next(c for c in dm_view.children if type(c).__name__ == "UpdateVerifyButton")
+    it_ver = _Interaction(9101)
+    await verify_btn.callback(it_ver)
+    check("clicking Verify records the player check",
+          S.verification_stats(draft2["update_id"]).get("count") == 1,
+          S.verification_stats(draft2["update_id"]))
+    await verify_btn.callback(_Interaction(9101))
+    check("clicking Verify twice does not double count",
+          S.verification_stats(draft2["update_id"]).get("count") == 1,
+          S.verification_stats(draft2["update_id"]))
+    pub_upd = SV.create(event="UPDATE_RELEASED", title="Live Patch", body="## Features\n- New UI",
+                        version="v1.7", scope="public", broadcast_mode="both", state=SV.DONE)
+    S.verify_update(pub_upd["update_id"], "9101")
+    tracker = UP.ChecksTrackerView(live_cog.bot, live_cog, selected_id=pub_upd["update_id"])
+    t_embed = tracker.build_embed()
+    check("ChecksTrackerView renders verified player count",
+          any("1" in (f.value or "") and "Verify" in (f.value or "") for f in t_embed.fields),
+          [(f.name, f.value) for f in t_embed.fields])
 
 
 if __name__ == "__main__":

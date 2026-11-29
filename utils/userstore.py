@@ -151,6 +151,15 @@ CREATE TABLE IF NOT EXISTS update_feedback (
     PRIMARY KEY (update_id, user_id)
 );
 
+CREATE TABLE IF NOT EXISTS update_verifications (
+    update_id   TEXT NOT NULL,
+    user_id     TEXT NOT NULL,
+    verified_at REAL NOT NULL,
+    PRIMARY KEY (update_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_verifications_update_time
+    ON update_verifications(update_id, verified_at DESC);
+
 -- ── Community systems (main server only) ─────────────────────────────────────
 -- Config lives in a TABLE and not in data/config.json for the durability reason
 -- spelled out above: config.json is a local file, so on the MySQL deployment it
@@ -582,11 +591,43 @@ class UserStore:
             (max(1, int(limit)),))
         return [self._update_row(r) for r in rows]
 
+    def updates_list_filtered(self, *, states: Optional[tuple[str, ...]] = None,
+                              limit: int = 25, offset: int = 0,
+                              include_scheduled: bool = True,
+                              now: Optional[float] = None) -> list[dict]:
+        """Paged, state/schedule-filtered list of updates newest-first."""
+        self.ensure_ready()
+        clauses: list[str] = []
+        args: list = []
+        if states:
+            clean_states = [str(s) for s in states]
+            marks = ",".join("?" for _ in clean_states)
+            clauses.append(f"state IN ({marks})")
+            args.extend(clean_states)
+        if not include_scheduled:
+            ts = time.time() if now is None else float(now)
+            clauses.append("(scheduled_at IS NULL OR scheduled_at <= ?)")
+            args.append(ts)
+        where = f"WHERE {' AND '.join(clauses)} " if clauses else ""
+        sql = (f"SELECT * FROM updates {where}"
+               "ORDER BY created_at DESC LIMIT ? OFFSET ?")
+        args.extend([max(1, int(limit)), max(0, int(offset))])
+        rows = self._conn().execute(sql, tuple(args))
+        return [self._update_row(r) for r in rows]
+
     def updates_set_state(self, update_id: str, state: str) -> None:
         self.ensure_ready()
         self._conn().execute(
             "UPDATE updates SET state = ? WHERE update_id = ?",
             (str(state), str(update_id)))
+
+    def updates_delete(self, update_id: str) -> bool:
+        """Delete an update row (and any ledger rows for it). Intended for discarded drafts."""
+        self.ensure_ready()
+        conn = self._conn()
+        before = conn.total_changes
+        conn.execute("DELETE FROM updates WHERE update_id = ?", (str(update_id),))
+        return (conn.total_changes - before) > 0
 
     def deliveries_enqueue(self, update_id: str, user_ids, *,
                            now: Optional[float] = None) -> int:
@@ -711,6 +752,49 @@ class UserStore:
         tally = {r["rating"]: int(r["n"]) for r in rows}
         tally["total"] = sum(tally.values())
         return tally
+
+    def update_reward_claim_count(self, update_id: str) -> int:
+        self.ensure_ready()
+        row = self._conn().execute(
+            "SELECT COUNT(*) AS n FROM update_reward_claims WHERE update_id = ?",
+            (str(update_id),)).fetchone()
+        return int(row["n"]) if row else 0
+
+    def update_verify(self, update_id: str, user_id: str, *,
+                      now: Optional[float] = None) -> bool:
+        """Mark one player as having checked/verified this update. Returns True on first verify."""
+        self.ensure_ready()
+        ts = time.time() if now is None else float(now)
+        conn = self._conn()
+        before = conn.total_changes
+        conn.execute(
+            "INSERT OR IGNORE INTO update_verifications (update_id, user_id, verified_at) "
+            "VALUES (?, ?, ?)", (str(update_id), str(user_id), ts))
+        return (conn.total_changes - before) > 0
+
+    def update_is_verified(self, update_id: str, user_id: str) -> bool:
+        self.ensure_ready()
+        row = self._conn().execute(
+            "SELECT 1 FROM update_verifications WHERE update_id = ? AND user_id = ?",
+            (str(update_id), str(user_id))).fetchone()
+        return bool(row)
+
+    def update_verification_stats(self, update_id: str,
+                                  recent_limit: int = 15) -> dict:
+        """Return total verified count and most recent verifiers for an update."""
+        self.ensure_ready()
+        conn = self._conn()
+        row = conn.execute(
+            "SELECT COUNT(*) AS n FROM update_verifications WHERE update_id = ?",
+            (str(update_id),)).fetchone()
+        count = int(row["n"]) if row else 0
+        rows = conn.execute(
+            "SELECT user_id, verified_at FROM update_verifications "
+            "WHERE update_id = ? ORDER BY verified_at DESC LIMIT ?",
+            (str(update_id), max(1, int(recent_limit)))).fetchall()
+        recent = [{"user_id": r["user_id"], "verified_at": float(r["verified_at"])}
+                  for r in rows]
+        return {"count": count, "recent": recent}
 
     def deliveries_drop_pending(self, update_id: str) -> int:
         """Cancel: forget what has not gone out. Sent rows are left alone."""

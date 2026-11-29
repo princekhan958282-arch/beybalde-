@@ -24,6 +24,7 @@ from __future__ import annotations
 import logging
 import asyncio
 import time
+import urllib.parse
 from typing import Optional
 
 from . import prefs as P
@@ -44,6 +45,17 @@ EVENTS = ("UPDATE_RELEASED", "EVENT_STARTED", "BALANCE_CHANGE",
           "MAINTENANCE", "IMPORTANT_NOTICE")
 
 
+def clean_image_url(url: Optional[str]) -> Optional[str]:
+    """Return a valid http(s) URL or None so invalid strings cannot fail DM embeds."""
+    raw = str(url or "").strip()
+    if not raw:
+        return None
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        return raw
+    return None
+
+
 def create(*, event: str, title: str, body: str,
            priority: str = P.NORMAL,
            audience: Optional[dict] = None,
@@ -54,15 +66,25 @@ def create(*, event: str, title: str, body: str,
            state: str = DRAFT,
            reward: Optional[dict] = None,
            fixed_reports: Optional[list[str]] = None,
-           broadcast_mode: str = "dms") -> dict:
+           broadcast_mode: Optional[str] = None,
+           scope: Optional[str] = None,
+           sections: Optional[dict] = None) -> dict:
     """Write an update row. Nothing is queued or sent."""
     aud = dict(audience or {"kind": T.ALL})
     if reward:
         aud["reward"] = reward
     if fixed_reports:
         aud["fixed_reports"] = fixed_reports
+    if sections:
+        aud["sections"] = dict(sections)
     if broadcast_mode:
         aud["broadcast_mode"] = broadcast_mode
+    else:
+        aud.setdefault("broadcast_mode", "dms")
+    if scope:
+        aud["scope"] = scope
+    else:
+        aud.setdefault("scope", "private" if aud.get("kind") == T.USERS else "public")
 
     row = {
         "update_id": S.new_id("upd"),
@@ -71,7 +93,7 @@ def create(*, event: str, title: str, body: str,
         "body": body or "",
         "priority": P.normalise(priority),
         "audience": aud,
-        "image_url": image_url or None,
+        "image_url": clean_image_url(image_url),
         "event": str(event or "UPDATE_RELEASED").upper(),
         "created_by": str(created_by) if created_by else None,
         "created_at": time.time(),
@@ -97,8 +119,9 @@ def queue(bot, update_id: str) -> dict:
     b_mode = aud.get("broadcast_mode", "dms")
 
     # 1. Server channel broadcast
-    guild_sent = 0
     if b_mode in ("guilds", "both"):
+        aud["guild_broadcast"] = {"pending": True, "sent": 0, "failed": 0, "total": 0}
+        S.put_update({**upd, "audience": aud})
         from . import worker as W
         W.broadcast_guilds(bot, update_id)
 
@@ -174,7 +197,8 @@ async def notify_user(bot, user_id, *, event: str, title: str, body: str,
     return await notify(bot, event=event, title=title, body=body,
                         priority=priority, image_url=image_url,
                         audience={"kind": T.USERS, "ids": [int(user_id)],
-                                  "skip_no_beys": False})
+                                  "skip_no_beys": False, "scope": "private",
+                                  "broadcast_mode": "dms"})
 
 
 def cancel(update_id: str) -> int:

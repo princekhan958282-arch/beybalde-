@@ -152,6 +152,16 @@ CREATE TABLE IF NOT EXISTS update_feedback (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 """
 
+_SCHEMA_UPDATE_VERIFICATIONS = """
+CREATE TABLE IF NOT EXISTS update_verifications (
+    update_id   VARCHAR(64) NOT NULL,
+    user_id     VARCHAR(32) NOT NULL,
+    verified_at DOUBLE      NOT NULL,
+    PRIMARY KEY (update_id, user_id),
+    INDEX idx_verifications_update_time (update_id, verified_at DESC)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+"""
+
 # ── Community systems (main server only) ─────────────────────────────────────
 # The SQLite twin of every table below is in userstore.py, with the reasoning.
 # The short version: config lives in a TABLE because config.json does not
@@ -340,6 +350,7 @@ class MySQLStore:
                 cur.execute(_SCHEMA_REPORTS)
                 cur.execute(_SCHEMA_UPDATE_REWARDS)
                 cur.execute(_SCHEMA_UPDATE_FEEDBACK)
+                cur.execute(_SCHEMA_UPDATE_VERIFICATIONS)
                 cur.execute(_SCHEMA_COMMUNITY_CONFIG)
                 cur.execute(_SCHEMA_POLLS)
                 cur.execute(_SCHEMA_POLL_VOTES)
@@ -638,11 +649,44 @@ class MySQLStore:
             rows = cur.fetchall() or []
         return [self._update_row(r) for r in rows]
 
+    def updates_list_filtered(self, *, states: Optional[tuple[str, ...]] = None,
+                              limit: int = 25, offset: int = 0,
+                              include_scheduled: bool = True,
+                              now: Optional[float] = None) -> list[dict]:
+        """Paged, state/schedule-filtered list of updates newest-first."""
+        self.ensure_ready()
+        clauses: list[str] = []
+        args: list = []
+        if states:
+            clean_states = [str(s) for s in states]
+            marks = ",".join("%s" for _ in clean_states)
+            clauses.append(f"state IN ({marks})")
+            args.extend(clean_states)
+        if not include_scheduled:
+            ts = time.time() if now is None else float(now)
+            clauses.append("(scheduled_at IS NULL OR scheduled_at <= %s)")
+            args.append(ts)
+        where = f"WHERE {' AND '.join(clauses)} " if clauses else ""
+        sql = (f"SELECT * FROM updates {where}"
+               "ORDER BY created_at DESC LIMIT %s OFFSET %s")
+        args.extend([max(1, int(limit)), max(0, int(offset))])
+        with self._conn().cursor() as cur:
+            cur.execute(sql, tuple(args))
+            rows = cur.fetchall() or []
+        return [self._update_row(r) for r in rows]
+
     def updates_set_state(self, update_id: str, state: str) -> None:
         self.ensure_ready()
         with self._conn().cursor() as cur:
             cur.execute("UPDATE updates SET state=%s WHERE update_id=%s",
                         (str(state), str(update_id)))
+
+    def updates_delete(self, update_id: str) -> bool:
+        self.ensure_ready()
+        with self._conn().cursor() as cur:
+            cur.execute("DELETE FROM updates WHERE update_id=%s",
+                        (str(update_id),))
+            return bool(cur.rowcount and cur.rowcount > 0)
 
     def deliveries_enqueue(self, update_id: str, user_ids, *,
                            now: Optional[float] = None) -> int:
@@ -782,6 +826,53 @@ class MySQLStore:
             tally = {r["rating"]: int(r["n"]) for r in rows}
             tally["total"] = sum(tally.values())
             return tally
+
+    def update_reward_claim_count(self, update_id: str) -> int:
+        self.ensure_ready()
+        with self._conn().cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*) AS n FROM update_reward_claims WHERE update_id = %s",
+                (str(update_id),))
+            row = cur.fetchone()
+            return int(row["n"]) if row else 0
+
+    def update_verify(self, update_id: str, user_id: str, *,
+                      now: Optional[float] = None) -> bool:
+        """Mark one player as having checked/verified this update. Returns True on first verify."""
+        self.ensure_ready()
+        ts = time.time() if now is None else float(now)
+        with self._conn().cursor() as cur:
+            cur.execute(
+                "INSERT IGNORE INTO update_verifications (update_id, user_id, verified_at) "
+                "VALUES (%s, %s, %s)", (str(update_id), str(user_id), ts))
+            return bool(cur.rowcount and cur.rowcount > 0)
+
+    def update_is_verified(self, update_id: str, user_id: str) -> bool:
+        self.ensure_ready()
+        with self._conn().cursor() as cur:
+            cur.execute(
+                "SELECT 1 FROM update_verifications WHERE update_id = %s AND user_id = %s",
+                (str(update_id), str(user_id)))
+            return bool(cur.fetchone())
+
+    def update_verification_stats(self, update_id: str,
+                                  recent_limit: int = 15) -> dict:
+        """Return total verified count and most recent verifiers for an update."""
+        self.ensure_ready()
+        with self._conn().cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*) AS n FROM update_verifications WHERE update_id = %s",
+                (str(update_id),))
+            row = cur.fetchone()
+            count = int(row["n"]) if row else 0
+            cur.execute(
+                "SELECT user_id, verified_at FROM update_verifications "
+                "WHERE update_id = %s ORDER BY verified_at DESC LIMIT %s",
+                (str(update_id), max(1, int(recent_limit))))
+            rows = cur.fetchall() or []
+            recent = [{"user_id": r["user_id"], "verified_at": float(r["verified_at"])}
+                      for r in rows]
+            return {"count": count, "recent": recent}
 
     def users_never_received(self, update_id: str,
                              limit: Optional[int] = None) -> list[int]:
