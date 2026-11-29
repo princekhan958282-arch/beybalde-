@@ -37,7 +37,7 @@ from discord.ext import commands
 from .session import BattleSession, _bey_xp
 from .ui import BlindDeckPickView, ChallengeView
 
-from utils.bey_deck import filled_deck_slots, scoped_profile_for_slot
+from utils.bey_deck import filled_deck_slots, scoped_profile_for_slot, selectable_battle_entries
 from utils.database import get_user, get_beyblade, mutate_user, update_user, grant_xp, xp_to_next_level, XP_WIN, XP_LOSS
 from utils.embeds import RARITY_EMOJIS, level_badge
 from cogs.core.constants import COINS_WIN, COINS_LOSS
@@ -215,7 +215,7 @@ class BattleCog(commands.Cog, name="Battle"):
     @app_commands.guild_only()
     @app_commands.describe(player="Player to challenge", bey_level="Set BOTH Beys to this level (blank uses actual levels)",
                            avatars="Allow avatars and their bonuses for both players",
-                           format="1v1 (pick 1 of your equipped Beys) or 3v3 Rival (use all 3 Deck slots)")
+                           format="1v1 (pick any 1 of your Beys) or 3v3 Rival (use all 3 Deck slots)")
     async def battle_challenge(self, interaction: discord.Interaction, player: discord.Member,
                      bey_level: Optional[app_commands.Range[int, 1, 100]] = None,
                      avatars: bool = True,
@@ -284,7 +284,10 @@ class BattleCog(commands.Cog, name="Battle"):
         return blade, scoped, None
 
     async def _legacy_or_deck_choices(self, member: discord.Member, profile: dict):
-        """Return non-empty `(slot_idx, entry)` choices for 1v1, or empty if unequipped."""
+        """Return non-empty `(choice_idx, entry)` choices for 1v1 across owned Beys, or empty."""
+        entries = selectable_battle_entries(profile)
+        if entries:
+            return [(idx, entry) for idx, entry in enumerate(entries)]
         choices = filled_deck_slots(profile)
         if choices:
             return choices
@@ -388,9 +391,9 @@ class BattleCog(commands.Cog, name="Battle"):
             sm2_note = f" *(Special: {blade2['chosen_special']})*" if blade2.get("chosen_special") else ""
             matchup_line = f"{r1} **{blade1['name']}**{sm1_note} vs {r2} **{blade2['name']}**{sm2_note}"
         else:
-            c_summary = f"🌀 **Deck Ready ({len(c_choices)} Beys)**" if len(c_choices) > 1 else f"**{c_choices[0][1]['name']}**"
-            o_summary = f"🌀 **Deck Ready ({len(o_choices)} Beys)**" if len(o_choices) > 1 else f"**{o_choices[0][1]['name']}**"
-            matchup_line = f"{ctx.author.display_name}: {c_summary} vs {opponent.display_name}: {o_summary}\n*Each multi-slot blader will secretly pick 1 Bey after acceptance.*"
+            c_summary = f"🌀 **{len(c_choices)} Beys Ready**" if len(c_choices) > 1 else f"**{c_choices[0][1]['name']}**"
+            o_summary = f"🌀 **{len(o_choices)} Beys Ready**" if len(o_choices) > 1 else f"**{o_choices[0][1]['name']}**"
+            matchup_line = f"{ctx.author.display_name}: {c_summary} vs {opponent.display_name}: {o_summary}\n*Players with multiple Beyblades will secretly pick 1 Bey after acceptance.*"
 
         challenge_embed = discord.Embed(
             title="⚔️ Beyblade Battle Challenge!",
@@ -407,32 +410,42 @@ class BattleCog(commands.Cog, name="Battle"):
         await view.wait()
 
         if not view.accepted:
-            await msg.edit(view=None)
+            try:
+                await msg.edit(view=None)
+            except Exception:
+                pass
             return
 
-        await msg.edit(view=None)
+        try:
+            await msg.edit(view=None)
+        except Exception:
+            pass
 
         if multi_slot:
             pick_view = BlindDeckPickView([(ctx.author, c_choices), (opponent, o_choices)])
             pick_embed = discord.Embed(
                 title="🎯 Choose Your Launch Beyblade!",
                 description=(
-                    "Select **1 Beyblade** from your equipped Deck below.\n"
-                    "*Your choice stays hidden until both players lock in (60s timeout → Slot 1).*"
+                    "Select **1 Beyblade** from your dropdown below.\n"
+                    "*Your choice stays hidden until both players lock in (60s timeout → Equipped Bey).*"
                 ),
                 color=discord.Color.blurple(),
             )
             for m, choices in ((ctx.author, c_choices), (opponent, o_choices)):
-                if len(choices) > 1:
-                    lines = "\n".join(f"`Slot {i + 1}` · **{e['name']}**" for i, e in choices)
-                    pick_embed.add_field(name=f"{m.display_name}'s Deck", value=lines, inline=True)
+                status_txt = (
+                    f"🔒 Locked (1 Bey): **{choices[0][1]['name']}**"
+                    if len(choices) <= 1
+                    else f"⏳ Choosing from **{len(choices)}** Beys..."
+                )
+                pick_embed.add_field(name=f"{m.display_name}", value=status_txt, inline=True)
             pick_msg = await ctx.send(embed=pick_embed, view=pick_view)
             pick_view.message = pick_msg
             await pick_view.wait()
-            try:
-                await pick_msg.edit(view=None)
-            except Exception:
-                pass
+            if not getattr(pick_view, "_edited_done", False):
+                try:
+                    await pick_msg.edit(view=None)
+                except Exception:
+                    pass
 
             try:
                 blade1, sp1, copy1 = await resolve_pick(ctx.author, c_profile, c_choices, pick_view.picks[ctx.author.id])
