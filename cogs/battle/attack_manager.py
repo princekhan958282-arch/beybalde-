@@ -58,6 +58,9 @@ from .constants import (
     MOVE_ATTACK, MOVE_DEFENSE, MOVE_STAMINA, MOVE_SPECIAL, MOVE_CHARGE,
     MOVE_LABELS,
     SPECIAL_GAUGE_MAX,
+    CRITICAL_HIT_CHANCE,
+    CRITICAL_HIT_DAMAGE_MULT,
+    CRITICAL_HIT_DEF_IGNORE,
 )
 from .damage_rules import calc_damage, resolve_special
 from . import avatar_combat as AVC
@@ -79,6 +82,16 @@ class AttackManager:
 
     def __init__(self, session: "BattleSession") -> None:
         self.session = session
+        self._active_crit_hits: dict[str, bool] = {}
+
+    def _roll_critical_hit(self) -> bool:
+        """Roll the universal 5% Critical Hit chance for any Beyblade Attack."""
+        engine = getattr(self.session, "type_gimmicks", None)
+        rng_fn = getattr(engine, "rng", None) if engine is not None else None
+        if not callable(rng_fn):
+            rng_fn = getattr(self.session, "rng", None)
+        roll = rng_fn() if callable(rng_fn) else random.random()
+        return roll < CRITICAL_HIT_CHANCE
 
     # =========================================================================
     #  Main entry point — resolve one player's move against the opponent
@@ -104,6 +117,9 @@ class AttackManager:
         damage_rules.calc_damage).
         """
         logs: list[str] = []
+        if not hasattr(self, "_active_crit_hits"):
+            self._active_crit_hits = {}
+        self._active_crit_hits.pop(mkey, None)
         self.session.ability.staged_landed_ops.pop(mkey, None)
         self.session.ability.projected_hit_counters.pop(mkey, None)
         self.session.ability.hit_counter_before.pop(mkey, None)
@@ -174,6 +190,20 @@ class AttackManager:
 
         # ── Raw damage from damage_rules ──────────────────────────────────────
         ostats = self.session.ability.dranzer.attack_stats(mkey, ostats)
+        if mmove == MOVE_ATTACK:
+            engine = getattr(self.session, "type_gimmicks", None)
+            has_crit_strike = bool(
+                (engine and engine.critical_applies(mkey, mmove))
+                or self.session.status.get_duration("guaranteed_crit_turns", mkey) > 0
+                or getattr(self.session.ability, "attack_guaranteed_crit", {}).get(mkey, False)
+            )
+            if not has_crit_strike and self._roll_critical_hit():
+                self._active_crit_hits[mkey] = True
+                if not ostats.get("_ignore_defense", False):
+                    ostats = dict(ostats)
+                    def_before = float(ostats.get("defense", 50))
+                    ostats["_counter_defense"] = def_before
+                    ostats["defense"] = max(1.0, def_before * (1.0 - CRITICAL_HIT_DEF_IGNORE))
         dmg_dealt, dmg_taken, matchup, is_crit = calc_damage(
             mmove, mstats, ostats, mblade, omove
         )
@@ -198,7 +228,7 @@ class AttackManager:
             dmg_dealt = raw
             dmg_taken = 0
             matchup = "win"
-            def_stat = ostats.get("defense", 50)
+            def_stat = ostats.get("_counter_defense", ostats.get("defense", 50))
             def_loss = max(1, int(round(def_stat * 0.15)))
             self.session.status.add_buff(okey, "defense", -def_loss, rounds=2, source="Defense Breaker", hostile=True)
             logs.append(
@@ -332,6 +362,13 @@ class AttackManager:
             mkey, okey, mblade, oblade, mmove, matchup, dmg_dealt, dmg_taken
         )
         logs.extend(ab_logs)
+        if self._active_crit_hits.pop(mkey, False):
+            dmg_dealt *= CRITICAL_HIT_DAMAGE_MULT
+            self.session.ability.last_hit_was_crit = True
+            if dmg_dealt > 0:
+                logs.append(
+                    f"  ⚡ **Critical Hit!** {mblade['name']} deals **150% damage** and ignores **60% Defense**!"
+                )
 
         # ── Triple Bite clone assault (Unleash the Hound active) ──────────────
         if mmove == MOVE_ATTACK and dmg_dealt > 0 and getattr(self.session.ability, "unleash_hound_active", {}).get(mkey):

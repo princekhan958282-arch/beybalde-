@@ -353,7 +353,7 @@ def calc_damage(
             return raw, 0, "win", False
         # DEF is already in the formula. Retain the authored action penalty
         # and ordinary counter, but do not also apply the old shield gate.
-        return raw * LOSING_PENALTY_MULT, _counter_hit(0, defender_stats.get("defense", 50)), "lose", False
+        return raw * LOSING_PENALTY_MULT, _counter_hit(0, defender_stats.get("_counter_defense", defender_stats.get("defense", 50))), "lose", False
     if defender_move == MOVE_STAMINA:
         return raw * ATTACK_VS_STAMINA_MULT, 0, "win", False
     if defender_move == MOVE_CHARGE:

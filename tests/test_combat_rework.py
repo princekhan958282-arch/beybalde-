@@ -114,6 +114,80 @@ class RealRounds(unittest.IsolatedAsyncioTestCase):
         await turn(critical, 'attack', 'charge')
         self.assertLessEqual(abs((c - critical.hp[E]) - 2 * (n - normal.hp[E])), 1)
 
+    async def test_universal_critical_hit_five_percent_boundary_all_types_and_distinct_from_strike(self):
+        from cogs.battle.constants import WINNING_BONUS_MULT
+        # 5% activation boundary on Attack move for non-Attack Beyblades too
+        for btype in ('Defense', 'Stamina', 'Balance', 'Unknown'):
+            for roll, expect_crit in ((0.049999, True), (0.05, False), (0.99, False)):
+                s = self.session(btype, 'Unknown')
+                s.type_gimmicks.rng = lambda r=roll: r
+                before = s.hp[E]
+                s.moves = {P: 'attack', E: 'charge'}
+                await s._BattleSession__resolve_round_body()
+                dmg = before - s.hp[E]
+                eff_p = effective_stats(s, P)
+                if expect_crit:
+                    # 60% DEF ignore in calc_damage (* WINNING_BONUS_MULT for Attack vs Charge), then * 1.5 Critical Hit
+                    expected = hp_damage(base_damage(100, 100, eff_p['attack'], 300 * 0.40) * WINNING_BONUS_MULT * 1.5)
+                    self.assertEqual(dmg, expected, f"{btype} @ roll={roll}")
+                    sent_text = " ".join(str(m["embed"].to_dict() if isinstance(m, dict) and m.get("embed") else m) for m in s.channel.sent)
+                    self.assertIn("Critical Hit!", sent_text)
+                    self.assertNotIn("Critical Strike", sent_text)
+                else:
+                    expected = hp_damage(base_damage(100, 100, eff_p['attack'], 300) * WINNING_BONUS_MULT)
+                    self.assertEqual(dmg, expected, f"{btype} @ roll={roll}")
+
+        # Exact math check: 300 ATK vs 300 DEF (Attack vs Attack mirror -> base 102 without crit, 252 * 1.5 = 378 with Critical Hit)
+        s_plain = self.session('Unknown', 'Unknown')
+        s_crit = self.session('Unknown', 'Unknown')
+        s_plain.type_gimmicks.rng = lambda: 0.99
+        s_crit.type_gimmicks.rng = lambda: 0.01
+        before_p, before_c = s_plain.hp[E], s_crit.hp[E]
+        s_plain.moves = {P: 'attack', E: 'attack'}
+        s_crit.moves = {P: 'attack', E: 'attack'}
+        await s_plain._BattleSession__resolve_round_body()
+        await s_crit._BattleSession__resolve_round_body()
+        self.assertEqual(before_p - s_plain.hp[E], 102)
+        self.assertEqual(before_c - s_crit.hp[E], 378)
+
+        # Defense-type target (Attack vs Charge = 567): 60% DEF stat ignore + 60% reduction of Defense passive (-14% -> -5.6%)
+        s_def = self.session('Unknown', 'Defense')
+        s_def.type_gimmicks.rng = lambda: 0.01
+        before_d = s_def.hp[E]
+        s_def.moves = {P: 'attack', E: 'charge'}
+        await s_def._BattleSession__resolve_round_body()
+        self.assertEqual(before_d - s_def.hp[E], hp_damage(567 * (1 - 0.14 * 0.40)))
+
+        # Distinct from Critical Strike:
+        # 1) Attack Bey rolling 0.99 on gimmick begin_round and 0.01 on Attack still lands Critical Hit
+        s_atk = self.session('Attack', 'Unknown')
+        rolls = iter([0.99, 0.01])
+        s_atk.type_gimmicks.rng = lambda: next(rolls)
+        before_a = s_atk.hp[E]
+        s_atk.moves = {P: 'attack', E: 'charge'}
+        await s_atk._BattleSession__resolve_round_body()
+        self.assertEqual(before_a - s_atk.hp[E], hp_damage(base_damage(100, 100, 330, 120) * WINNING_BONUS_MULT * 1.5))
+
+        # 2) Critical Hit does NOT trigger on Specials and does NOT pierce Kinetic Counter (unlike Critical Strike)
+        s_kin = self.session('Balance', 'Defense')
+        s_kin.type_gimmicks.forced.add((E, 'kinetic_counter'))
+        s_kin.type_gimmicks.rng = lambda: 0.01
+        before_k_e, before_k_p = s_kin.hp[E], s_kin.hp[P]
+        s_kin.moves = {P: 'attack', E: 'defense'}
+        await s_kin._BattleSession__resolve_round_body()
+        self.assertEqual(s_kin.hp[E], before_k_e)
+        self.assertEqual(s_kin.hp[P], before_k_p)
+
+        s_spec = self.session('Stamina', 'Unknown')
+        s_spec.blades[P]['special_move'] = {'hits': 1, 'damage_per_hit': 200}
+        s_spec.special_stats[P] = s_spec.blades[P]['stats']['special']
+        s_spec.stamina_manager.gauge[P] = 150
+        s_spec.type_gimmicks.rng = lambda: 0.01
+        before_sp = s_spec.hp[E]
+        s_spec.moves = {P: 'special', E: 'charge'}
+        await s_spec._BattleSession__resolve_round_body()
+        self.assertEqual(before_sp - s_spec.hp[E], 200)
+
     async def test_defense_passive_unconditional(self):
         defense, neutral = self.session('Unknown', 'Defense'), self.session('Unknown', 'Unknown')
         before_d, before_n = defense.hp[E], neutral.hp[E]
