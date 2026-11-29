@@ -702,6 +702,9 @@ def set_active_beyblade(user_id: int, beyblade_name: str) -> bool:
         profile["active_copy"] = None
         profile["active_custom_bey"] = False
         from .bey_components import reconcile
+        from .bey_deck import sync_slot1_from_legacy
+        reconcile(profile)
+        sync_slot1_from_legacy(profile)
         reconcile(profile)
         USER_STORE.put_one(uid, profile)
     return True

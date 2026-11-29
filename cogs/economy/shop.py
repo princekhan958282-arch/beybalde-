@@ -15,6 +15,7 @@ Commands
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import random
@@ -728,7 +729,7 @@ class ShopCog(commands.Cog, name="Shop"):
             if match not in current.get("parts", []):
                 raise EquipmentError("This part is no longer owned.")
             was_equipped = match in current.get("equipped_parts", [])
-            old_selection = {key: current.get(key) for key in ("active_beyblade", "active_bey_instance", "active_copy", "active_custom_bey")}
+            old_selection = {key: copy.deepcopy(current.get(key)) for key in ("active_beyblade", "active_bey_instance", "active_copy", "active_custom_bey", "equipped_deck")}
             for entry in current.get("bey_instances", []):
                 from utils.bey_components import definition_for
                 for ident in list(entry["parts"].values()):
@@ -787,10 +788,13 @@ class ShopCog(commands.Cog, name="Shop"):
                 f"Use `;inventory` to see your Beys."
             )
 
-        if (profile.get("active_beyblade") or "").lower() == match.lower():
+        from utils.bey_deck import is_equipped_in_deck
+        copies_count = sum(1 for b in inventory if b.lower() == match.lower())
+        deck_slot = is_equipped_in_deck(profile, name=match)
+        if deck_slot is not None and copies_count <= 1:
             return await ctx.send(
-                f"❌ **{match}** is your currently equipped Bey!\n"
-                f"Unequip it before quick-selling."
+                f"❌ **{match}** is equipped in **Deck Slot {deck_slot}**!\n"
+                f"Unequip or swap it in `;deck` before quick-selling."
             )
 
         # Look up rarity
@@ -842,23 +846,31 @@ class ShopCog(commands.Cog, name="Shop"):
         if not view.confirmed:
             return await ctx.send(f"↩️ Quick-sell cancelled. **{match}** stays in your inventory.")
 
-        # Re-fetch in case of concurrent updates
-        profile   = await get_user(ctx.author.id)
-        inventory = profile.get("inventory", [])
-        if match not in inventory:
-            return await ctx.send(f"❌ **{match}** is no longer in your inventory.")
-
-        inventory.remove(match)
-        profile["inventory"] = inventory
-        profile["coins"]     = profile.get("coins", 0) + payout
-        await update_user(ctx.author.id, profile)
+        # Re-fetch in case of concurrent updates; use detach_bey so unequipped copies detach cleanly
+        from utils.bey_components import detach_bey, EquipmentError
+        from utils.bey_deck import is_equipped_in_deck
+        def do_quicksell(current):
+            inv = current.get("inventory", [])
+            copies_count = sum(1 for b in inv if str(b).lower() == match.lower())
+            if copies_count == 0:
+                raise EquipmentError(f"**{match}** is no longer in your inventory.")
+            slot_num = is_equipped_in_deck(current, name=match)
+            if slot_num is not None and copies_count <= 1:
+                raise EquipmentError(f"**{match}** is equipped in Deck Slot {slot_num}. Swap or clear it first.")
+            detach_bey(current, match, prefer_unequipped=True)
+            current["coins"] = current.get("coins", 0) + payout
+            return current["coins"]
+        try:
+            new_coins = await mutate_user(ctx.author.id, do_quicksell)
+        except EquipmentError as exc:
+            return await ctx.send(f"❌ {exc}")
 
         embed = discord.Embed(
             title="💨💸 Quick Sell!",
             description=(
                 f"{r_emoji} **{match}** sold for **{payout:,} coins**!\n"
                 f"Rarity: {rarity}\n"
-                f"💰 New balance: **{profile['coins']:,} coins**"
+                f"💰 New balance: **{new_coins:,} coins**"
             ),
             color=discord.Color.gold(),
         )
@@ -1481,11 +1493,14 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
                 f"Use `;inventory` to see your Beys."
             )
 
-        # Prevent listing the equipped Bey
-        if (profile.get("active_beyblade") or "").lower() == match.lower():
+        # Prevent listing the only copy of an equipped Deck Bey
+        from utils.bey_deck import is_equipped_in_deck
+        copies_count = sum(1 for b in inventory if b.lower() == match.lower())
+        deck_slot = is_equipped_in_deck(profile, name=match)
+        if deck_slot is not None and copies_count <= 1:
             return await ctx.send(
-                f"❌ **{match}** is your currently equipped Bey!\n"
-                f"Unequip it first before listing."
+                f"❌ **{match}** is equipped in **Deck Slot {deck_slot}**!\n"
+                f"Swap or clear it in `;deck` first before listing."
             )
 
         # Prevent duplicate listings for the same Bey
@@ -1498,12 +1513,14 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
 
         from utils.bey_components import detach_bey
         def create_listing(current):
-            if (current.get("active_beyblade") or "").casefold() == match.casefold():
-                raise ValueError("Unequip the Bey before listing it.")
+            cur_count = sum(1 for b in current.get("inventory", []) if str(b).casefold() == match.casefold())
+            slot_num = is_equipped_in_deck(current, name=match)
+            if slot_num is not None and cur_count <= 1:
+                raise ValueError(f"Swap or clear the Bey from Deck Slot {slot_num} before listing it.")
             listings = current.setdefault("marketplace_listings", [])
             if any(l["bey_name"].casefold() == match.casefold() for l in listings):
                 raise ValueError("This Bey is already listed.")
-            bundle = detach_bey(current, match)
+            bundle = detach_bey(current, match, prefer_unequipped=True)
             listings.append({"bey_name": match, "price": price,
                              "listed_at": datetime.now(timezone.utc).isoformat(),
                              "component_bundle": bundle})

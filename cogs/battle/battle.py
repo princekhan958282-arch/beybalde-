@@ -28,17 +28,19 @@ The cog is responsible only for:
   5. Exposing ;forfeit and ;battlestats
 """
 
-from typing import Optional
+from typing import Literal, Optional
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
-from .session import BattleSession
-from .ui import ChallengeView
+from .session import BattleSession, _bey_xp
+from .ui import BlindDeckPickView, ChallengeView
 
-from utils.database import get_user, get_beyblade, xp_to_next_level
+from utils.bey_deck import filled_deck_slots, scoped_profile_for_slot
+from utils.database import get_user, get_beyblade, mutate_user, update_user, grant_xp, xp_to_next_level, XP_WIN, XP_LOSS
 from utils.embeds import RARITY_EMOJIS, level_badge
+from cogs.core.constants import COINS_WIN, COINS_LOSS
 from cogs.economy.shop import PARTS_CATALOG
 
 
@@ -209,17 +211,87 @@ class BattleCog(commands.Cog, name="Battle"):
 
     # ── ;battle ──────────────────────────────────────────────────────────────
 
-    @app_commands.command(name="battle", description="Challenge a player with optional Bey level and avatar rules")
+    @app_commands.command(name="battle", description="Challenge a player with optional Bey level, avatars, and 1v1/3v3 format")
     @app_commands.guild_only()
     @app_commands.describe(player="Player to challenge", bey_level="Set BOTH Beys to this level (blank uses actual levels)",
-                           avatars="Allow avatars and their bonuses for both players")
+                           avatars="Allow avatars and their bonuses for both players",
+                           format="1v1 (pick 1 of your equipped Beys) or 3v3 Rival (use all 3 Deck slots)")
     async def battle_challenge(self, interaction: discord.Interaction, player: discord.Member,
                      bey_level: Optional[app_commands.Range[int, 1, 100]] = None,
-                     avatars: bool = True) -> None:
+                     avatars: bool = True,
+                     format: Literal["1v1", "3v3"] = "1v1") -> None:
         from cogs.ui import invoke
+        if format == "3v3":
+            await invoke.run_prefix_command(
+                interaction, self.rivalbattle, bot=self.bot, visibility=invoke.PUBLIC,
+                opponent=player, mode="casual", bey_level=bey_level, avatars=avatars)
+            return
         await invoke.run_prefix_command(
             interaction, self.battle, bot=self.bot, visibility=invoke.PUBLIC,
             opponent=player, mode="casual", bey_level=bey_level, avatars=avatars)
+
+    async def _validate_pvp_gates(
+        self, ctx: commands.Context, opponent: discord.Member,
+        mode: str, bey_level: Optional[int], avatars: bool,
+    ) -> Optional[bool]:
+        """Validate common PvP / Ranked gates; returns `ranked` bool or None if refused."""
+        if opponent.bot:
+            await ctx.send("❌ You can't battle a bot!")
+            return None
+        if opponent.id == ctx.author.id:
+            await ctx.send("❌ You can't battle yourself!")
+            return None
+
+        ranked = str(mode).lower().startswith("rank")
+        if bey_level is not None and not 1 <= bey_level <= 100:
+            await ctx.send("❌ Bey level must be between 1 and 100.")
+            return None
+        if ranked and (bey_level is not None or not avatars):
+            await ctx.send("❌ Custom Bey levels and avatar rules are available in casual battles only.")
+            return None
+        if ranked:
+            from utils import ranked as RK
+            for a, b in ((ctx.author, opponent), (opponent, ctx.author)):
+                why = RK.pair_limit_error(await get_user(a.id), b.id, b.display_name)
+                if why:
+                    prefix = "" if a.id == ctx.author.id else f"{a.display_name}: "
+                    await ctx.send(f"❌ {prefix}{why}")
+                    return None
+
+        if ctx.author.id in self.active_battles or opponent.id in self.active_battles:
+            await ctx.send(
+                "⚠️ One of you is already in an active battle! "
+                "Finish it before starting a new one."
+            )
+            return None
+        return ranked
+
+    @staticmethod
+    def _resolve_slot_fighter(profile: dict, slot_entry: dict, bey_level: Optional[int]):
+        """Resolve `(blade, scoped_profile, copy_obj)` for one deck slot."""
+        scoped, blade_raw, copy_obj = scoped_profile_for_slot(profile, slot_entry)
+        if not blade_raw:
+            return None, scoped, copy_obj
+        if bey_level is not None and copy_obj:
+            raise ValueError("Fixed Bey levels aren't available with boss copies. Use actual levels or equip a normal Bey.")
+        if copy_obj:
+            import copy
+            return copy.deepcopy(blade_raw), scoped, copy_obj
+        blade = _apply_parts(blade_raw, scoped)
+        if bey_level is not None:
+            from utils.spin_mode import resolve
+            blade = resolve(scoped, blade_raw)
+        return blade, scoped, None
+
+    async def _legacy_or_deck_choices(self, member: discord.Member, profile: dict):
+        """Return non-empty `(slot_idx, entry)` choices for 1v1, or empty if unequipped."""
+        choices = filled_deck_slots(profile)
+        if choices:
+            return choices
+        from .boss.boss_copy import has_equipped_blade
+        if await has_equipped_blade(member.id):
+            return [(0, {"kind": "legacy", "id": "legacy", "name": str(profile.get("active_beyblade") or "Equipped Bey")})]
+        return []
 
     @commands.command(
         name="battle",
@@ -251,130 +323,84 @@ class BattleCog(commands.Cog, name="Battle"):
     )
     async def battle(self, ctx: commands.Context, opponent: discord.Member,
                      mode: str = "casual", bey_level: int = None, avatars: bool = True) -> None:
-        # ── Basic validation ──────────────────────────────────────────────────
-        if opponent.bot:
-            return await ctx.send("❌ You can't battle a bot!")
-        if opponent.id == ctx.author.id:
-            return await ctx.send("❌ You can't battle yourself!")
+        ranked = await self._validate_pvp_gates(ctx, opponent, mode, bey_level, avatars)
+        if ranked is None:
+            return
 
-        # ── Ranked gate ───────────────────────────────────────────────────────
-        # Checked here, before the challenge is even posted, so a player who
-        # cannot play ranked finds out immediately instead of after their
-        # opponent has accepted.
-        #
-        # The verification check that stood here went with the gate in v1.18.
-        # What is left is the daily cap, which is a rule about the ladder
-        # rather than about who is allowed on it.
-        ranked = str(mode).lower().startswith("rank")
-        if bey_level is not None and not 1 <= bey_level <= 100:
-            return await ctx.send("❌ Bey level must be between 1 and 100.")
-        if ranked and (bey_level is not None or not avatars):
-            return await ctx.send("❌ Custom Bey levels and avatar rules are available in casual battles only.")
-        if ranked:
-            from utils import ranked as RK
-            # Per-opponent daily cap, checked from BOTH sides: the tally is
-            # written to both profiles, so either being full blocks the match.
-            # Checking only the caller's would let them keep starting matches
-            # after the opponent's own limit was spent.
-            for a, b in ((ctx.author, opponent), (opponent, ctx.author)):
-                why = RK.pair_limit_error(await get_user(a.id), b.id, b.display_name)
-                if why:
-                    prefix = ("" if a.id == ctx.author.id
-                              else f"{a.display_name}: ")
-                    return await ctx.send(f"❌ {prefix}{why}")
-
-        if ctx.author.id in self.active_battles or opponent.id in self.active_battles:
-            return await ctx.send(
-                "⚠️ One of you is already in an active battle! "
-                "Finish it before starting a new one."
-            )
-
-        # ── Ensure both players have equipped Beyblades ───────────────────────
         c_profile = await get_user(ctx.author.id)
         o_profile = await get_user(opponent.id)
+        c_choices = await self._legacy_or_deck_choices(ctx.author, c_profile)
+        o_choices = await self._legacy_or_deck_choices(opponent, o_profile)
 
-        # `has_equipped_blade`, not `profile["active_beyblade"]`. A player whose
-        # equipped blade is a boss COPY has `active_copy` set and
-        # `active_beyblade` empty, so the profile field said "nothing equipped"
-        # about a player `equipped_blade()` would happily arm. The gate now
-        # asks the same function the battle does.
-        from .boss.boss_copy import has_equipped_blade
-        if not await has_equipped_blade(ctx.author.id):
+        if not c_choices:
             return await ctx.send(
                 f"❌ {ctx.author.mention} you don't have a Beyblade equipped!\n"
-                f"Use `;equip <name>` to equip one from your inventory."
+                f"Use `;equip <name>` or `;deck` to equip one from your inventory."
             )
-        if not await has_equipped_blade(opponent.id):
+        if not o_choices:
             return await ctx.send(
                 f"❌ {opponent.mention} doesn't have a Beyblade equipped!"
             )
 
-        # Boss copies are rolled instances, so their name is not in
-        # beyblades.json — resolving it there would fail the lookup below and
-        # tell the player their own equipped blade "wasn't found". The resolver
-        # returns the copy's rolled blade dict when one is equipped.
-        from cogs.battle.boss import boss_copy as _bcopy
-        blade1_raw, copy1 = await _bcopy.equipped_blade(ctx.author.id)
-        blade2_raw, copy2 = await _bcopy.equipped_blade(opponent.id)
+        # Resolve immediately if single-slot only; defer to picker when any side has 2-3 slots.
+        multi_slot = len(c_choices) > 1 or len(o_choices) > 1
+        blade1 = blade2 = copy1 = copy2 = None
+        sp1 = c_profile
+        sp2 = o_profile
 
-        if not blade1_raw:
-            return await ctx.send(
-                f"❌ Beyblade **{c_profile['active_beyblade']}** not found in the database!"
-            )
-        if not blade2_raw:
-            return await ctx.send(
-                f"❌ Beyblade **{o_profile['active_beyblade']}** not found in the database!"
-            )
+        async def resolve_pick(member, prof, choices, picked_idx):
+            entry = dict(choices)[picked_idx]
+            if entry["kind"] == "legacy":
+                from cogs.battle.boss import boss_copy as _bcopy
+                b_raw, cp = await _bcopy.equipped_blade(member.id)
+                if not b_raw:
+                    return None, prof, cp
+                if bey_level is not None and cp:
+                    raise ValueError("Fixed Bey levels aren't available with boss copies. Use actual levels or equip a normal Bey.")
+                if cp:
+                    return b_raw, prof, cp
+                bl = _apply_parts(b_raw, prof)
+                if bey_level is not None:
+                    from utils.spin_mode import resolve
+                    bl = resolve(prof, b_raw)
+                return bl, prof, None
+            return self._resolve_slot_fighter(prof, entry, bey_level)
 
-        # Parts bolt onto database blades. A copy is a fixed roll — letting
-        # parts stack on top would make a farmed copy strictly better than the
-        # boss it came from.
-        blade1 = blade1_raw if copy1 else _apply_parts(blade1_raw, c_profile)
-        blade2 = blade2_raw if copy2 else _apply_parts(blade2_raw, o_profile)
-        if bey_level is not None:
-            if copy1 or copy2:
-                return await ctx.send("❌ Fixed Bey levels aren't available with boss copies. Use actual levels or equip a normal Bey.")
-            from utils.spin_mode import resolve
-            blade1 = resolve(c_profile, blade1_raw)
-            blade2 = resolve(o_profile, blade2_raw)
+        if not multi_slot:
+            try:
+                blade1, sp1, copy1 = await resolve_pick(ctx.author, c_profile, c_choices, c_choices[0][0])
+                blade2, sp2, copy2 = await resolve_pick(opponent, o_profile, o_choices, o_choices[0][0])
+            except ValueError as exc:
+                return await ctx.send(f"❌ {exc}")
+            if not blade1:
+                return await ctx.send(f"❌ Beyblade **{c_profile.get('active_beyblade')}** not found in the database!")
+            if not blade2:
+                return await ctx.send(f"❌ Beyblade **{o_profile.get('active_beyblade')}** not found in the database!")
 
-        # ── Dual-special selection (e.g. Spriggan Requiem) ───────────────────
-        # Each player with a dual_special blade must pick their special move
-        # before the challenge embed goes out.  We handle them sequentially so
-        # the channel doesn't get flooded with two selection embeds at once.
-        if blade1.get("dual_special"):
-            await _resolve_dual_special(ctx, ctx.author, blade1)
+            if blade1.get("dual_special"):
+                await _resolve_dual_special(ctx, ctx.author, blade1)
+            if blade2.get("dual_special"):
+                await _resolve_dual_special(ctx, opponent, blade2)
 
-        if blade2.get("dual_special"):
-            await _resolve_dual_special(ctx, opponent, blade2)
-
-        # ── Send challenge ────────────────────────────────────────────────────
-        r1 = RARITY_EMOJIS.get(blade1.get("rarity", "Common"), "")
-        r2 = RARITY_EMOJIS.get(blade2.get("rarity", "Common"), "")
-
-        # Show chosen special move in challenge embed if applicable
-        sm1_note = (
-            f" *(Special: {blade1['chosen_special']})*"
-            if blade1.get("chosen_special") else ""
-        )
-        sm2_note = (
-            f" *(Special: {blade2['chosen_special']})*"
-            if blade2.get("chosen_special") else ""
-        )
+            r1 = RARITY_EMOJIS.get(blade1.get("rarity", "Common"), "")
+            r2 = RARITY_EMOJIS.get(blade2.get("rarity", "Common"), "")
+            sm1_note = f" *(Special: {blade1['chosen_special']})*" if blade1.get("chosen_special") else ""
+            sm2_note = f" *(Special: {blade2['chosen_special']})*" if blade2.get("chosen_special") else ""
+            matchup_line = f"{r1} **{blade1['name']}**{sm1_note} vs {r2} **{blade2['name']}**{sm2_note}"
+        else:
+            c_summary = f"🌀 **Deck Ready ({len(c_choices)} Beys)**" if len(c_choices) > 1 else f"**{c_choices[0][1]['name']}**"
+            o_summary = f"🌀 **Deck Ready ({len(o_choices)} Beys)**" if len(o_choices) > 1 else f"**{o_choices[0][1]['name']}**"
+            matchup_line = f"{ctx.author.display_name}: {c_summary} vs {opponent.display_name}: {o_summary}\n*Each multi-slot blader will secretly pick 1 Bey after acceptance.*"
 
         challenge_embed = discord.Embed(
             title="⚔️ Beyblade Battle Challenge!",
-            description=(
-                f"{ctx.author.mention} challenges {opponent.mention} to a battle!\n\n"
-                f"{r1} **{blade1['name']}**{sm1_note} vs "
-                f"{r2} **{blade2['name']}**{sm2_note}\n\n"
-                f"{opponent.mention}, do you accept?"
-            ),
+            description=f"{ctx.author.mention} challenges {opponent.mention} to a battle!\n\n{matchup_line}\n\n{opponent.mention}, do you accept?",
             color=discord.Color.red(),
         )
 
         view = ChallengeView(ctx.author, opponent)
         challenge_embed.add_field(name="Battle rules", value=(
+            f"Format: **1v1** · Mode: **{'Ranked' if ranked else 'Casual'}**\n"
             f"Bey level: **{bey_level if bey_level is not None else 'Actual levels'}** (both players)\n"
             f"Avatars: **{'On' if avatars else 'Off'}**"), inline=False)
         msg  = await ctx.send(embed=challenge_embed, view=view)
@@ -386,22 +412,60 @@ class BattleCog(commands.Cog, name="Battle"):
 
         await msg.edit(view=None)
 
+        if multi_slot:
+            pick_view = BlindDeckPickView([(ctx.author, c_choices), (opponent, o_choices)])
+            pick_embed = discord.Embed(
+                title="🎯 Choose Your Launch Beyblade!",
+                description=(
+                    "Select **1 Beyblade** from your equipped Deck below.\n"
+                    "*Your choice stays hidden until both players lock in (60s timeout → Slot 1).*"
+                ),
+                color=discord.Color.blurple(),
+            )
+            for m, choices in ((ctx.author, c_choices), (opponent, o_choices)):
+                if len(choices) > 1:
+                    lines = "\n".join(f"`Slot {i + 1}` · **{e['name']}**" for i, e in choices)
+                    pick_embed.add_field(name=f"{m.display_name}'s Deck", value=lines, inline=True)
+            pick_msg = await ctx.send(embed=pick_embed, view=pick_view)
+            pick_view.message = pick_msg
+            await pick_view.wait()
+            try:
+                await pick_msg.edit(view=None)
+            except Exception:
+                pass
 
+            try:
+                blade1, sp1, copy1 = await resolve_pick(ctx.author, c_profile, c_choices, pick_view.picks[ctx.author.id])
+                blade2, sp2, copy2 = await resolve_pick(opponent, o_profile, o_choices, pick_view.picks[opponent.id])
+            except ValueError as exc:
+                return await ctx.send(f"❌ {exc}")
+            if not blade1 or not blade2:
+                return await ctx.send("❌ One of the selected Beyblades could not be resolved.")
 
-        # ── Run the match ─────────────────────────────────────────────────────
-        # A casual battle is one fight, exactly as before. A RANKED match is a
-        # series: each round ends in a burst (2 pts), a survival or a ring-out
-        # (1 pt each), and the first to RK.MATCH_TARGET takes the match. Only
-        # the match touches the ladder — a round is scored, not recorded.
+            r1 = RARITY_EMOJIS.get(blade1.get("rarity", "Common"), "")
+            r2 = RARITY_EMOJIS.get(blade2.get("rarity", "Common"), "")
+            await ctx.send(
+                f"🔥 **3… 2… 1… LET IT RIP!**\n"
+                f"{ctx.author.mention}: {r1} **{blade1['name']}** vs "
+                f"{opponent.mention}: {r2} **{blade2['name']}**"
+            )
+            if blade1.get("dual_special"):
+                await _resolve_dual_special(ctx, ctx.author, blade1)
+            if blade2.get("dual_special"):
+                await _resolve_dual_special(ctx, opponent, blade2)
+
+        slot_profiles = {str(ctx.author.id): sp1, str(opponent.id): sp2}
+
         try:
             if ranked:
-                await self._run_ranked_match(ctx, opponent, blade1, blade2)
+                await self._run_ranked_match(ctx, opponent, blade1, blade2, profiles=slot_profiles)
             else:
                 session = await BattleSession.create(
                     bot=self.bot, channel=ctx.channel,
                     p1=ctx.author, p2=opponent,
                     blade1=blade1, blade2=blade2, ranked=False,
                     bey_level=bey_level, avatars_enabled=avatars,
+                    profiles=slot_profiles,
                 )
                 self.active_battles[ctx.author.id] = session
                 self.active_battles[opponent.id] = session
@@ -415,15 +479,113 @@ class BattleCog(commands.Cog, name="Battle"):
             self.active_battles.pop(ctx.author.id, None)
             self.active_battles.pop(opponent.id,   None)
 
-    async def _ranked_rounds(self, ctx, me, them, blade1, blade2,
-                             pts: dict, history: list, max_rounds: int) -> None:
-        """Play rounds until somebody reaches the target or the cap is hit.
+    @commands.command(
+        name="rivalbattle",
+        aliases=["rival", "3v3", "deckbattle"],
+        help=(
+            "Challenge a player to a Beyblade Burst 3-on-3 Rival Battle!\n\n"
+            "Both bladers must have all 3 unique Deck slots equipped (`;deck`).\n"
+            "Fights run Slot 1 → Slot 2 → Slot 3 (looping if tied) using Burst scoring "
+            "(Burst = 2 pts, Ring-Out / Survival = 1 pt; first to 3 points wins).\n"
+            "Pass `ranked` as the second argument for a Ranked 3-on-3 match."
+        ),
+        brief="3-on-3 Beyblade Burst Rival battle! 🌀",
+    )
+    async def rivalbattle(
+        self, ctx: commands.Context, opponent: discord.Member,
+        mode: str = "casual", bey_level: int = None, avatars: bool = True,
+    ) -> None:
+        ranked = await self._validate_pvp_gates(ctx, opponent, mode, bey_level, avatars)
+        if ranked is None:
+            return
 
-        Split out of _run_ranked_match so the avatar-energy match flag can be
-        cleared in a `finally` that covers every exit — including an exception
-        mid-round. Scoring state is passed in and mutated in place, so the
-        caller still owns the result.
-        """
+        c_profile = await get_user(ctx.author.id)
+        o_profile = await get_user(opponent.id)
+        c_slots = filled_deck_slots(c_profile)
+        o_slots = filled_deck_slots(o_profile)
+
+        if len(c_slots) < 3:
+            return await ctx.send(
+                f"❌ {ctx.author.mention} Rival 3-on-3 battles require **all 3 Deck Slots** filled "
+                f"(you currently have **{len(c_slots)}/3**).\n"
+                f"Use `;deck` or `/inventory` to set Slots 1, 2, and 3!"
+            )
+        if len(o_slots) < 3:
+            return await ctx.send(
+                f"❌ {opponent.mention} needs **all 3 Deck Slots** filled for a Rival 3-on-3 battle "
+                f"(currently **{len(o_slots)}/3**). Use `;deck` first!"
+            )
+
+        team1: list[tuple[int, dict, dict, dict]] = []
+        team2: list[tuple[int, dict, dict, dict]] = []
+        try:
+            for member, prof, slots, dest in (
+                (ctx.author, c_profile, c_slots, team1),
+                (opponent, o_profile, o_slots, team2),
+            ):
+                for s_idx, entry in slots:
+                    blade, scoped, _ = self._resolve_slot_fighter(prof, entry, bey_level)
+                    if not blade:
+                        return await ctx.send(
+                            f"❌ {member.display_name}'s Deck Slot {s_idx + 1} (**{entry['name']}**) could not be resolved."
+                        )
+                    dest.append((s_idx, entry, blade, scoped))
+        except ValueError as exc:
+            return await ctx.send(f"❌ {exc}")
+
+        def fmt_lineup(team):
+            return "\n".join(
+                f"`Slot {s_idx + 1}` {RARITY_EMOJIS.get(b.get('rarity', 'Common'), '')} **{b['name']}**"
+                for s_idx, _e, b, _p in team
+            )
+
+        challenge_embed = discord.Embed(
+            title="🌀 Beyblade Burst — 3-on-3 Rival Challenge!",
+            description=(
+                f"{ctx.author.mention} challenges {opponent.mention} to a **3-on-3 Rival Battle**!\n\n"
+                f"*Order: Slot 1 → Slot 2 → Slot 3 · First to **3 points** wins "
+                f"(💥 Burst = 2, 🌀 Ring-Out / ⏳ Survival = 1)*"
+            ),
+            color=discord.Color.gold() if ranked else discord.Color.red(),
+        )
+        challenge_embed.add_field(name=f"🔴 {ctx.author.display_name}", value=fmt_lineup(team1), inline=True)
+        challenge_embed.add_field(name=f"🔵 {opponent.display_name}", value=fmt_lineup(team2), inline=True)
+        challenge_embed.add_field(
+            name="Battle rules",
+            value=(
+                f"Format: **3-on-3 Rival** · Mode: **{'Ranked' if ranked else 'Casual'}**\n"
+                f"Bey level: **{bey_level if bey_level is not None else 'Actual levels'}** · "
+                f"Avatars: **{'On' if avatars else 'Off'}**"
+            ),
+            inline=False,
+        )
+
+        view = ChallengeView(ctx.author, opponent)
+        msg = await ctx.send(embed=challenge_embed, view=view)
+        await view.wait()
+        if not view.accepted:
+            await msg.edit(view=None)
+            return
+        await msg.edit(view=None)
+
+        try:
+            await self._run_rival_match(
+                ctx, opponent, team1, team2,
+                ranked=ranked, bey_level=bey_level, avatars=avatars,
+            )
+        except Exception as e:
+            import traceback
+            print(f"Rival battle error: {e}")
+            traceback.print_exc()
+            await ctx.send("⚠️ An error occurred during the Rival battle. The match has been ended.")
+        finally:
+            self.active_battles.pop(ctx.author.id, None)
+            self.active_battles.pop(opponent.id, None)
+
+    async def _ranked_rounds(self, ctx, me, them, blade1, blade2,
+                             pts: dict, history: list, max_rounds: int,
+                             *, profiles: dict = None) -> None:
+        """Play rounds until somebody reaches the target or the cap is hit."""
         from utils import ranked as RK
 
         round_no = 0
@@ -436,14 +598,10 @@ class BattleCog(commands.Cog, name="Battle"):
                              f"First to **{RK.MATCH_TARGET}** points wins."),
                 colour=0xF1C40F))
 
-            # Each round is a fresh session: full HP, full stamina, a clean
-            # stability bar. Carrying damage between rounds would make round 1
-            # decide the match and turn the point system into decoration.
-            # Avatar ENERGY is the deliberate exception — it is the one thing
-            # that carries, which is what makes the skill pick a budget.
             session = await BattleSession.create(
                 bot=self.bot, channel=ctx.channel, p1=me, p2=them,
                 blade1=blade1, blade2=blade2, ranked=True,
+                profiles=profiles,
             )
             self.active_battles[me.id] = session
             self.active_battles[them.id] = session
@@ -465,7 +623,8 @@ class BattleCog(commands.Cog, name="Battle"):
             history.append(f"R{round_no}: {RK.finish_label(kind)} — "
                            f"**{who.display_name}** +{gained}")
 
-    async def _run_ranked_match(self, ctx, opponent, blade1, blade2) -> None:
+    async def _run_ranked_match(self, ctx, opponent, blade1, blade2,
+                                *, profiles: dict = None) -> None:
         """First to RK.MATCH_TARGET points across as many rounds as it takes."""
         from utils import ranked as RK
         from utils.database import mutate_user
@@ -475,25 +634,11 @@ class BattleCog(commands.Cog, name="Battle"):
         pts = {me.id: 0, them.id: 0}
         history: list[str] = []
 
-        # Avatar energy is a MATCH budget, not a round one: whatever the pool
-        # holds now has to cover every round, so a 75-energy skill is a
-        # once-per-match play. The match deliberately does NOT top anybody up
-        # on the way in — you bring what recovery has given you back since the
-        # last one, which is what makes the +25/5min clock and the paid refill
-        # worth anything.
-        #
-        # The finally below is not optional: it clears the frozen flag, and a
-        # match that died on an exception would otherwise leave both players
-        # marked "in a ranked match" forever — with recovery frozen for good.
-
-        # A hard ceiling on rounds. Every round must end — sim_stall guarantees
-        # the stamina bleed resolves one — but a draw scores nobody, so without
-        # a cap a pair of perfectly matched blades could draw forever.
         MAX_ROUNDS = 9
 
         try:
             await self._ranked_rounds(ctx, me, them, blade1, blade2,
-                                      pts, history, MAX_ROUNDS)
+                                      pts, history, MAX_ROUNDS, profiles=profiles)
         finally:
             pass
 
@@ -514,8 +659,6 @@ class BattleCog(commands.Cog, name="Battle"):
             colour=0x99AAB5 if winner is None else 0x2ECC71)
 
         if winner is not None:
-            # The ladder moves ONCE, here, for the match — not once per round.
-            # Rounds are scored; matches are recorded.
             w_streak = await mutate_user(winner.id, RK.apply_ranked_win)
             await mutate_user(loser.id, RK.apply_ranked_loss)
             from utils.ranks import WIN_SCORE, LOSS_SCORE
@@ -525,9 +668,6 @@ class BattleCog(commands.Cog, name="Battle"):
                               f"**{loser.display_name}** −{LOSS_SCORE}",
                         inline=False)
 
-        # The pairing is charged whatever the result, and to both sides, so a
-        # loss cannot be replayed for free and neither player can farm the
-        # other by always being the one who calls it.
         for a, b in ((me, them), (them, me)):
             try:
                 await mutate_user(a.id, lambda p, _b=b: RK.record_pair_match(p, _b.id))
@@ -537,6 +677,174 @@ class BattleCog(commands.Cog, name="Battle"):
         e.set_footer(text=f"{left} ranked match(es) left against "
                           f"{them.display_name} today.")
         await ctx.send(embed=e)
+
+    async def _run_rival_match(
+        self, ctx, opponent: discord.Member,
+        team1: list, team2: list,
+        *, ranked: bool = False, bey_level: Optional[int] = None, avatars: bool = True,
+    ) -> None:
+        """Beyblade Burst 3-on-3 Rival match: Slots 1->2->3 (cycling on ties) to 3 points."""
+        import copy
+        from utils import ranked as RK
+        from utils.boss_unlocks import record_pvp_unlock
+        from utils.ranks import WIN_SCORE, LOSS_SCORE
+
+        me, them = ctx.author, opponent
+        pts = {me.id: 0, them.id: 0}
+        history: list[str] = []
+        fought_blades: dict[int, dict[str, dict]] = {me.id: {}, them.id: {}}
+        dual_picked: dict[tuple[int, int], bool] = {}
+        MAX_ROUNDS = 9
+
+        round_no = 0
+        while (max(pts.values()) < RK.MATCH_TARGET) and round_no < MAX_ROUNDS:
+            round_no += 1
+            slot_idx = (round_no - 1) % 3
+            _, _e1, b1, sp1 = team1[slot_idx]
+            _, _e2, b2, sp2 = team2[slot_idx]
+
+            for member, blade in ((me, b1), (them, b2)):
+                if blade.get("dual_special") and not dual_picked.get((member.id, slot_idx)):
+                    await _resolve_dual_special(ctx, member, blade)
+                    dual_picked[(member.id, slot_idx)] = True
+
+            fought_blades[me.id][b1["name"]] = b1
+            fought_blades[them.id][b2["name"]] = b2
+
+            r1 = RARITY_EMOJIS.get(b1.get("rarity", "Common"), "")
+            r2 = RARITY_EMOJIS.get(b2.get("rarity", "Common"), "")
+            await ctx.send(embed=discord.Embed(
+                title=f"{'🏅 RANKED ' if ranked else '🌀 '}Rival 3v3 — Round {round_no} (Slot {slot_idx + 1})",
+                description=(
+                    f"{r1} **{b1['name']}** ({me.display_name}) vs "
+                    f"{r2} **{b2['name']}** ({them.display_name})\n\n"
+                    f"**Score:** {me.display_name} `{pts[me.id]}` — `{pts[them.id]}` {them.display_name} "
+                    f"*(First to {RK.MATCH_TARGET})*"
+                ),
+                colour=0xF1C40F if ranked else discord.Color.gold(),
+            ))
+
+            session = await BattleSession.create(
+                bot=self.bot, channel=ctx.channel,
+                p1=me, p2=them,
+                blade1=copy.deepcopy(b1), blade2=copy.deepcopy(b2),
+                ranked=ranked, spend_energy=ranked, payout=False,
+                bey_level=bey_level, avatars_enabled=avatars,
+                profiles={str(me.id): sp1, str(them.id): sp2},
+            )
+            self.active_battles[me.id] = session
+            self.active_battles[them.id] = session
+            try:
+                await session.run()
+            finally:
+                self.active_battles.pop(me.id, None)
+                self.active_battles.pop(them.id, None)
+
+            winner_id = getattr(session, "winner_id", None)
+            if not winner_id:
+                history.append(f"R{round_no} [Slot {slot_idx + 1}]: 🤝 Draw (`{b1['name']}` vs `{b2['name']}`) — 0 pts")
+                continue
+            loser_id = them.id if winner_id == me.id else me.id
+            kind = session.finish_for(str(loser_id))
+            gained = RK.finish_points(kind)
+            pts[winner_id] += gained
+            who = me if winner_id == me.id else them
+            win_blade = b1["name"] if winner_id == me.id else b2["name"]
+            history.append(
+                f"R{round_no} [Slot {slot_idx + 1}]: {RK.finish_label(kind)} — "
+                f"**{who.display_name}** (`{win_blade}`) +{gained}"
+            )
+
+        if pts[me.id] == pts[them.id]:
+            winner, loser = None, None
+        elif pts[me.id] > pts[them.id]:
+            winner, loser = me, them
+        else:
+            winner, loser = them, me
+
+        if winner is not None:
+            enemy_blades = list(fought_blades[loser.id].values())
+            def settle_win(p):
+                p["wins"] = p.get("wins", 0) + 1
+                p["coins"] = p.get("coins", 0) + COINS_WIN
+                for bl in fought_blades[winner.id].values():
+                    _bey_xp(p, bl, won=True)
+                for ob in enemy_blades:
+                    record_pvp_unlock(p, ob)
+                return RK.apply_ranked_win(p) if ranked else 0
+
+            def settle_loss(p):
+                p["losses"] = p.get("losses", 0) + 1
+                p["coins"] = p.get("coins", 0) + COINS_LOSS
+                for bl in fought_blades[loser.id].values():
+                    _bey_xp(p, bl, won=False)
+                if ranked:
+                    RK.apply_ranked_loss(p)
+
+            w_streak = await mutate_user(winner.id, settle_win)
+            await mutate_user(loser.id, settle_loss)
+            grant_xp(winner.id, XP_WIN)
+            grant_xp(loser.id, XP_LOSS)
+        else:
+            w_streak = 0
+            for member in (me, them):
+                def settle_draw(p, _m=member):
+                    p["coins"] = p.get("coins", 0) + COINS_LOSS
+                    for bl in fought_blades[_m.id].values():
+                        _bey_xp(p, bl, won=False)
+                await mutate_user(member.id, settle_draw)
+                grant_xp(member.id, XP_LOSS)
+
+        embed = discord.Embed(
+            title=(
+                f"{'🏅 RANKED ' if ranked else '🌀 '}RIVAL 3-ON-3 — DRAW"
+                if winner is None
+                else f"{'🏅 RANKED ' if ranked else '🌀 '}RIVAL 3-ON-3 — {winner.display_name} WINS!"
+            ),
+            description=(
+                f"**{me.display_name}** `{pts[me.id]}` — `{pts[them.id]}` **{them.display_name}**\n\n"
+                + "\n".join(history)
+            ),
+            colour=0x99AAB5 if winner is None else 0x2ECC71,
+        )
+        if winner is not None:
+            embed.add_field(
+                name="Rewards",
+                value=(
+                    f"🏆 **{winner.display_name}**: +{COINS_WIN} 💰 · +{XP_WIN} XP\n"
+                    f"💀 **{loser.display_name}**: +{COINS_LOSS} 💰 · +{XP_LOSS} XP"
+                ),
+                inline=False,
+            )
+            if ranked:
+                embed.add_field(
+                    name="Ladder",
+                    value=(
+                        f"**{winner.display_name}** +{WIN_SCORE} rank score · streak **{w_streak}**\n"
+                        f"**{loser.display_name}** −{LOSS_SCORE}"
+                    ),
+                    inline=False,
+                )
+
+        if ranked:
+            for a, b in ((me, them), (them, me)):
+                try:
+                    await mutate_user(a.id, lambda p, _b=b: RK.record_pair_match(p, _b.id))
+                except Exception:                            # noqa: BLE001
+                    pass
+            left = RK.pair_remaining(await get_user(me.id), them.id)
+            embed.set_footer(text=f"{left} ranked match(es) left against {them.display_name} today.")
+
+        await ctx.send(embed=embed)
+        try:
+            self.bot.dispatch(
+                "beycord_battle_end",
+                int(winner.id) if winner else None,
+                [int(me.id), int(them.id)],
+                ctx.channel.guild.id if ctx.channel.guild else None,
+            )
+        except Exception:
+            pass
 
     # ── ;forfeit ─────────────────────────────────────────────────────────────
 

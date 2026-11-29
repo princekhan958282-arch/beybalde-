@@ -180,6 +180,8 @@ def reconcile(profile: dict) -> None:
         rings = [name for name in profile.get("equipped_parts", []) if not REGISTRY.part(name)]
         profile["equipped_parts"] = rings + [REGISTRY.part(ledger[i]["definition_id"])["name"]
                                             for i in (selected["parts"].values() if selected else [])]
+    from .bey_deck import reconcile_deck
+    reconcile_deck(profile)
 
 
 def active_instance(profile: dict, blade: dict):
@@ -201,6 +203,8 @@ def select_instance(profile: dict, instance_id: str) -> dict:
     profile["active_bey_instance"] = entry["instance_id"]
     profile["active_copy"] = None
     profile["active_custom_bey"] = entry["name"] == (profile.get("custom_bey") or {}).get("name")
+    from .bey_deck import sync_slot1_from_legacy
+    sync_slot1_from_legacy(profile)
     reconcile(profile)
     return entry
 
@@ -304,17 +308,30 @@ def assemble(profile: dict, blade: dict) -> tuple[dict, dict]:
     return result, delta
 
 
-def detach_bey(profile, name):
+def detach_bey(profile, name, *, prefer_unequipped: bool = False):
     """Remove named or instance-matching copy into escrow with its attached components.
 
     Available components remain with the sender; purchased parts move their
     legacy ownership name too. Caller must save/transfer the returned bundle.
     """
     reconcile(profile)
-    # Match by instance_id first if supplied, or case-insensitive name
-    index = next((i for i, item in enumerate(profile.get("inventory", []))
-                  if (i < len(profile.get("bey_instances", [])) and profile["bey_instances"][i].get("instance_id") == name)
-                  or _name(item).casefold() == str(name).casefold()), None)
+    from .bey_deck import equipped_instance_ids, reconcile_deck
+    equipped_ids = equipped_instance_ids(profile)
+    # Match by exact instance_id first if supplied, otherwise match by species name.
+    index = next((i for i, e in enumerate(profile.get("bey_instances", []))
+                  if e.get("instance_id") == name), None)
+    if index is None:
+        # Preserve copies pinned in Rival Deck Slots 2–3 (or all deck slots when
+        # selling spares); Slot 1 (index 0) remains the default match otherwise.
+        protected_slots = (1, 2, 3) if prefer_unequipped else (2, 3)
+        matches = [i for i, item in enumerate(profile.get("inventory", []))
+                   if _name(item).casefold() == str(name).casefold()]
+        index = next(
+            (i for i in matches
+             if i < len(profile.get("bey_instances", []))
+             and equipped_ids.get(profile["bey_instances"][i].get("instance_id")) not in protected_slots),
+            matches[0] if matches else None,
+        )
     if index is None:
         raise EquipmentError("That Bey is no longer owned.")
     item = profile["inventory"].pop(index)
@@ -346,6 +363,12 @@ def detach_bey(profile, name):
     if profile.get("active_bey_instance") == entry.get("instance_id"):
         profile["active_beyblade"] = None
         profile["active_bey_instance"] = None
+    deck = profile.get("equipped_deck")
+    if isinstance(deck, list):
+        for s_idx, slot in enumerate(deck):
+            if isinstance(slot, dict) and slot.get("kind") == "instance" and slot.get("id") == entry.get("instance_id"):
+                deck[s_idx] = None
+    reconcile_deck(profile)
     reconcile(profile)
     return {"item": item, "bey_instance": entry, "part_instances": components}
 

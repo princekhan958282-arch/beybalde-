@@ -78,7 +78,7 @@ KEEP_DAILY = 14
 # ── Sections: what a restore may put back without disturbing the rest ────────
 SECTIONS: dict[str, tuple[str, ...]] = {
     "beys": ("inventory", "bey_progress", "active_beyblade", "boss_copies",
-             "active_copy", "equipped_parts", "parts", "mastery",
+             "active_copy", "equipped_parts", "parts", "mastery", "equipped_deck",
              "bey_instances", "active_bey_instance", "component_equipment_version", "part_instances", "marketplace_listings"),
     "avatars": ("equipped_avatar", "avatar_inventory", "avatar_copies", "avatar", "avatar_skill", "avatar_energy", "avatar_energy_ts"),        # plus the avatars side file
     "community": ("community_xp", "com_level", "com_day", "com_last_msg",

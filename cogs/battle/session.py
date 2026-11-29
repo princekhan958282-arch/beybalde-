@@ -341,6 +341,7 @@ class BattleSession:
         victory_points: Optional[dict] = None,
         bey_level: Optional[int] = None,
         avatars_enabled: bool = True,
+        profiles: Optional[dict[str, dict]] = None,
     ) -> "BattleSession":
         """Async factory — the only correct way to build a BattleSession now.
 
@@ -375,23 +376,27 @@ class BattleSession:
             if _is_npc(pid):
                 continue
 
-            profile   = await get_user(pid)
+            db_profile   = await get_user(pid)
+            slot_source  = (profiles or {}).get(key)
+            profile      = copy.deepcopy(db_profile) if bey_level is not None else db_profile
+            calc_profile = copy.deepcopy(slot_source) if isinstance(slot_source, dict) else copy.deepcopy(profile)
             if bey_level is not None:
-                if profile.get('active_copy'):
+                if calc_profile.get('active_copy'):
                     raise ValueError('Fixed Bey levels are unavailable for boss copies.')
                 # Match-only snapshot; never overwrite owned XP or progression.
-                profile = copy.deepcopy(profile)
-                entry = profile.setdefault('bey_progress', {}).setdefault(blade['name'], {})
-                entry['xp'] = _BL.xp_for_level(bey_level)
-            # Resolve HP, Special and equipment from the same profile snapshot.
+                xp_override = _BL.xp_for_level(bey_level)
+                for _target_prof in (calc_profile, profile):
+                    entry = _target_prof.setdefault('bey_progress', {}).setdefault(blade['name'], {})
+                    entry['xp'] = xp_override
+            # Resolve HP, Special and equipment from the slot-scoped snapshot.
             from utils.loadout import effective_blade, part_bonuses
-            effective, breakdown, _ = await effective_blade(pid, profile=profile, blade=blade, include_avatar=False,
-                                                           include_parts=not bool(profile.get("active_copy")))
+            effective, breakdown, _ = await effective_blade(pid, profile=calc_profile, blade=blade, include_avatar=False,
+                                                           include_parts=not bool(calc_profile.get("active_copy")))
             hp_bd = breakdown.get("hp") or {}
             hp_gain = int(hp_bd.get('level', 0)) + int(hp_bd.get('parts', 0))
             if bey_level is not None:
                 from utils.loadout import bey_level_and_stats
-                _, normalized = bey_level_and_stats(profile, blade)
+                _, normalized = bey_level_and_stats(calc_profile, blade)
                 for stat in ('attack', 'defense', 'stamina'):
                     blade.setdefault('stats', {})[stat] = normalized.get(stat, 0)
                 blade['level'] = bey_level
@@ -439,7 +444,7 @@ class BattleSession:
                 "stat_mult":         stat_mult,
                 "effective_special": eff_spec,
                 "skill_commit":      skill_commit,
-                "part_deltas":       part_bonuses(profile, blade) if not profile.get("active_copy") else {},
+                "part_deltas":       part_bonuses(calc_profile, blade) if not calc_profile.get("active_copy") else {},
             }
 
         return cls(
