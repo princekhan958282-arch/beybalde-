@@ -288,6 +288,46 @@ class RealRounds(unittest.IsolatedAsyncioTestCase):
             await s_cnt_plain._BattleSession__resolve_round_body()
         self.assertEqual(before_p_cnt - s_cnt.hp[P], before_p_pln - s_cnt_plain.hp[P])
 
+        # Obsidian Barrier (negate_crit) blocks BOTH the 150% multiplier AND 60% defense ignore on Critical Hit
+        for mv in ("attack", "special"):
+            s_neg = make_session(azeroth_veyrath, "Defense")
+            s_base = make_session(azeroth_veyrath, "Defense")
+            for sess in (s_neg, s_base):
+                sm_mgr = getattr(sess, "skills_manager", None) or getattr(sess, "original_generation", None)
+                if sm_mgr is None:
+                    from cogs.battle.battle_skills import BattleSkillManager
+                    sm_mgr = BattleSkillManager(sess)
+                    sess.skills_manager = sm_mgr
+                sm_mgr.put(E, "obsidian_barrier", 2, negate_crit=True, pct=0.0)
+            if mv == "special":
+                s_neg.stamina_manager.gauge[P] = 150
+                s_base.stamina_manager.gauge[P] = 150
+                s_neg.type_gimmicks.rng = lambda: 0.01
+                s_base.type_gimmicks.rng = lambda: 0.99
+            else:
+                r_neg = iter([0.99, 0.01])
+                r_base = iter([0.99, 0.99])
+                s_neg.type_gimmicks.rng = lambda it=r_neg: next(it, 0.99)
+                s_base.type_gimmicks.rng = lambda it=r_base: next(it, 0.99)
+            before_n, before_b = s_neg.hp[E], s_base.hp[E]
+            s_neg.moves = {P: mv, E: "charge"}
+            s_base.moves = {P: mv, E: "charge"}
+            with patch("cogs.abilities.ability_engine.random.random", return_value=0.99):
+                await s_neg._BattleSession__resolve_round_body()
+                await s_base._BattleSession__resolve_round_body()
+            self.assertEqual(before_n - s_neg.hp[E], before_b - s_base.hp[E], f"Obsidian Barrier leaked Critical Hit on {mv}")
+
+        # AttackManager without pre-init _active_crit_hits attribute handles _resolve_special cleanly
+        s_stub = make_session(bloody_longinus, "Defense")
+        delattr(s_stub.attack_manager, "_active_crit_hits")
+        s_stub.stamina_manager.gauge[P] = 150
+        s_stub.type_gimmicks.rng = lambda: 0.01
+        with patch("cogs.abilities.ability_engine.random.random", return_value=0.99):
+            dmg_stub, _logs = s_stub.attack_manager._resolve_special(
+                P, E, "special", s_stub.blades[P], s_stub.blades[E], []
+            )
+        self.assertGreater(dmg_stub, 200)
+
     async def test_defense_passive_unconditional(self):
         defense, neutral = self.session('Unknown', 'Defense'), self.session('Unknown', 'Unknown')
         before_d, before_n = defense.hp[E], neutral.hp[E]
