@@ -44,8 +44,88 @@ def list_updates(limit: int = 20) -> list[dict]:
     return _store().updates_list(limit)
 
 
+_PUBLIC_STATES = ("QUEUED", "SENDING", "DONE")
+_PRIVATE_KINDS = {"users", "server", "condition", "not_received"}
+
+
+def is_public_update(row: Optional[dict], *, now: Optional[float] = None) -> bool:
+    """True when an update is published and safe to display in /whatsnew & /patchnotes."""
+    if not row:
+        return False
+    if row.get("state") not in _PUBLIC_STATES:
+        return False
+    ts = time.time() if now is None else float(now)
+    sched = row.get("scheduled_at")
+    if sched is not None and float(sched) > ts:
+        return False
+    aud = row.get("audience") or {}
+    scope = str(aud.get("scope") or "").strip().lower()
+    if scope == "private":
+        return False
+    if scope == "public":
+        return True
+    kind = str(aud.get("kind") or "all").strip().lower()
+    return kind not in _PRIVATE_KINDS
+
+
+def is_broadcast_update(row: Optional[dict]) -> bool:
+    """True for admin/system broadcasts (including drafts/cancelled), excluding private 1:1 DMs."""
+    if not row:
+        return False
+    aud = row.get("audience") or {}
+    scope = str(aud.get("scope") or "").strip().lower()
+    if scope == "private":
+        return False
+    if scope == "public":
+        return True
+    kind = str(aud.get("kind") or "all").strip().lower()
+    return kind != "users"
+
+
+def _list_matching(predicate, *, states: Optional[tuple[str, ...]] = None,
+                   limit: int = 25, include_scheduled: bool = True,
+                   now: Optional[float] = None) -> list[dict]:
+    want = max(1, int(limit))
+    batch = max(want * 4, 100)
+    offset = 0
+    out: list[dict] = []
+    st = _store()
+    while len(out) < want:
+        rows = st.updates_list_filtered(
+            states=states, limit=batch, offset=offset,
+            include_scheduled=include_scheduled, now=now)
+        if not rows:
+            break
+        for row in rows:
+            if predicate(row):
+                out.append(row)
+                if len(out) >= want:
+                    break
+        if len(rows) < batch:
+            break
+        offset += len(rows)
+    return out
+
+
+def list_public_updates(limit: int = 25, *, now: Optional[float] = None) -> list[dict]:
+    """Newest published public updates, never crowded out by private DMs."""
+    ts = time.time() if now is None else float(now)
+    return _list_matching(
+        lambda r: is_public_update(r, now=ts),
+        states=_PUBLIC_STATES, limit=limit, include_scheduled=False, now=ts)
+
+
+def list_broadcast_updates(limit: int = 25) -> list[dict]:
+    """Newest admin/system broadcast updates across all states for /update UI."""
+    return _list_matching(is_broadcast_update, limit=limit, include_scheduled=True)
+
+
 def set_update_state(update_id: str, state: str) -> None:
     _store().updates_set_state(update_id, state)
+
+
+def delete_update(update_id: str) -> bool:
+    return _store().updates_delete(update_id)
 
 
 # ── The delivery ledger ───────────────────────────────────────────────────────
@@ -131,4 +211,20 @@ def record_feedback(update_id: str, user_id: str, rating: str) -> None:
 
 def feedback_summary(update_id: str) -> dict:
     return _store().update_feedback_summary(update_id)
+
+
+def reward_claim_count(update_id: str) -> int:
+    return _store().update_reward_claim_count(update_id)
+
+
+def verify_update(update_id: str, user_id: str) -> bool:
+    return _store().update_verify(update_id, user_id)
+
+
+def is_verified(update_id: str, user_id: str) -> bool:
+    return _store().update_is_verified(update_id, user_id)
+
+
+def verification_stats(update_id: str, recent_limit: int = 15) -> dict:
+    return _store().update_verification_stats(update_id, recent_limit)
 

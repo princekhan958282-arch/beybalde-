@@ -63,7 +63,8 @@ def describe(audience: dict) -> str:
         bits.append(f"missed `{a.get('update_id')}`")
     elif kind == USERS:
         bits.append(f"{len(a.get('ids') or [])} named")
-    bits.append("owning at least one blade")
+    if a.get("skip_no_beys", True):
+        bits.append("owning at least one blade")
     return " · ".join(bits)
 
 
@@ -136,9 +137,7 @@ def resolve(bot, audience: dict) -> dict:
     ids = list(dict.fromkeys(_base_ids(bot, a)))
     before = len(ids)
     dropped = 0
-    # Update DMs are only for database players who own at least one Bey.
-    # This is mandatory rather than an audience option.
-    if ids:
+    if a.get("skip_no_beys", True) and ids:
         empty = S._store().ids_without_beys(ids)
         if empty:
             ids = [u for u in ids if u not in empty]

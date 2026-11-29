@@ -47,11 +47,12 @@ class WhatsNewVersionSelect(discord.ui.Select):
             ver = upd.get("version") or "v1.0"
             title = upd.get("title") or "Update"
             label = f"{ver} · {title}"[:100]
+            event_lbl = str(upd.get("event") or "UPDATE_RELEASED")[:100]
             opts.append(discord.SelectOption(
                 label=label,
                 value=uid,
                 default=(uid == selected_id),
-                description=str(upd.get("event", "UPDATE_RELEASED"))[:100]
+                description=event_lbl
             ))
         super().__init__(placeholder="Select an update version…", options=opts, row=0)
 
@@ -78,18 +79,43 @@ class WhatsNewCategoryButton(discord.ui.Button):
 
 
 class WhatsNewView(discord.ui.View):
-    def __init__(self, bot: commands.Bot, selected_id: Optional[str] = None) -> None:
+    def __init__(self, bot: commands.Bot, selected_id: Optional[str] = None,
+                 author_id: Optional[int] = None) -> None:
         super().__init__(timeout=180)
         self.bot = bot
-        self.updates = S.list_updates(25)
-        self.selected_id = selected_id or (self.updates[0]["update_id"] if self.updates else None)
+        self.author_id = int(author_id) if author_id is not None else None
+        self.updates = S.list_public_updates(25)
+        if selected_id and any(u["update_id"] == selected_id for u in self.updates):
+            self.selected_id = selected_id
+        else:
+            self.selected_id = self.updates[0]["update_id"] if self.updates else None
         self.filter_cat = "ALL"
+        self.message: Optional[discord.Message] = None
         self.rebuild()
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if self.author_id is not None and interaction.user.id != self.author_id:
+            await interaction.response.send_message(
+                "Run `/whatsnew` or `/patchnotes` yourself to browse updates.",
+                ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self) -> None:
+        for child in self.children:
+            if not isinstance(child, discord.ui.DynamicItem):
+                child.disabled = True
+        if self.message is not None:
+            try:
+                await self.message.edit(view=self)
+            except Exception:                            # noqa: BLE001
+                pass
 
     def rebuild(self) -> None:
         self.clear_items()
-        if self.updates:
-            self.add_item(WhatsNewVersionSelect(self.updates, self.selected_id))
+        if not self.updates:
+            return
+        self.add_item(WhatsNewVersionSelect(self.updates, self.selected_id))
         for key, lbl, em in (("ALL", "All", "📜"), ("FEATURES", "Features", "✨"),
                              ("BALANCE", "Balance", "⚖️"), ("FIXES", "Fixes", "🐛")):
             self.add_item(WhatsNewCategoryButton(key, lbl, em, self.filter_cat == key))
@@ -97,7 +123,7 @@ class WhatsNewView(discord.ui.View):
         if upd:
             rew = (upd.get("audience") or {}).get("reward")
             if rew:
-                self.add_item(W.UpdateClaimButton(upd["update_id"]))
+                self.add_item(W.UpdateClaimButton(upd["update_id"], row=2))
 
     def build_embed(self) -> discord.Embed:
         if not self.updates:
@@ -106,8 +132,8 @@ class WhatsNewView(discord.ui.View):
                 description="*No updates posted yet!*",
                 colour=COLOUR)
         upd = next((u for u in self.updates if u["update_id"] == self.selected_id), self.updates[0])
-        e = W.build_embed(upd)
-        e.title = f"📣 {upd.get('title') or 'Beycord Update'}"
+        e = W.build_embed(upd, filter_cat=self.filter_cat)
+        e.title = f"📣 {upd.get('title') or 'Beycord Update'}"[:256]
         summary = S.feedback_summary(upd["update_id"])
         if summary.get("total", 0) > 0:
             e.add_field(
@@ -130,7 +156,9 @@ class NotificationCog(commands.Cog, name="Notifications"):
         # this a button pressed after a restart does nothing at all — the view
         # it belonged to died with the previous process.
         try:
-            self.bot.add_dynamic_items(R.ReportButton, W.UpdateDMButton, W.UpdateClaimButton, W.UpdateRatingButton)
+            self.bot.add_dynamic_items(
+                R.ReportButton, W.UpdateDMButton, W.UpdateClaimButton,
+                W.UpdateRatingButton, W.UpdateVerifyButton)
         except Exception:                                # noqa: BLE001
             log.exception("[updates] could not register report buttons")
         self.delivery_loop.start()
@@ -191,7 +219,7 @@ class NotificationCog(commands.Cog, name="Notifications"):
         e = discord.Embed(
             title="📣  Update centre", colour=COLOUR,
             description="Compose an update, check who it reaches, then send.")
-        draft = UP.draft_for(user.id)
+        draft = UP.active_draft_for(user.id)
         if draft:
             upd = S.get_update(draft) or {}
             e.add_field(name="Working on",
@@ -306,18 +334,26 @@ class NotificationCog(commands.Cog, name="Notifications"):
     # ── Public /whatsnew and /patchnotes ─────────────────────────────────────
     @app_commands.command(name="whatsnew", description="Browse recent Beycord updates and patch notes")
     async def whatsnew(self, interaction: discord.Interaction) -> None:
-        view = WhatsNewView(self.bot)
+        view = WhatsNewView(self.bot, author_id=interaction.user.id)
         await interaction.response.send_message(embed=view.build_embed(), view=view)
+        try:
+            view.message = await interaction.original_response()
+        except Exception:                                # noqa: BLE001
+            pass
 
     @app_commands.command(name="patchnotes", description="Browse Beycord release notes and version history")
     async def patchnotes(self, interaction: discord.Interaction) -> None:
-        view = WhatsNewView(self.bot)
+        view = WhatsNewView(self.bot, author_id=interaction.user.id)
         await interaction.response.send_message(embed=view.build_embed(), view=view)
+        try:
+            view.message = await interaction.original_response()
+        except Exception:                                # noqa: BLE001
+            pass
 
     @commands.command(name="whatsnew", aliases=["patchnotes", "changelog"], brief="View recent updates 📣")
     async def prefix_whatsnew(self, ctx: commands.Context) -> None:
-        view = WhatsNewView(self.bot)
-        await ctx.send(embed=view.build_embed(), view=view)
+        view = WhatsNewView(self.bot, author_id=ctx.author.id)
+        view.message = await ctx.send(embed=view.build_embed(), view=view)
 
 
 def reports_embed(bot) -> discord.Embed:
@@ -437,13 +473,14 @@ class UpdateMenu(discord.ui.View):
 
 class UpdateActions(discord.ui.Select):
     OPTIONS = [
-        ("create",  "Create",  "compose a new update",           "📝"),
-        ("preview", "Preview", "see the DM and who it reaches",  "👁️"),
-        ("send",    "Send",    "queue it for delivery",          "🚀"),
-        ("status",  "Status",  "how the current send is going",  "📊"),
-        ("cancel",  "Cancel",  "stop a send in flight",          "🛑"),
-        ("history", "History", "the last updates and their totals", "🗂️"),
-        ("reports", "Reports", "where /bugs and /suggest land",     "📥"),
+        ("create",  "Create",          "compose a new update",                 "📝"),
+        ("preview", "Preview",         "see the DM and who it reaches",        "👁️"),
+        ("send",    "Send",            "queue it for delivery",                "🚀"),
+        ("checks",  "Checks & Verify", "how many players checked & verified",  "✅"),
+        ("status",  "Status",          "how the current send is going",        "📊"),
+        ("cancel",  "Cancel",          "stop a send in flight",                "🛑"),
+        ("history", "History",         "the last updates and their totals",    "🗂️"),
+        ("reports", "Reports",         "where /bugs and /suggest land",        "📥"),
     ]
 
     def __init__(self, cog: NotificationCog) -> None:
@@ -462,7 +499,7 @@ class UpdateActions(discord.ui.Select):
                 UP.ComposeModal(self))
 
         await interaction.response.defer(ephemeral=True, thinking=True)
-        draft = UP.draft_for(interaction.user.id)
+        draft = UP.active_draft_for(interaction.user.id)
         if action in ("preview", "send", "status", "cancel") and not draft:
             return await interaction.followup.send(
                 "No draft yet — pick **📝 Create** first.", ephemeral=True)
@@ -477,25 +514,24 @@ class UpdateActions(discord.ui.Select):
                 ephemeral=True)
 
     async def _preview(self, interaction, draft) -> None:
-        # Shared with the Preview button on the compose screen itself —
-        # see update_panel.preview_embeds — so there is one implementation of
-        # what a preview actually shows, not two that can drift apart.
         embeds = UP.preview_embeds(self.cog.bot, draft)
         await interaction.followup.send(embeds=embeds, ephemeral=True)
 
     async def _send(self, interaction, draft) -> None:
-        # Shared with the Send button on the compose screen — update_panel.py
-        # is where "queue it" lives now; this is just the phrasing for
-        # reaching it via the Select instead of the compose screen's button.
         stats = UP.send_stats(self.cog.bot, draft)
         self.cog.wake()
         await interaction.followup.send(
-            f"🚀 Queued **{stats['queued']:,}** new deliveries "
-            f"(of {stats['targeted']:,} targeted"
-            + (f", {stats['dropped_no_beys']:,} dropped for owning no blades"
-               if stats["dropped_no_beys"] else "")
-            + ").\nThe worker is running — **📊 Status** to watch it.",
-            ephemeral=True)
+            UP.format_send_summary(stats), ephemeral=True)
+
+    async def _checks(self, interaction, draft) -> None:
+        sel = draft
+        if sel:
+            upd = S.get_update(sel)
+            if upd and upd.get("state") == SV.DRAFT:
+                sel = None
+        view = UP.ChecksTrackerView(self.cog.bot, self.cog, selected_id=sel)
+        await interaction.followup.send(
+            embed=view.build_embed(), view=view, ephemeral=True)
 
     async def _status(self, interaction, draft) -> None:
         c = S.counts(draft)
@@ -504,8 +540,14 @@ class UpdateActions(discord.ui.Select):
         rows = "\n".join(
             f"`{k:<8}` {v:>6,}  {'▰' * max(1, round(20 * v / total))}"
             for k, v in sorted(c.items(), key=lambda kv: -kv[1])) or "nothing queued"
+        v_cnt = S.verification_stats(draft, recent_limit=1).get("count", 0)
         e = discord.Embed(title=f"📊  {upd.get('title', draft)}"[:250],
                           description=rows, colour=COLOUR)
+        e.add_field(name="✅ Checked (Verify)", value=f"**{v_cnt:,}** player(s)", inline=True)
+        gb = (upd.get("audience") or {}).get("guild_broadcast")
+        if gb:
+            g_val = "⏳ Pending…" if gb.get("pending") else f"📢 {gb.get('sent', 0)} sent · {gb.get('failed', 0)} failed"
+            e.add_field(name="Server Channels", value=g_val, inline=True)
         e.set_footer(text=f"state {upd.get('state', '?')} · "
                           f"{self.cog.worker.sent_total} sent this run")
         await interaction.followup.send(embed=e, ephemeral=True)
@@ -517,26 +559,25 @@ class UpdateActions(discord.ui.Select):
             f"anything already sent stays on the record.", ephemeral=True)
 
     async def _reports(self, interaction, draft) -> None:
-        # Not gated on a draft: this is the reports destination, not an update.
         await interaction.followup.send(
             embed=reports_embed(self.cog.bot), view=ReportsView(self.cog.bot),
             ephemeral=True)
 
     async def _history(self, interaction, draft) -> None:
-        rows = S.list_updates(8)
+        rows = S.list_broadcast_updates(8)
         if not rows:
             return await interaction.followup.send("Nothing sent yet.",
                                                    ephemeral=True)
         e = discord.Embed(title="🗂️  Recent updates", colour=COLOUR)
         for r in rows:
             c = S.counts(r["update_id"])
+            v_cnt = S.verification_stats(r["update_id"], recent_limit=1).get("count", 0)
             emoji, label, _c = P.PRIORITY_LABEL.get(
                 P.normalise(r.get("priority")), P.PRIORITY_LABEL[P.NORMAL])
+            counts_txt = " · ".join(f"{k} {v}" for k, v in sorted(c.items())) or "never queued"
             e.add_field(
                 name=f"{emoji} {r.get('title', '?')}"[:256],
-                value=(f"`{r['update_id']}` · {r.get('state', '?')}\n"
-                       + (" · ".join(f"{k} {v}" for k, v in sorted(c.items()))
-                          or "never queued")),
+                value=f"`{r['update_id']}` · {r.get('state', '?')} · ✅ {v_cnt} checked\n{counts_txt}",
                 inline=False)
         await interaction.followup.send(embed=e, ephemeral=True)
 
