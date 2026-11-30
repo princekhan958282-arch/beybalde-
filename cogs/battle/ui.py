@@ -3,15 +3,198 @@ battle/ui.py
 ------------
 Discord UI components for the battle system.
 
-ChallengeView  — accept/decline challenge prompt sent to the opponent.
+ChallengeView       — accept/decline challenge prompt sent to the opponent.
+BlindDeckPickView   — public status embed + private ephemeral 3-slot blind pick UI for 1v1.
+PrivateSlotPickView — ephemeral 3-slot selection buttons shown only to the active player.
 
 The per-round control panel (_InChannelControlPanel) lives in session.py
 because it holds a direct reference to BattleSession and would create a
 circular import if placed here.
 """
 
+from __future__ import annotations
+
+import asyncio
+import copy
+from typing import Optional
+
 import discord
 from discord import ui
+
+from .constants import BLIND_PICK_TIMEOUT
+from utils.embeds import RARITY_EMOJIS, TYPE_EMOJIS, rarity_colour
+
+TYPE_EMOJI_LOWER = {k.lower(): v for k, v in TYPE_EMOJIS.items()}
+
+
+def resolve_slot_display(
+    profile: Optional[dict],
+    slot_entry: dict,
+    *,
+    bey_level: Optional[int] = None,
+) -> dict:
+    """Resolve display metadata and combat stats for one Deck slot."""
+    from utils import bey_levels as BL
+    from utils.bey_deck import scoped_profile_for_slot
+    from utils.database import get_beyblade
+    from utils.hp_system import blade_hp_stat, max_hp_for_blade
+    from utils.loadout import bey_level_and_stats, part_bonuses
+    from utils.spin_mode import resolve as resolve_spin
+
+    name = str(slot_entry.get("name") or "?")
+    kind = str(slot_entry.get("kind") or "instance")
+    scoped: Optional[dict] = None
+    copy_obj: Optional[dict] = None
+
+    if isinstance(profile, dict) and kind in ("instance", "custom", "copy"):
+        scoped, blade, copy_obj = scoped_profile_for_slot(profile, slot_entry)
+    else:
+        blade = get_beyblade(name)
+
+    is_copy = copy_obj is not None or kind == "copy"
+    fixed_level_blocked = bool(bey_level is not None and is_copy)
+
+    if blade is None:
+        return {
+            "name": name,
+            "kind": kind,
+            "rarity": "Common",
+            "type": "Balance",
+            "spin": "",
+            "level": 1,
+            "max_hp": 0,
+            "atk": 0,
+            "def_": 0,
+            "sta": 0,
+            "spc": 0,
+            "parts": [],
+            "copy_grade": None,
+            "copy_id": None,
+            "fixed_level_blocked": fixed_level_blocked,
+            "missing": True,
+        }
+
+    calc_prof = copy.deepcopy(
+        scoped if isinstance(scoped, dict)
+        else (profile if isinstance(profile, dict) else {})
+    )
+
+    if not is_copy:
+        blade = resolve_spin(calc_prof, blade)
+        if bey_level is not None:
+            bkey = str(blade.get("name") or name)
+            calc_prof.setdefault("bey_progress", {}).setdefault(bkey, {})["xp"] = BL.xp_for_level(bey_level)
+        lvl, norm_stats = bey_level_and_stats(calc_prof, blade)
+        pdeltas = part_bonuses(calc_prof, blade)
+    else:
+        lvl = int(blade.get("level", 1) or 1)
+        norm_stats = dict(blade.get("stats") or {})
+        pdeltas = {}
+
+    stats = norm_stats or dict(blade.get("stats") or {})
+    merged_stats = dict(stats)
+    for key in ("attack", "defense", "stamina", "special", "hp"):
+        if key in stats or key in pdeltas:
+            merged_stats[key] = max(0, int(round(float(stats.get(key, 0) or 0) + float(pdeltas.get(key, 0) or 0))))
+
+    eff = dict(blade, stats=merged_stats, level=lvl)
+    hp_stat = blade_hp_stat(dict(blade, stats=stats, level=lvl)) + int(pdeltas.get("hp", 0) or 0)
+    max_hp = max_hp_for_blade(dict(eff, stats={**merged_stats, "hp": hp_stat}))
+
+    parts: list[str] = []
+    if kind == "instance":
+        parts = [str(p) for p in (calc_prof.get("equipped_parts") or []) if isinstance(p, str) and p]
+
+    return {
+        "name": str(blade.get("name") or name),
+        "kind": kind,
+        "rarity": str(eff.get("rarity") or blade.get("rarity") or "Common"),
+        "type": str(eff.get("type") or blade.get("type") or "Balance").title(),
+        "spin": str(eff.get("spin_direction") or eff.get("spin") or blade.get("spin_direction") or blade.get("spin") or "").upper(),
+        "level": int(lvl or 1),
+        "max_hp": int(max_hp),
+        "atk": max(0, int(merged_stats.get("attack", 0) or 0)),
+        "def_": max(0, int(merged_stats.get("defense", 0) or 0)),
+        "sta": max(0, int(merged_stats.get("stamina", 0) or 0)),
+        "spc": max(0, int(merged_stats.get("special", 0) or 0)),
+        "parts": parts,
+        "copy_grade": (copy_obj or {}).get("grade"),
+        "copy_id": (copy_obj or {}).get("id") or (slot_entry.get("id") if is_copy else None),
+        "fixed_level_blocked": fixed_level_blocked,
+        "missing": False,
+    }
+
+
+def format_fighter_stats_line(info: dict) -> str:
+    """Format a compact multi-line block showing type, tag, and key battle stats."""
+    if info.get("missing"):
+        return "⚠️ Could not load Beyblade data."
+
+    r_em = RARITY_EMOJIS.get(info["rarity"], "⚪")
+    t_em = TYPE_EMOJI_LOWER.get(info["type"].lower(), "⚖️")
+    spin_txt = f" · `{info['spin']}-Spin`" if info.get("spin") else ""
+
+    if info["kind"] == "copy":
+        grade = info.get("copy_grade") or "?"
+        cid = info.get("copy_id") or "?"
+        tag = f"🧬 Boss Copy · **{grade}** (`#{cid}`)"
+    elif info["kind"] == "custom":
+        tag = f"✨ Custom · Lv.{info['level']}"
+    else:
+        tag = f"Lv.{info['level']}"
+
+    lines = [
+        f"{r_em} **{info['name']}** ({tag})",
+        (
+            f"{t_em} **{info['type']}**{spin_txt} · ❤️ **{info['max_hp']}** HP · "
+            f"⚔️ `{info['atk']}` ATK · 🛡️ `{info['def_']}` DEF · 🌀 `{info['sta']}` STA · ✨ `{info['spc']}` SPC"
+        ),
+    ]
+    if info.get("parts"):
+        lines.append(f"⚙️ Parts: `{', '.join(info['parts'])}`")
+    if info.get("fixed_level_blocked"):
+        lines.append("⚠️ *Fixed Bey levels are unavailable for Boss Copies.*")
+    return "\n".join(lines)
+
+
+def build_vs_reveal_embed(
+    p1: discord.Member,
+    profile1: Optional[dict],
+    entry1: dict,
+    p2: discord.Member,
+    profile2: Optional[dict],
+    entry2: dict,
+    *,
+    ranked: bool = False,
+    bey_level: Optional[int] = None,
+) -> discord.Embed:
+    """Render the public simultaneous VS reveal embed before the 1v1 battle starts."""
+    info1 = resolve_slot_display(profile1, entry1, bey_level=bey_level)
+    info2 = resolve_slot_display(profile2, entry2, bey_level=bey_level)
+
+    r1 = RARITY_EMOJIS.get(info1["rarity"], "")
+    r2 = RARITY_EMOJIS.get(info2["rarity"], "")
+    title = f"{'🏅 RANKED — ' if ranked else '🔥 '}3… 2… 1… LET IT RIP!"
+    description = (
+        f"Both bladers are locked in! **1v1 Matchup Revealed:**\n\n"
+        f"🔴 **{p1.display_name}**: {r1} **{info1['name']}**  ⚡**VS**⚡  "
+        f"🔵 **{p2.display_name}**: {r2} **{info2['name']}**"
+    )
+    embed = discord.Embed(
+        title=title,
+        description=description,
+        color=discord.Color.gold() if ranked else rarity_colour(info1["rarity"]),
+    )
+    embed.add_field(name=f"🔴 {p1.display_name}", value=format_fighter_stats_line(info1), inline=True)
+    embed.add_field(name=f"🔵 {p2.display_name}", value=format_fighter_stats_line(info2), inline=True)
+    embed.set_footer(
+        text=(
+            "Ranked 1v1 · First to 3 points · Bench slots stay unused"
+            if ranked
+            else "Casual 1v1 · Other 2 equipped Deck slots remain on the bench"
+        )
+    )
+    return embed
 
 
 class ChallengeView(ui.View):
@@ -45,182 +228,324 @@ class ChallengeView(ui.View):
         )
 
 
+class PrivateSlotPickView(ui.View):
+    """Ephemeral 3-slot Beyblade selector shown privately to one active player."""
+
+    def __init__(
+        self,
+        parent_view: "BlindDeckPickView",
+        owner: discord.Member,
+        previews: list[tuple[int, dict, dict]],
+    ) -> None:
+        parent_timeout = getattr(parent_view, "timeout", None)
+        view_timeout = (float(parent_timeout) + 30.0) if parent_timeout else None
+        super().__init__(timeout=view_timeout)
+        self.parent_view = parent_view
+        self.owner = owner
+        self.previews = previews
+        self.buttons_by_slot: dict[int, ui.Button] = {}
+
+        for slot_idx, entry, info in previews:
+            blade_name = str(entry.get("name", "?"))
+            label = f"Slot {slot_idx + 1}: {blade_name}"[:80]
+            btn = ui.Button(
+                label=label,
+                style=discord.ButtonStyle.primary,
+                disabled=bool(info.get("fixed_level_blocked")),
+                row=0,
+            )
+            btn.callback = self._make_slot_cb(slot_idx, blade_name, info)
+            self.buttons_by_slot[slot_idx] = btn
+            self.add_item(btn)
+
+    def disable_all(self, *, selected_idx: Optional[int] = None) -> None:
+        for idx, btn in self.buttons_by_slot.items():
+            btn.disabled = True
+            if selected_idx is not None and idx == selected_idx:
+                btn.style = discord.ButtonStyle.success
+
+    def _make_slot_cb(self, slot_idx: int, blade_name: str, info: dict):
+        async def callback(interaction: discord.Interaction) -> None:
+            if interaction.user.id != self.owner.id:
+                await interaction.response.send_message(
+                    "⚠️ This selection menu belongs to another player!",
+                    ephemeral=True,
+                )
+                return
+
+            if (
+                self.parent_view.cancelled
+                or self.parent_view.timed_out
+                or (self.parent_view.is_finished() and self.owner.id not in self.parent_view.picks)
+            ):
+                self.disable_all()
+                await self._respond_edit(
+                    interaction,
+                    content="⏱️ Selection timed out — this match was cancelled.",
+                )
+                self.stop()
+                return
+
+            if self.owner.id in self.parent_view.picks:
+                existing_idx = self.parent_view.picks[self.owner.id]
+                existing_name = str(
+                    self.parent_view.entry_by_slot.get(self.owner.id, {})
+                    .get(existing_idx, {})
+                    .get("name", "?")
+                )
+                self.disable_all(selected_idx=existing_idx)
+                await self._respond_edit(
+                    interaction,
+                    content=f"Locked in: **{existing_name}** ✅",
+                )
+                self.stop()
+                return
+
+            if info.get("fixed_level_blocked"):
+                await interaction.response.send_message(
+                    "❌ Fixed Bey levels aren't available with Boss Copies. Choose one of your other slots!",
+                    ephemeral=True,
+                )
+                return
+
+            done = self.parent_view.select_slot(self.owner.id, slot_idx)
+            self.disable_all(selected_idx=slot_idx)
+            self.stop()
+            note = (
+                f"Locked in: **{blade_name}** ✅"
+                + (" — Both players ready, launching battle!" if done else " — Waiting for your opponent...")
+            )
+            await self._respond_edit(interaction, content=note)
+            await self.parent_view.sync_public_message()
+
+        return callback
+
+    async def _respond_edit(self, interaction: discord.Interaction, *, content: str) -> None:
+        try:
+            await interaction.response.edit_message(content=content, view=self)
+        except Exception:
+            if not interaction.response.is_done():
+                await interaction.response.send_message(content, ephemeral=True)
+
+
 class BlindDeckPickView(ui.View):
-    """Secret launch-Bey picker across all owned Beyblades for 1v1 battles."""
+    """Public readiness status view with an ephemeral 3-slot blind picker for 1v1."""
 
-    PAGE_SIZE = 25
-
-    def __init__(self, players_and_choices: list[tuple[discord.Member, list[tuple[int, dict]]]]):
-        super().__init__(timeout=60)
-        self._players_and_choices = [(m, list(choices)) for m, choices in players_and_choices]
-        self.needed = {m.id for m, choices in self._players_and_choices if len(choices) > 1}
-        self.choices_by_user = {m.id: choices for m, choices in self._players_and_choices}
-        self.entry_by_choice = {m.id: dict(choices) for m, choices in self._players_and_choices}
-        self.picks: dict[int, int] = {
-            m.id: choices[0][0]
-            for m, choices in self._players_and_choices
-            if len(choices) == 1
+    def __init__(
+        self,
+        players_and_slots: list[tuple[discord.Member, list[tuple[int, dict]]]],
+        *,
+        profiles: Optional[dict[int, dict]] = None,
+        bey_level: Optional[int] = None,
+        timeout: float = BLIND_PICK_TIMEOUT,
+    ) -> None:
+        super().__init__(timeout=timeout)
+        self._players_and_slots = [(m, list(slots)) for m, slots in players_and_slots]
+        self.player_ids = {m.id for m, _ in self._players_and_slots}
+        self.needed = set(self.player_ids)
+        self.slots_by_user: dict[int, list[tuple[int, dict]]] = {
+            m.id: list(slots) for m, slots in self._players_and_slots
         }
-        self.pages: dict[int, int] = {m.id: 0 for m, _ in self._players_and_choices}
-        self.message = None
-        self._edited_done = False
-        self._rebuild_items()
+        self.entry_by_slot: dict[int, dict[int, dict]] = {
+            m.id: dict(slots) for m, slots in self._players_and_slots
+        }
+        self.profiles: dict[int, dict] = dict(profiles or {})
+        self.bey_level: Optional[int] = bey_level
+        self.picks: dict[int, int] = {}
+        self.timed_out: bool = False
+        self.cancelled: bool = False
+        self.completed: bool = False
+        self.revealed: bool = False
+        self.message: Optional[discord.Message] = None
+        self._edit_lock = asyncio.Lock()
+        self._final_ready_edited: bool = False
+        self._timeout_edited: bool = False
+
+    @property
+    def is_ready(self) -> bool:
+        """True only when every active player locked in and the match wasn't cancelled."""
+        return not self.cancelled and self.needed.issubset(self.picks)
+
+    def _slot_previews_for(self, user_id: int) -> list[tuple[int, dict, dict]]:
+        profile = self.profiles.get(user_id)
+        out: list[tuple[int, dict, dict]] = []
+        for slot_idx, entry in self.slots_by_user.get(user_id, []):
+            info = resolve_slot_display(profile, entry, bey_level=self.bey_level)
+            out.append((slot_idx, entry, info))
+        return out
 
     def build_embed(self) -> discord.Embed:
-        """Render the public status embed without leaking either player's secret pick."""
+        """Render the public readiness status embed without leaking either player's pick."""
+        if self.cancelled:
+            return self.build_timeout_embed()
+
+        all_ready = self.is_ready
+        timeout_secs = int(self.timeout or BLIND_PICK_TIMEOUT)
         embed = discord.Embed(
-            title="🎯 Choose Your Launch Beyblade!",
+            title=(
+                "✅ Both Players Ready — Launching 1v1!"
+                if all_ready
+                else "🎯 1v1 Blind Pick — Choose Your Beyblade!"
+            ),
             description=(
-                "Select **1 Beyblade** from your dropdown below.\n"
-                "*Your choice stays hidden until both players lock in (60s timeout → Equipped Bey).*"
+                "Both players have locked in! Revealing fighters..."
+                if all_ready
+                else (
+                    "Click **Choose Beyblade** below to privately pick **1 Beyblade** from your 3 Deck slots.\n"
+                    f"*Your choice stays hidden until both players are Ready ✅ ({timeout_secs}s timeout cancels the match).*"
+                )
+            ),
+            color=discord.Color.green() if all_ready else discord.Color.blurple(),
+        )
+        for member, _slots in self._players_and_slots:
+            status = "Ready ✅" if member.id in self.picks else "Choosing... ⏳"
+            embed.add_field(name=member.display_name, value=status, inline=True)
+        return embed
+
+    def build_timeout_embed(self) -> discord.Embed:
+        """Render the cancellation embed on selection timeout without revealing any locked pick."""
+        missing = [m for m, _ in self._players_and_slots if m.id not in self.picks]
+        missing_txt = " and ".join(m.mention for m in missing) if missing else "A player"
+        timeout_secs = int(self.timeout or BLIND_PICK_TIMEOUT)
+        embed = discord.Embed(
+            title="⏱️ Match Cancelled — Selection Timed Out",
+            description=(
+                f"{missing_txt} failed to choose a Beyblade within **{timeout_secs}s**.\n"
+                "The 1v1 match has been cancelled."
+            ),
+            color=discord.Color.red(),
+        )
+        for member, _slots in self._players_and_slots:
+            status = "Ready ✅ *(choice kept private)*" if member.id in self.picks else "Timed out ❌"
+            embed.add_field(name=member.display_name, value=status, inline=True)
+        return embed
+
+    def build_private_embed(self, member: discord.Member) -> discord.Embed:
+        """Render the private ephemeral embed listing all 3 equipped Deck slots and stats."""
+        embed = discord.Embed(
+            title="🎯 Choose Your Fighter (Private)",
+            description=(
+                "Only you can see this message. Pick **1 Beyblade** from your 3 equipped Deck slots.\n"
+                "*Your remaining 2 slots stay unused on the bench.*"
             ),
             color=discord.Color.blurple(),
         )
-        for member, choices in self._players_and_choices:
-            if len(choices) <= 1:
-                status = f"🔒 Locked (1 Bey): **{choices[0][1].get('name', '?')}**"
-            elif member.id in self.picks:
-                status = "🔒 **Locked in!** *(hidden until launch)*"
-            else:
-                status = f"⏳ Choosing from **{len(choices)}** Beys..."
-            embed.add_field(name=f"{member.display_name}", value=status, inline=True)
+        for slot_idx, _entry, info in self._slot_previews_for(member.id):
+            embed.add_field(
+                name=f"Slot {slot_idx + 1}: {info['name']}",
+                value=format_fighter_stats_line(info),
+                inline=False,
+            )
+        timeout_secs = int(self.timeout or BLIND_PICK_TIMEOUT)
+        embed.set_footer(text=f"Pick within {timeout_secs}s or the match cancels cleanly.")
         return embed
 
-    @staticmethod
-    def _option_for_choice(choice_idx: int, entry: dict) -> discord.SelectOption:
-        dslot = entry.get("deck_slot")
-        kind = entry.get("kind")
-        if dslot == 1:
-            prefix = "⭐ "
-        elif dslot in (2, 3):
-            prefix = "🛡️ "
-        elif kind == "custom":
-            prefix = "✨ "
-        elif kind == "copy":
-            prefix = "👑 "
-        else:
-            prefix = "🌀 "
-        label = f"{prefix}{entry.get('name', '?')}"[:100]
-        raw_desc = entry.get("desc")
-        desc = str(raw_desc).strip()[:100] if raw_desc else None
-        return discord.SelectOption(label=label, value=str(choice_idx), description=desc)
+    def build_private_view(self, member: discord.Member) -> PrivateSlotPickView:
+        """Build the private ephemeral 3-button view for `member`."""
+        return PrivateSlotPickView(self, member, self._slot_previews_for(member.id))
 
-    def _rebuild_items(self) -> None:
-        self.clear_items()
-        row = 0
-        for member, choices in self._players_and_choices:
-            if len(choices) <= 1 or row >= 5:
-                continue
-            uid = member.id
-            locked = uid in self.picks
-            total_pages = max(1, (len(choices) + self.PAGE_SIZE - 1) // self.PAGE_SIZE)
-            page = max(0, min(self.pages.get(uid, 0), total_pages - 1))
-            self.pages[uid] = page
-            start = page * self.PAGE_SIZE
-            chunk = choices[start : start + self.PAGE_SIZE]
-            options = [self._option_for_choice(idx, entry) for idx, entry in chunk]
-
-            if locked:
-                placeholder = f"🔒 {member.display_name} — Locked in (secret)"[:100]
-            elif total_pages > 1:
-                placeholder = f"🎯 {member.display_name} — Choose 1 Bey (Page {page + 1}/{total_pages})"[:100]
-            else:
-                placeholder = f"🎯 {member.display_name} — Choose 1 Beyblade ({len(choices)} owned)"[:100]
-
-            select = ui.Select(
-                placeholder=placeholder,
-                min_values=1,
-                max_values=1,
-                options=options,
-                disabled=locked,
-                row=row,
+    @ui.button(label="Choose Beyblade", emoji="🎯", style=discord.ButtonStyle.primary)
+    async def choose_beyblade(self, interaction: discord.Interaction, button: ui.Button) -> None:
+        uid = interaction.user.id
+        if uid not in self.player_ids:
+            await interaction.response.send_message(
+                "⚠️ Only the two active players in this match can choose a Beyblade!",
+                ephemeral=True,
             )
-            select.callback = self._make_select_cb(uid, select)
-            self.add_item(select)
-            row += 1
+            return
 
-            if total_pages > 1 and not locked and row < 5:
-                prev_btn = ui.Button(
-                    label=f"◀ {member.display_name[:18]}",
-                    style=discord.ButtonStyle.secondary,
-                    disabled=(page == 0),
-                    row=row,
-                )
-                page_btn = ui.Button(
-                    label=f"Page {page + 1}/{total_pages}",
-                    style=discord.ButtonStyle.secondary,
-                    disabled=True,
-                    row=row,
-                )
-                next_btn = ui.Button(
-                    label=f"{member.display_name[:18]} ▶",
-                    style=discord.ButtonStyle.secondary,
-                    disabled=(page >= total_pages - 1),
-                    row=row,
-                )
-                prev_btn.callback = self._make_page_cb(uid, page - 1)
-                next_btn.callback = self._make_page_cb(uid, page + 1)
-                self.add_item(prev_btn)
-                self.add_item(page_btn)
-                self.add_item(next_btn)
-                row += 1
+        if self.cancelled or self.timed_out:
+            await interaction.response.send_message(
+                "⏱️ Selection timed out — this match was cancelled.",
+                ephemeral=True,
+            )
+            return
+
+        if self.completed or self.is_ready:
+            await interaction.response.send_message(
+                "✅ Both players have already locked in! Launching the battle...",
+                ephemeral=True,
+            )
+            return
+
+        if uid in self.picks:
+            picked_idx = self.picks[uid]
+            picked_name = str(self.entry_by_slot.get(uid, {}).get(picked_idx, {}).get("name", "?"))
+            await interaction.response.send_message(
+                f"Locked in: **{picked_name}** ✅ (Waiting for your opponent...)",
+                ephemeral=True,
+            )
+            return
+
+        private_embed = self.build_private_embed(interaction.user)
+        private_view = self.build_private_view(interaction.user)
+        await interaction.response.send_message(
+            embed=private_embed,
+            view=private_view,
+            ephemeral=True,
+        )
 
     def select_slot(self, user_id: int, slot_idx: int) -> bool:
-        """Record a pick; returns True when all multi-Bey participants have locked in."""
-        valid = {s_idx for s_idx, _ in self.choices_by_user.get(user_id, [])}
+        """Record a player's secret slot pick; returns True when all active players are Ready."""
+        if self.cancelled or self.timed_out:
+            return False
+        valid = self.entry_by_slot.get(user_id, {})
         if slot_idx not in valid:
             return False
+        if user_id in self.picks:
+            return self.is_ready
         self.picks[user_id] = slot_idx
-        return self.needed.issubset(self.picks)
+        if self.is_ready:
+            self.completed = True
+            self.stop()
+        return self.is_ready
 
-    def _make_select_cb(self, owner_id: int, select: ui.Select):
-        async def callback(interaction: discord.Interaction) -> None:
-            if interaction.user.id != owner_id:
-                await interaction.response.send_message(
-                    "⚠️ Use your own Beyblade selector!", ephemeral=True
-                )
+    async def sync_public_message(self) -> None:
+        """Refresh the public status embed cleanly without leaking secret selections."""
+        async with self._edit_lock:
+            if self.message is None or self.cancelled or self.revealed:
                 return
-            raw_vals = getattr(select, "values", None) or (getattr(interaction, "data", None) or {}).get("values") or []
-            if not raw_vals:
-                await interaction.response.send_message("⚠️ Select a Beyblade first.", ephemeral=True)
-                return
-            slot_idx = int(raw_vals[0])
-            entry = self.entry_by_choice.get(owner_id, {}).get(slot_idx, {})
-            blade_name = str(entry.get("name", "?"))
-            done = self.select_slot(owner_id, slot_idx)
-            self._rebuild_items()
-            if done:
-                self._edited_done = True
-                self.stop()
-            note = (
-                f"🔒 Locked in **{blade_name}**"
-                + (" — starting battle!" if done else " (waiting for opponent...)")
-            )
+            done = self.is_ready
             try:
-                await interaction.response.edit_message(
+                await self.message.edit(
                     embed=self.build_embed(),
                     view=None if done else self,
                 )
-                await interaction.followup.send(note, ephemeral=True)
+                if done:
+                    self._final_ready_edited = True
             except Exception:
-                if not interaction.response.is_done():
-                    await interaction.response.send_message(note, ephemeral=True)
-        return callback
+                pass
 
-    def _make_page_cb(self, owner_id: int, new_page: int):
-        async def callback(interaction: discord.Interaction) -> None:
-            if interaction.user.id != owner_id:
-                await interaction.response.send_message(
-                    "⚠️ Use your own Beyblade selector!", ephemeral=True
-                )
+    async def mark_revealed(self) -> None:
+        """Mark selection complete and ensure the public readiness embed has its button removed."""
+        async with self._edit_lock:
+            self.revealed = True
+            if self.message is not None and not self.cancelled and not self._final_ready_edited:
+                self._final_ready_edited = True
+                try:
+                    await self.message.edit(embed=self.build_embed(), view=None)
+                except Exception:
+                    pass
+
+    async def mark_timed_out(self) -> None:
+        """Cancel the match under _edit_lock and update the public embed once."""
+        if not self.is_ready and not self.completed:
+            self.timed_out = True
+            self.cancelled = True
+        async with self._edit_lock:
+            if self.is_ready or self.completed or self.revealed:
+                self.stop()
                 return
-            self.pages[owner_id] = new_page
-            self._rebuild_items()
-            await interaction.response.edit_message(embed=self.build_embed(), view=self)
-        return callback
+            self.timed_out = True
+            self.cancelled = True
+            if self.message is not None and not self._timeout_edited:
+                self._timeout_edited = True
+                try:
+                    await self.message.edit(embed=self.build_timeout_embed(), view=None)
+                except Exception:
+                    pass
+            self.stop()
 
     async def on_timeout(self) -> None:
-        for uid in self.needed:
-            if uid not in self.picks and self.choices_by_user.get(uid):
-                self.picks[uid] = self.choices_by_user[uid][0][0]
-        self.stop()
+        """Cancel the match cleanly if either player fails to pick before timeout."""
+        await self.mark_timed_out()

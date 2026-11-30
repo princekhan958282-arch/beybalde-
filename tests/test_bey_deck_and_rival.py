@@ -14,8 +14,9 @@ import discord
 
 from cogs.battle.battle import BattleCog
 from cogs.battle.boss import boss_copy as BC_BOSS, boss_info as BI_BOSS
+from cogs.battle.constants import BLIND_PICK_TIMEOUT
 from cogs.battle.session import BattleSession
-from cogs.battle.ui import BlindDeckPickView
+from cogs.battle.ui import BlindDeckPickView, PrivateSlotPickView
 from cogs.economy.shop import MarketplaceCog, apply_part_purchase
 from cogs.extras.trade import TradeView
 from cogs.ui.deck_ui import DeckCog, DeckView
@@ -361,63 +362,72 @@ class DeckAsyncIntegrationTests(unittest.IsolatedAsyncioTestCase):
         p2 = await DB.get_user(2)
         m1, m2 = _member(1, "Tyson"), _member(2, "Kai")
 
-        pick_view = BlindDeckPickView([
-            (m1, BD.filled_deck_slots(p1)),
-            (m2, BD.filled_deck_slots(p2)),
-        ])
+        pick_view = BlindDeckPickView(
+            [(m1, BD.filled_deck_slots(p1)), (m2, BD.filled_deck_slots(p2))],
+            profiles={m1.id: p1, m2.id: p2},
+        )
+        self.assertGreaterEqual(pick_view.timeout, 45)
+        self.assertLessEqual(pick_view.timeout, 60)
+        self.assertEqual(pick_view.timeout, BLIND_PICK_TIMEOUT)
         # Single player lock-in -> still waiting for opponent (False), all locked -> True
         self.assertFalse(pick_view.select_slot(m1.id, 2))
         self.assertTrue(pick_view.select_slot(m2.id, 1))
+        self.assertTrue(pick_view.is_ready)
         self.assertEqual(pick_view.picks[m1.id], 2)
         self.assertEqual(pick_view.picks[m2.id], 1)
 
-        # Timeout fallback sets unpicked player to Slot 0 (Primary)
-        timeout_view = BlindDeckPickView([
-            (m1, BD.filled_deck_slots(p1)),
-            (m2, BD.filled_deck_slots(p2)),
-        ])
-        timeout_view.select_slot(m1.id, 1)
+        # Timeout cancels cleanly without auto-picking or revealing locked player's Bey
+        timeout_view = BlindDeckPickView(
+            [(m1, BD.filled_deck_slots(p1)), (m2, BD.filled_deck_slots(p2))],
+            profiles={m1.id: p1, m2.id: p2},
+        )
+        timeout_view.select_slot(m1.id, 1)  # Draciel F
         await timeout_view.on_timeout()
+        self.assertTrue(timeout_view.timed_out)
+        self.assertTrue(timeout_view.cancelled)
+        self.assertFalse(timeout_view.is_ready)
         self.assertEqual(timeout_view.picks[m1.id], 1)
-        self.assertEqual(timeout_view.picks[m2.id], 0)
+        self.assertNotIn(m2.id, timeout_view.picks)
+        timeout_text = str(timeout_view.build_timeout_embed().to_dict())
+        self.assertNotIn("Draciel F", timeout_text)
 
-        # Gate rejects <3 deck slots for rivalbattle while keeping ;battle registered
+        # Gate rejects <3 deck slots for BOTH ;rivalbattle (3v3) and ;battle (1v1)
         self._seed_player(3, ["Dranzer", "Draciel F"])
         await DB.mutate_user(3, lambda p: BD.set_deck_slot(p, 1, bey_name="Draciel F"))
         cog = BattleCog(SimpleNamespace(dispatch=lambda *a, **k: None))
-        ctx_short = SimpleNamespace(author=_member(3, "Max"), channel=MagicMock(guild=None), send=AsyncMock())
-        await cog.rivalbattle.callback(cog, ctx_short, m2)
-        self.assertIn("all 3 Deck Slots", ctx_short.send.call_args.args[0])
+        ctx_short_3v3 = SimpleNamespace(author=_member(3, "Max"), channel=MagicMock(guild=None), send=AsyncMock())
+        await cog.rivalbattle.callback(cog, ctx_short_3v3, m2)
+        self.assertIn("all 3 Deck Slots", ctx_short_3v3.send.call_args.args[0])
         self.assertEqual(cog.battle.name, "battle")
 
-        # 1v1 ;battle with single-slot users skips BlindDeckPickView; multi-slot uses BlindDeckPickView
-        self._seed_player(4, ["Dranzer"])
-        self._seed_player(5, ["Draciel F"])
-        for label_pair, expect_picker in (((_member(4), _member(5)), False), ((m1, _member(5)), True)):
-            a_m, b_m = label_pair
-            sent_views = []
-            async def fake_send(*args, **kwargs):
-                if "view" in kwargs and kwargs["view"] is not None:
-                    sent_views.append(kwargs["view"])
-                return MagicMock(edit=AsyncMock())
+        ctx_short_1v1_a = SimpleNamespace(author=_member(3, "Max"), channel=MagicMock(guild=None), send=AsyncMock())
+        await cog.battle.callback(cog, ctx_short_1v1_a, m2)
+        self.assertIn("all 3 Deck Slots", ctx_short_1v1_a.send.call_args.args[0])
 
-            ctx_1v1 = SimpleNamespace(author=a_m, channel=MagicMock(guild=None, send=AsyncMock()), send=AsyncMock(side_effect=fake_send))
-            fake_chall = MagicMock()
-            fake_chall.accepted = True
-            fake_chall.wait = AsyncMock()
-            fake_pick = MagicMock()
-            fake_pick.picks = {a_m.id: 0, b_m.id: 0}
-            fake_pick.wait = AsyncMock()
-            fake_sess = MagicMock()
-            fake_sess.run = AsyncMock()
-            with (
-                patch("cogs.battle.battle.ChallengeView", return_value=fake_chall),
-                patch("cogs.battle.battle.BlindDeckPickView", return_value=fake_pick) as mock_pick_cls,
-                patch.object(BattleSession, "create", new=AsyncMock(return_value=fake_sess)),
-                patch("cogs.battle.battle._resolve_dual_special", new=AsyncMock()),
-            ):
-                await cog.battle.callback(cog, ctx_1v1, b_m)
-                self.assertEqual(mock_pick_cls.called, expect_picker)
+        ctx_short_1v1_b = SimpleNamespace(author=m1, channel=MagicMock(guild=None), send=AsyncMock())
+        await cog.battle.callback(cog, ctx_short_1v1_b, _member(3, "Max"))
+        self.assertIn("all 3 Deck Slots", ctx_short_1v1_b.send.call_args.args[0])
+
+        # With two 3-slot players, 1v1 ;battle invokes BlindDeckPickView
+        ctx_1v1 = SimpleNamespace(author=m1, channel=MagicMock(guild=None, send=AsyncMock()), send=AsyncMock(return_value=MagicMock(edit=AsyncMock())))
+        fake_chall = MagicMock()
+        fake_chall.accepted = True
+        fake_chall.wait = AsyncMock()
+        fake_pick = MagicMock()
+        fake_pick.picks = {m1.id: 0, m2.id: 0}
+        fake_pick.is_ready = True
+        fake_pick.wait = AsyncMock()
+        fake_sess = MagicMock()
+        fake_sess.run = AsyncMock()
+        with (
+            patch("cogs.battle.battle.ChallengeView", return_value=fake_chall),
+            patch("cogs.battle.battle.BlindDeckPickView", return_value=fake_pick) as mock_pick_cls,
+            patch.object(BattleSession, "create", new=AsyncMock(return_value=fake_sess)),
+            patch("cogs.battle.battle._resolve_dual_special", new=AsyncMock()),
+        ):
+            await cog.battle.callback(cog, ctx_1v1, m2)
+            self.assertTrue(mock_pick_cls.called)
+            fake_sess.run.assert_awaited_once()
 
         # _run_rival_match cycles strictly Slot 1 -> Slot 2 -> Slot 3 -> Slot 1 up to 3 points
         def _team(prof: dict):
@@ -510,60 +520,133 @@ class DeckAsyncIntegrationTests(unittest.IsolatedAsyncioTestCase):
         p1_after = await DB.get_user(1)
         self.assertEqual(BD.get_deck_slots(p1_after)[2]["name"], "Dead Phoenix")
 
-    async def test_1v1_battle_picks_any_owned_bey_without_deck_and_ends_after_match(self):
+    async def test_1v1_blind_3slot_ephemeral_ui_reveal_and_launch(self):
         copy_doc = BC_BOSS.roll_copy(BI_BOSS.REGISTRY["drakos"], rng=random.Random(23))
-        # Seed Player 1 with multiple owned Beys, stock duplicate Dranzer, Custom Bey, Boss Copy
-        # WITHOUT filling Deck Slots 2 or 3.
         self._seed_player(
             10,
-            ["Dranzer", "Dranzer", "Draciel F", "Dead Phoenix"],
+            ["Dranzer", "Draciel F", "Dead Phoenix"],
             custom=_make_custom("Custom Spark"),
             boss_copies=[copy_doc],
         )
-        # Equip Destroy Driver on the second Dranzer copy so it differs from Slot 1 Dranzer
-        def mod_second_dranzer(p):
-            apply_part_purchase(p, "Destroy Driver")
-            reconcile(p)
-            second_id = p["bey_instances"][1]["instance_id"]
-            select_instance(p, second_id)
-            equip(p, "Destroy Driver")
-            # Re-equip first Dranzer back to Slot 1
-            select_instance(p, p["bey_instances"][0]["instance_id"])
+        self._seed_player(11, ["Brave Valkyrie", "Vanish Fafnir", "Bloody Longinus"])
 
-        await DB.mutate_user(10, mod_second_dranzer)
-        # Player 11 owns only 1 Beyblade
-        self._seed_player(11, ["Brave Valkyrie"])
-
-        p10 = await DB.get_user(10)
-        self.assertEqual(len(BD.filled_deck_slots(p10)), 1)  # Only Slot 1 in Deck!
-        choices10 = BD.selectable_battle_entries(p10)
-        names10 = [e["name"] for e in choices10]
-        # Equipped Dranzer at index 0, plus modded second Dranzer, Draciel F, Dead Phoenix, Custom, Boss Copy
-        self.assertEqual(names10[0], "Dranzer")
-        self.assertEqual(names10.count("Dranzer"), 2)
-        for expected in ("Draciel F", "Dead Phoenix", "Custom Spark", copy_doc["name"]):
-            self.assertIn(expected, names10)
+        await DB.mutate_user(10, lambda p: (
+            BD.set_deck_slot(p, 1, bey_name="Draciel F"),
+            BD.set_deck_slot(p, 2, bey_name="Dead Phoenix"),
+        ))
+        await DB.mutate_user(11, lambda p: (
+            BD.set_deck_slot(p, 1, bey_name="Vanish Fafnir"),
+            BD.set_deck_slot(p, 2, bey_name="Bloody Longinus"),
+        ))
 
         m10, m11 = _member(10, "BladerA"), _member(11, "BladerB")
+        bystander = _member(99, "Spectator")
         cog = BattleCog(SimpleNamespace(dispatch=lambda *a, **k: None))
-        dead_phoenix_idx = next(i for i, e in enumerate(choices10) if e["name"] == "Dead Phoenix")
 
-        # Drive actual ;battle flow: opponent accepts -> BlindDeckPickView dropdown selects Dead Phoenix -> 1 match
         fake_chall = MagicMock()
         fake_chall.accepted = True
         fake_chall.wait = AsyncMock()
-        captured = {}
+        captured: dict = {}
+        sent_embeds: list[discord.Embed] = []
+        public_edits: list[dict] = []
 
-        async def run_and_pick(view_obj):
-            selects = [c for c in view_obj.children if isinstance(c, discord.ui.Select)]
-            self.assertEqual(len(selects), 1)  # Only m10 has >1 Bey; m11 is auto-locked
-            await selects[0].callback(_dummy_interaction(m10, values=[str(dead_phoenix_idx)]))
+        async def drive_blind_pick(view_obj: BlindDeckPickView):
+            # Initial public status embed shows Choosing... ⏳ for both and hides Bey names
+            init_dict = view_obj.build_embed().to_dict()
+            init_fields = {f["name"]: f["value"] for f in init_dict["fields"]}
+            self.assertEqual(init_fields[m10.display_name], "Choosing... ⏳")
+            self.assertEqual(init_fields[m11.display_name], "Choosing... ⏳")
+            for hidden_name in ("Dranzer", "Draciel F", "Dead Phoenix", "Brave Valkyrie", "Vanish Fafnir", "Bloody Longinus"):
+                self.assertNotIn(hidden_name, str(init_dict))
+
+            choose_btn = next(
+                c for c in view_obj.children
+                if isinstance(c, discord.ui.Button) and c.label == "Choose Beyblade"
+            )
+            self.assertEqual(choose_btn.style, discord.ButtonStyle.primary)
+
+            # Non-participant cannot click Choose Beyblade
+            bystander_inter = _dummy_interaction(bystander)
+            await choose_btn.callback(bystander_inter)
+            bystander_inter.response.send_message.assert_awaited_once()
+            self.assertTrue(bystander_inter.response.send_message.call_args.kwargs["ephemeral"])
+            self.assertNotIn("view", bystander_inter.response.send_message.call_args.kwargs)
+
+            # Active players cannot be challenged again while picking
+            self.assertIn(m10.id, cog.pending_picks)
+            self.assertIn(m11.id, cog.pending_picks)
+            ctx_dup = SimpleNamespace(author=bystander, channel=MagicMock(guild=None), send=AsyncMock())
+            await cog.battle.callback(cog, ctx_dup, m10)
+            self.assertIn("already in an active battle", ctx_dup.send.call_args.args[0])
+
+            # Player 10 opens private ephemeral UI
+            p10_open = _dummy_interaction(m10)
+            await choose_btn.callback(p10_open)
+            p10_open.response.send_message.assert_awaited_once()
+            p10_kw = p10_open.response.send_message.call_args.kwargs
+            self.assertTrue(p10_kw["ephemeral"])
+            priv10_embed: discord.Embed = p10_kw["embed"]
+            priv10_view: PrivateSlotPickView = p10_kw["view"]
+            priv10_text = str(priv10_embed.to_dict())
+            for expected in ("Dranzer", "Draciel F", "Dead Phoenix", "HP", "ATK", "DEF", "STA"):
+                self.assertIn(expected, priv10_text)
+            btn_labels_10 = [c.label for c in priv10_view.children if isinstance(c, discord.ui.Button)]
+            self.assertEqual(btn_labels_10, [
+                "Slot 1: Dranzer",
+                "Slot 2: Draciel F",
+                "Slot 3: Dead Phoenix",
+            ])
+
+            # Player 10 locks in Slot 3 (Dead Phoenix)
+            p10_pick = _dummy_interaction(m10)
+            await priv10_view.children[2].callback(p10_pick)
+            p10_pick.response.edit_message.assert_awaited_once()
+            edit10_kw = p10_pick.response.edit_message.call_args.kwargs
+            self.assertIn("Locked in: **Dead Phoenix** ✅", edit10_kw["content"])
+            self.assertTrue(all(b.disabled for b in priv10_view.children))
+
+            # Public status embed updated m10 -> Ready ✅, m11 -> Choosing... ⏳, still NO Bey name leaked
+            self.assertGreaterEqual(len(public_edits), 1)
+            mid_dict = public_edits[-1]["embed"].to_dict()
+            mid_fields = {f["name"]: f["value"] for f in mid_dict["fields"]}
+            self.assertEqual(mid_fields[m10.display_name], "Ready ✅")
+            self.assertEqual(mid_fields[m11.display_name], "Choosing... ⏳")
+            self.assertNotIn("Dead Phoenix", str(mid_dict))
+            self.assertIs(public_edits[-1]["view"], view_obj)
+
+            # Clicking Choose Beyblade again after lock-in stays blocked/private
+            p10_reopen = _dummy_interaction(m10)
+            await choose_btn.callback(p10_reopen)
+            self.assertTrue(p10_reopen.response.send_message.call_args.kwargs["ephemeral"])
+            self.assertNotIn("view", p10_reopen.response.send_message.call_args.kwargs)
+
+            # Player 11 opens private ephemeral UI and locks in Slot 2 (Vanish Fafnir)
+            p11_open = _dummy_interaction(m11)
+            await choose_btn.callback(p11_open)
+            p11_kw = p11_open.response.send_message.call_args.kwargs
+            self.assertTrue(p11_kw["ephemeral"])
+            priv11_view: PrivateSlotPickView = p11_kw["view"]
+            self.assertEqual(
+                [c.label for c in priv11_view.children if isinstance(c, discord.ui.Button)],
+                ["Slot 1: Brave Valkyrie", "Slot 2: Vanish Fafnir", "Slot 3: Bloody Longinus"],
+            )
+            p11_pick = _dummy_interaction(m11)
+            await priv11_view.children[1].callback(p11_pick)
+            self.assertIn("Locked in: **Vanish Fafnir** ✅", p11_pick.response.edit_message.call_args.kwargs["content"])
+            self.assertTrue(all(b.disabled for b in priv11_view.children))
+            self.assertTrue(view_obj.is_ready)
 
         async def fake_send(*args, **kwargs):
-            msg = MagicMock(edit=AsyncMock())
+            if kwargs.get("embed") is not None:
+                sent_embeds.append(kwargs["embed"])
+
+            async def track_edit(*ea, **ek):
+                public_edits.append(ek)
+
+            msg = MagicMock(edit=AsyncMock(side_effect=track_edit))
             vw = kwargs.get("view")
             if isinstance(vw, BlindDeckPickView):
-                vw.wait = lambda: run_and_pick(vw)
+                vw.wait = lambda: drive_blind_pick(vw)
             return msg
 
         ctx = SimpleNamespace(
@@ -575,13 +658,13 @@ class DeckAsyncIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
         async def create_and_finish(*args, **kwargs):
             sess = await real_create(*args, **kwargs)
-            captured["session"] = sess
             captured["blade1"] = sess.blades[str(m10.id)]["name"]
             captured["blade2"] = sess.blades[str(m11.id)]["name"]
-            # Finish the 1v1 match immediately inside run()
+
             async def quick_run():
                 sess.hp[str(m11.id)] = 0
                 await sess._end_battle()
+
             sess.run = quick_run
             return sess
 
@@ -594,61 +677,235 @@ class DeckAsyncIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
         mock_create.assert_awaited_once()
         self.assertEqual(captured["blade1"], "Dead Phoenix")
-        self.assertEqual(captured["blade2"], "Brave Valkyrie")
-        # Slot 1 primary Bey stays Dranzer; XP went to Dead Phoenix
+        self.assertEqual(captured["blade2"], "Vanish Fafnir")
+        # Public VS reveal embed revealed both selected Beys simultaneously
+        vs_dict = sent_embeds[-1].to_dict()
+        self.assertIn("Dead Phoenix", str(vs_dict))
+        self.assertIn("Vanish Fafnir", str(vs_dict))
+        # Bench slots remain untouched in DB; Slot 1 primary Bey stays Dranzer; XP went to Dead Phoenix
         after10 = await DB.get_user(10)
         self.assertEqual(after10["active_beyblade"], "Dranzer")
+        self.assertEqual([s["name"] for s in BD.get_deck_slots(after10)], ["Dranzer", "Draciel F", "Dead Phoenix"])
         self.assertGreater((after10.get("bey_progress") or {}).get("Dead Phoenix", {}).get("xp", 0), 0)
+        self.assertFalse(cog.pending_picks)
+        self.assertFalse(cog.active_battles)
 
-    async def test_blind_pick_view_paginates_large_collections_within_discord_limits(self):
-        from utils.character_registry import REGISTRY
-        all_names = list(REGISTRY.load("bey"))[:30]
-        self.assertGreaterEqual(len(all_names), 28)
-        self._seed_player(20, all_names)
-        self._seed_player(21, all_names[:27])
-        p20 = await DB.get_user(20)
-        p21 = await DB.get_user(21)
-        m20, m21 = _member(20, "CollectorA"), _member(21, "CollectorB")
+    async def test_1v1_blind_pick_timeout_cancels_cleanly_and_hides_locked_pick(self):
+        self._seed_player(20, ["Dranzer", "Draciel F", "Dead Phoenix"])
+        self._seed_player(21, ["Brave Valkyrie", "Vanish Fafnir", "Bloody Longinus"])
+        await DB.mutate_user(20, lambda p: (BD.set_deck_slot(p, 1, bey_name="Draciel F"), BD.set_deck_slot(p, 2, bey_name="Dead Phoenix")))
+        await DB.mutate_user(21, lambda p: (BD.set_deck_slot(p, 1, bey_name="Vanish Fafnir"), BD.set_deck_slot(p, 2, bey_name="Bloody Longinus")))
 
-        c20 = [(i, e) for i, e in enumerate(BD.selectable_battle_entries(p20))]
-        c21 = [(i, e) for i, e in enumerate(BD.selectable_battle_entries(p21))]
-        view = BlindDeckPickView([(m20, c20), (m21, c21)])
+        m20, m21 = _member(20, "Tyson20"), _member(21, "Kai21")
+        cog = BattleCog(SimpleNamespace(dispatch=lambda *a, **k: None))
+        fake_chall = MagicMock(accepted=True, wait=AsyncMock())
+        public_edits: list[dict] = []
+        late_priv: dict = {}
 
-        # Both >25 Beys fit safely inside Discord's 5-row limit (rows 0..3) and <=25 options per Select
-        rows_used = {getattr(item, "row", 0) for item in view.children}
-        self.assertTrue(rows_used.issubset({0, 1, 2, 3}))
-        selects = [c for c in view.children if isinstance(c, discord.ui.Select)]
-        self.assertEqual(len(selects), 2)
-        self.assertEqual(len(selects[0].options), 25)
-        self.assertEqual(len(selects[1].options), 25)
+        async def simulate_partial_timeout(view_obj: BlindDeckPickView):
+            choose_btn = next(
+                c for c in view_obj.children
+                if isinstance(c, discord.ui.Button) and c.label == "Choose Beyblade"
+            )
+            # m20 locks in Slot 2 (Draciel F)
+            open20 = _dummy_interaction(m20)
+            await choose_btn.callback(open20)
+            priv20: PrivateSlotPickView = open20.response.send_message.call_args.kwargs["view"]
+            await priv20.children[1].callback(_dummy_interaction(m20))
 
-        # Flip m20 to Page 2 via Next button
-        next_btn = next(c for c in view.children if isinstance(c, discord.ui.Button) and c.label.endswith("▶") and "CollectorA" in c.label)
-        await next_btn.callback(_dummy_interaction(m20))
-        self.assertEqual(view.pages[m20.id], 1)
-        selects_p2 = [c for c in view.children if isinstance(c, discord.ui.Select)]
-        self.assertEqual(len(selects_p2[0].options), len(c20) - 25)
+            # m21 opens menu but fails to pick before timeout
+            open21 = _dummy_interaction(m21)
+            await choose_btn.callback(open21)
+            late_priv["view"] = open21.response.send_message.call_args.kwargs["view"]
 
-        # Wrong user cannot use someone else's selector
-        wrong_inter = _dummy_interaction(m21, values=["0"])
-        await selects_p2[0].callback(wrong_inter)
-        wrong_inter.response.send_message.assert_awaited_once()
-        self.assertNotIn(m20.id, view.picks)
+            await view_obj.on_timeout()
 
-        # Secret lock-in for m20 -> embed does not leak chosen Bey name
-        last_val = selects_p2[0].options[-1].value
-        inter20 = _dummy_interaction(m20, values=[last_val])
-        await selects_p2[0].callback(inter20)
-        self.assertEqual(view.picks[m20.id], int(last_val))
-        self.assertFalse(view.is_finished())
-        emb_text = str(view.build_embed().to_dict())
-        self.assertNotIn(c20[int(last_val)][1]["name"], emb_text)
+            # Clicking after timeout notifies cleanly and disables buttons without locking in
+            late_click = _dummy_interaction(m21)
+            await late_priv["view"].children[0].callback(late_click)
+            self.assertIn("timed out", late_click.response.edit_message.call_args.kwargs["content"].lower())
+            self.assertTrue(all(b.disabled for b in late_priv["view"].children))
 
-        # m21 locks in -> view stops cleanly
-        select21 = [c for c in view.children if isinstance(c, discord.ui.Select) and not c.disabled][0]
-        await select21.callback(_dummy_interaction(m21, values=["3"]))
-        self.assertEqual(view.picks[m21.id], 3)
-        self.assertTrue(view.is_finished())
+        async def fake_send(*args, **kwargs):
+            async def track_edit(*ea, **ek):
+                public_edits.append(ek)
+
+            msg = MagicMock(edit=AsyncMock(side_effect=track_edit))
+            vw = kwargs.get("view")
+            if isinstance(vw, BlindDeckPickView):
+                vw.wait = lambda: simulate_partial_timeout(vw)
+            return msg
+
+        ctx = SimpleNamespace(
+            author=m20,
+            channel=MagicMock(guild=None, send=AsyncMock()),
+            send=AsyncMock(side_effect=fake_send),
+        )
+        with (
+            patch("cogs.battle.battle.ChallengeView", return_value=fake_chall),
+            patch.object(BattleSession, "create", new=AsyncMock()) as mock_create,
+        ):
+            await cog.battle.callback(cog, ctx, m21)
+
+        mock_create.assert_not_awaited()
+        self.assertFalse(cog.pending_picks)
+        self.assertFalse(cog.active_battles)
+        last_edit = public_edits[-1]
+        self.assertIsNone(last_edit["view"])
+        timeout_dict = last_edit["embed"].to_dict()
+        self.assertIn("Cancelled", timeout_dict["title"])
+        self.assertNotIn("Draciel F", str(timeout_dict))
+
+    async def test_1v1_fixed_bey_level_disables_boss_copy_slot_only(self):
+        copy_doc = BC_BOSS.roll_copy(BI_BOSS.REGISTRY["drakos"], rng=random.Random(31))
+        self._seed_player(30, ["Dranzer", "Draciel F"], boss_copies=[copy_doc])
+        self._seed_player(31, ["Brave Valkyrie", "Vanish Fafnir", "Bloody Longinus"])
+        await DB.mutate_user(30, lambda p: (
+            BD.set_deck_slot(p, 1, bey_name="Draciel F"),
+            BD.set_deck_slot(p, 2, copy_id=copy_doc["id"]),
+        ))
+        await DB.mutate_user(31, lambda p: (
+            BD.set_deck_slot(p, 1, bey_name="Vanish Fafnir"),
+            BD.set_deck_slot(p, 2, bey_name="Bloody Longinus"),
+        ))
+
+        p30, p31 = await DB.get_user(30), await DB.get_user(31)
+        m30, m31 = _member(30, "CopyOwner"), _member(31, "Rival")
+        view = BlindDeckPickView(
+            [(m30, BD.filled_deck_slots(p30)), (m31, BD.filled_deck_slots(p31))],
+            profiles={m30.id: p30, m31.id: p31},
+            bey_level=50,
+        )
+        priv30 = view.build_private_view(m30)
+        self.assertFalse(priv30.buttons_by_slot[0].disabled)
+        self.assertFalse(priv30.buttons_by_slot[1].disabled)
+        self.assertTrue(priv30.buttons_by_slot[2].disabled)
+        emb30_text = str(view.build_private_embed(m30).to_dict())
+        self.assertIn("Lv.50", emb30_text)
+        self.assertIn("Boss Copy", emb30_text)
+
+    async def test_1v1_ranked_blind_pick_guards_spin_and_battlereset(self):
+        from cogs.admin.actions import ActionCtx, _battlereset
+
+        self._seed_player(40, ["Dranzer", "Draciel F", "Dead Phoenix"])
+        self._seed_player(41, ["Brave Valkyrie", "Vanish Fafnir", "Bloody Longinus"])
+        await DB.mutate_user(40, lambda p: (BD.set_deck_slot(p, 1, bey_name="Draciel F"), BD.set_deck_slot(p, 2, bey_name="Dead Phoenix")))
+        await DB.mutate_user(41, lambda p: (BD.set_deck_slot(p, 1, bey_name="Vanish Fafnir"), BD.set_deck_slot(p, 2, bey_name="Bloody Longinus")))
+
+        m40, m41 = _member(40, "RankedA"), _member(41, "RankedB")
+        cog = BattleCog(SimpleNamespace(dispatch=lambda *a, **k: None))
+
+        # 1) Ranked 1v1 end-to-end through BlindDeckPickView -> VS reveal -> _run_ranked_match
+        fake_chall = MagicMock(accepted=True, wait=AsyncMock())
+        sent_embeds: list[discord.Embed] = []
+        ranked_calls: list[dict] = []
+
+        async def drive_ranked_pick(view_obj: BlindDeckPickView):
+            choose_btn = next(c for c in view_obj.children if isinstance(c, discord.ui.Button) and c.label == "Choose Beyblade")
+            # Verify spin_direction appears in private preview for left-spin Vanish Fafnir
+            o41 = _dummy_interaction(m41)
+            await choose_btn.callback(o41)
+            self.assertIn("LEFT-Spin", str(o41.response.send_message.call_args.kwargs["embed"].to_dict()))
+            priv41: PrivateSlotPickView = o41.response.send_message.call_args.kwargs["view"]
+            await priv41.children[1].callback(_dummy_interaction(m41))  # Vanish Fafnir (Slot 2)
+
+            o40 = _dummy_interaction(m40)
+            await choose_btn.callback(o40)
+            priv40: PrivateSlotPickView = o40.response.send_message.call_args.kwargs["view"]
+            await priv40.children[2].callback(_dummy_interaction(m40))  # Dead Phoenix (Slot 3)
+
+        async def fake_send(*args, **kwargs):
+            if kwargs.get("embed") is not None:
+                sent_embeds.append(kwargs["embed"])
+            msg = MagicMock(edit=AsyncMock())
+            vw = kwargs.get("view")
+            if isinstance(vw, BlindDeckPickView):
+                vw.wait = lambda: drive_ranked_pick(vw)
+            return msg
+
+        async def fake_ranked(ctx_arg, opp_arg, b1, b2, *, profiles=None):
+            ranked_calls.append({"b1": b1["name"], "b2": b2["name"], "profiles": profiles})
+
+        ctx_rk = SimpleNamespace(author=m40, channel=MagicMock(guild=None), send=AsyncMock(side_effect=fake_send))
+        with (
+            patch("cogs.battle.battle.ChallengeView", return_value=fake_chall),
+            patch.object(cog, "_run_ranked_match", side_effect=fake_ranked),
+            patch("cogs.battle.battle._resolve_dual_special", new=AsyncMock()),
+        ):
+            await cog.battle.callback(cog, ctx_rk, m41, mode="ranked")
+
+        self.assertEqual(len(ranked_calls), 1)
+        self.assertEqual(ranked_calls[0]["b1"], "Dead Phoenix")
+        self.assertEqual(ranked_calls[0]["b2"], "Vanish Fafnir")
+        self.assertEqual(ranked_calls[0]["profiles"][str(m40.id)]["active_beyblade"], "Dead Phoenix")
+        self.assertEqual(ranked_calls[0]["profiles"][str(m41.id)]["active_beyblade"], "Vanish Fafnir")
+        vs_text = str(sent_embeds[-1].to_dict())
+        self.assertIn("RANKED", vs_text)
+        self.assertIn("Dead Phoenix", vs_text)
+        self.assertIn("Vanish Fafnir", vs_text)
+        self.assertFalse(cog.pending_picks)
+
+        # 2) Post-accept double-booking guard if player enters another battle during ChallengeView.wait
+        async def mark_busy_during_wait():
+            cog.pending_picks.add(m40.id)
+
+        chall_busy = MagicMock(accepted=True, wait=AsyncMock(side_effect=mark_busy_during_wait))
+        ctx_busy = SimpleNamespace(author=m40, channel=MagicMock(guild=None), send=AsyncMock(return_value=MagicMock(edit=AsyncMock())))
+        with (
+            patch("cogs.battle.battle.ChallengeView", return_value=chall_busy),
+            patch("cogs.battle.battle.BlindDeckPickView") as mock_pick_cls,
+        ):
+            await cog.battle.callback(cog, ctx_busy, m41)
+        mock_pick_cls.assert_not_called()
+        self.assertIn("another active battle", ctx_busy.send.call_args.args[0])
+
+        # Verify battlereset clears stuck pending_picks
+        bot_stub = SimpleNamespace(get_cog=lambda name: cog if name == "Battle" else None)
+        res = await _battlereset(ActionCtx(bot=bot_stub, invoker=m40, invoker_id=m40.id))
+        self.assertTrue(res.ok)
+        self.assertIn("**1** battle slot", res.message)
+        self.assertFalse(cog.pending_picks)
+
+        # 3) Post-accept stale-deck guard if opponent clears a deck slot before accepting
+        async def clear_slot3_during_wait():
+            await DB.mutate_user(41, lambda p: BD.clear_deck_slot(p, 2))
+
+        chall_stale = MagicMock(accepted=True, wait=AsyncMock(side_effect=clear_slot3_during_wait))
+        ctx_stale = SimpleNamespace(author=m40, channel=MagicMock(guild=None), send=AsyncMock(return_value=MagicMock(edit=AsyncMock())))
+        with (
+            patch("cogs.battle.battle.ChallengeView", return_value=chall_stale),
+            patch("cogs.battle.battle.BlindDeckPickView") as mock_pick_cls,
+        ):
+            await cog.battle.callback(cog, ctx_stale, m41)
+        mock_pick_cls.assert_not_called()
+        self.assertIn("all 3 Deck Slots", ctx_stale.send.call_args.args[0])
+
+        # 4) Timeout finishes editing under _edit_lock before waking waiter
+        await DB.mutate_user(41, lambda p: BD.set_deck_slot(p, 2, bey_name="Bloody Longinus"))
+        p40, p41 = await DB.get_user(40), await DB.get_user(41)
+        lock_view = BlindDeckPickView(
+            [(m40, BD.filled_deck_slots(p40)), (m41, BD.filled_deck_slots(p41))],
+            profiles={m40.id: p40, m41.id: p41},
+        )
+        edit_started = asyncio.Event()
+        release_edit = asyncio.Event()
+
+        async def slow_edit(*a, **k):
+            edit_started.set()
+            await release_edit.wait()
+
+        lock_view.message = MagicMock(edit=AsyncMock(side_effect=slow_edit))
+        lock_view.select_slot(m40.id, 0)
+        sync_task = asyncio.create_task(lock_view.sync_public_message())
+        await edit_started.wait()
+        timeout_task = asyncio.create_task(lock_view.on_timeout())
+        await asyncio.sleep(0)
+        # While sync_public_message holds _edit_lock, wait() must NOT wake before timeout edit completes
+        self.assertFalse(lock_view.is_finished())
+        release_edit.set()
+        await asyncio.gather(sync_task, timeout_task)
+        self.assertTrue(lock_view.is_finished())
+        self.assertTrue(lock_view._timeout_edited)
 
 
 async def BattleCOG_resolve(profile: dict, slot_entry: dict) -> dict:

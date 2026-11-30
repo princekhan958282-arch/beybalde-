@@ -16,7 +16,7 @@ This file is intentionally thin. All game logic lives in the battle/ package:
                                execute crits, setup(), deflect_chance,
                                _get_abilities() multi-ability iteration.
   battle/session.py         — BattleSession + InChannelControlPanel
-  battle/ui.py              — ChallengeView
+  battle/ui.py              — ChallengeView, BlindDeckPickView, PrivateSlotPickView
 
 The cog is responsible only for:
   1. Command validation (equipped beys, no self-battle, one active battle)
@@ -35,9 +35,9 @@ from discord import app_commands
 from discord.ext import commands
 
 from .session import BattleSession, _bey_xp
-from .ui import BlindDeckPickView, ChallengeView
+from .ui import BlindDeckPickView, ChallengeView, build_vs_reveal_embed
 
-from utils.bey_deck import filled_deck_slots, scoped_profile_for_slot, selectable_battle_entries
+from utils.bey_deck import filled_deck_slots, scoped_profile_for_slot
 from utils.database import get_user, get_beyblade, mutate_user, update_user, grant_xp, xp_to_next_level, XP_WIN, XP_LOSS
 from utils.embeds import RARITY_EMOJIS, level_badge
 from cogs.core.constants import COINS_WIN, COINS_LOSS
@@ -208,6 +208,7 @@ class BattleCog(commands.Cog, name="Battle"):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot             = bot
         self.active_battles: dict[int, BattleSession] = {}  # user_id → session
+        self.pending_picks: set[int] = set()                # user_ids in 1v1 blind pick
 
     # ── ;battle ──────────────────────────────────────────────────────────────
 
@@ -215,7 +216,7 @@ class BattleCog(commands.Cog, name="Battle"):
     @app_commands.guild_only()
     @app_commands.describe(player="Player to challenge", bey_level="Set BOTH Beys to this level (blank uses actual levels)",
                            avatars="Allow avatars and their bonuses for both players",
-                           format="1v1 (pick any 1 of your Beys) or 3v3 Rival (use all 3 Deck slots)")
+                           format="1v1 (blind-pick 1 of your 3 Deck Beys) or 3v3 Rival (use all 3 Deck slots)")
     async def battle_challenge(self, interaction: discord.Interaction, player: discord.Member,
                      bey_level: Optional[app_commands.Range[int, 1, 100]] = None,
                      avatars: bool = True,
@@ -229,6 +230,12 @@ class BattleCog(commands.Cog, name="Battle"):
         await invoke.run_prefix_command(
             interaction, self.battle, bot=self.bot, visibility=invoke.PUBLIC,
             opponent=player, mode="casual", bey_level=bey_level, avatars=avatars)
+
+    def _any_player_busy(self, *members: discord.Member) -> bool:
+        return any(
+            m.id in self.active_battles or m.id in self.pending_picks
+            for m in members
+        )
 
     async def _validate_pvp_gates(
         self, ctx: commands.Context, opponent: discord.Member,
@@ -258,13 +265,56 @@ class BattleCog(commands.Cog, name="Battle"):
                     await ctx.send(f"❌ {prefix}{why}")
                     return None
 
-        if ctx.author.id in self.active_battles or opponent.id in self.active_battles:
+        if self._any_player_busy(ctx.author, opponent):
             await ctx.send(
                 "⚠️ One of you is already in an active battle! "
                 "Finish it before starting a new one."
             )
             return None
         return ranked
+
+    async def _load_validated_1v1_decks(
+        self, ctx: commands.Context, opponent: discord.Member, bey_level: Optional[int]
+    ) -> Optional[tuple[dict, list[tuple[int, dict]], dict, list[tuple[int, dict]]]]:
+        """Load both players' 3-slot decks and verify they are valid for 1v1."""
+        c_profile = await get_user(ctx.author.id)
+        o_profile = await get_user(opponent.id)
+        c_slots = filled_deck_slots(c_profile)
+        o_slots = filled_deck_slots(o_profile)
+
+        if len(c_slots) < 3:
+            await ctx.send(
+                f"❌ {ctx.author.mention} 1v1 battles require **all 3 Deck Slots** equipped "
+                f"(you currently have **{len(c_slots)}/3**).\n"
+                f"Use `;deck` or `/inventory` to equip Slots 1, 2, and 3!"
+            )
+            return None
+        if len(o_slots) < 3:
+            await ctx.send(
+                f"❌ {opponent.mention} needs **all 3 Deck Slots** equipped for a 1v1 battle "
+                f"(currently **{len(o_slots)}/3**). Use `;deck` or `/inventory` first!"
+            )
+            return None
+
+        for member, prof, slots in ((ctx.author, c_profile, c_slots), (opponent, o_profile, o_slots)):
+            has_levelable = False
+            for s_idx, entry in slots:
+                _sc, b_raw, cp = scoped_profile_for_slot(prof, entry)
+                if not b_raw:
+                    await ctx.send(
+                        f"❌ {member.display_name}'s Deck Slot {s_idx + 1} (**{entry['name']}**) could not be resolved."
+                    )
+                    return None
+                if cp is None:
+                    has_levelable = True
+            if bey_level is not None and not has_levelable:
+                await ctx.send(
+                    f"❌ {member.display_name} only has Boss Copies in their Deck. "
+                    "Fixed Bey levels aren't available with boss copies — use actual levels or equip a normal Bey."
+                )
+                return None
+
+        return c_profile, c_slots, o_profile, o_slots
 
     @staticmethod
     def _resolve_slot_fighter(profile: dict, slot_entry: dict, bey_level: Optional[int]):
@@ -283,24 +333,13 @@ class BattleCog(commands.Cog, name="Battle"):
             blade = resolve(scoped, blade_raw)
         return blade, scoped, None
 
-    async def _legacy_or_deck_choices(self, member: discord.Member, profile: dict):
-        """Return non-empty `(choice_idx, entry)` choices for 1v1 across owned Beys, or empty."""
-        entries = selectable_battle_entries(profile)
-        if entries:
-            return [(idx, entry) for idx, entry in enumerate(entries)]
-        choices = filled_deck_slots(profile)
-        if choices:
-            return choices
-        from .boss.boss_copy import has_equipped_blade
-        if await has_equipped_blade(member.id):
-            return [(0, {"kind": "legacy", "id": "legacy", "name": str(profile.get("active_beyblade") or "Equipped Bey")})]
-        return []
-
     @commands.command(
         name="battle",
         help=(
-            "Challenge another player to a Beyblade battle!\n\n"
-            "Both players must have an equipped Beyblade (use ;equip first).\n"
+            "Challenge another player to a 1v1 Beyblade battle!\n\n"
+            "Both players must have all 3 Deck slots equipped (use `;deck` first).\n"
+            "After accepting, both players privately pick 1 of their 3 equipped Beyblades "
+            "before the simultaneous reveal and launch.\n"
             "Moves are chosen via buttons visible to everyone in the channel.\n\n"
             "**Moves:**\n"
             "  ⚔️ Attack   — deal damage (costs 1.5 Stamina)\n"
@@ -322,7 +361,7 @@ class BattleCog(commands.Cog, name="Battle"):
             "**Stamina KO:** If your Stamina hits 0, your Beyblade stops spinning — "
             "instant loss!"
         ),
-        brief="Challenge a player to a battle! ⚔️",
+        brief="Challenge a player to a 1v1 battle! ⚔️",
     )
     async def battle(self, ctx: commands.Context, opponent: discord.Member,
                      mode: str = "casual", bey_level: int = None, avatars: bool = True) -> None:
@@ -330,70 +369,15 @@ class BattleCog(commands.Cog, name="Battle"):
         if ranked is None:
             return
 
-        c_profile = await get_user(ctx.author.id)
-        o_profile = await get_user(opponent.id)
-        c_choices = await self._legacy_or_deck_choices(ctx.author, c_profile)
-        o_choices = await self._legacy_or_deck_choices(opponent, o_profile)
+        loaded = await self._load_validated_1v1_decks(ctx, opponent, bey_level)
+        if loaded is None:
+            return
 
-        if not c_choices:
-            return await ctx.send(
-                f"❌ {ctx.author.mention} you don't have a Beyblade equipped!\n"
-                f"Use `;equip <name>` or `;deck` to equip one from your inventory."
-            )
-        if not o_choices:
-            return await ctx.send(
-                f"❌ {opponent.mention} doesn't have a Beyblade equipped!"
-            )
-
-        # Resolve immediately if single-slot only; defer to picker when any side has 2-3 slots.
-        multi_slot = len(c_choices) > 1 or len(o_choices) > 1
-        blade1 = blade2 = copy1 = copy2 = None
-        sp1 = c_profile
-        sp2 = o_profile
-
-        async def resolve_pick(member, prof, choices, picked_idx):
-            entry = dict(choices)[picked_idx]
-            if entry["kind"] == "legacy":
-                from cogs.battle.boss import boss_copy as _bcopy
-                b_raw, cp = await _bcopy.equipped_blade(member.id)
-                if not b_raw:
-                    return None, prof, cp
-                if bey_level is not None and cp:
-                    raise ValueError("Fixed Bey levels aren't available with boss copies. Use actual levels or equip a normal Bey.")
-                if cp:
-                    return b_raw, prof, cp
-                bl = _apply_parts(b_raw, prof)
-                if bey_level is not None:
-                    from utils.spin_mode import resolve
-                    bl = resolve(prof, b_raw)
-                return bl, prof, None
-            return self._resolve_slot_fighter(prof, entry, bey_level)
-
-        if not multi_slot:
-            try:
-                blade1, sp1, copy1 = await resolve_pick(ctx.author, c_profile, c_choices, c_choices[0][0])
-                blade2, sp2, copy2 = await resolve_pick(opponent, o_profile, o_choices, o_choices[0][0])
-            except ValueError as exc:
-                return await ctx.send(f"❌ {exc}")
-            if not blade1:
-                return await ctx.send(f"❌ Beyblade **{c_profile.get('active_beyblade')}** not found in the database!")
-            if not blade2:
-                return await ctx.send(f"❌ Beyblade **{o_profile.get('active_beyblade')}** not found in the database!")
-
-            if blade1.get("dual_special"):
-                await _resolve_dual_special(ctx, ctx.author, blade1)
-            if blade2.get("dual_special"):
-                await _resolve_dual_special(ctx, opponent, blade2)
-
-            r1 = RARITY_EMOJIS.get(blade1.get("rarity", "Common"), "")
-            r2 = RARITY_EMOJIS.get(blade2.get("rarity", "Common"), "")
-            sm1_note = f" *(Special: {blade1['chosen_special']})*" if blade1.get("chosen_special") else ""
-            sm2_note = f" *(Special: {blade2['chosen_special']})*" if blade2.get("chosen_special") else ""
-            matchup_line = f"{r1} **{blade1['name']}**{sm1_note} vs {r2} **{blade2['name']}**{sm2_note}"
-        else:
-            c_summary = f"🌀 **{len(c_choices)} Beys Ready**" if len(c_choices) > 1 else f"**{c_choices[0][1]['name']}**"
-            o_summary = f"🌀 **{len(o_choices)} Beys Ready**" if len(o_choices) > 1 else f"**{o_choices[0][1]['name']}**"
-            matchup_line = f"{ctx.author.display_name}: {c_summary} vs {opponent.display_name}: {o_summary}\n*Players with multiple Beyblades will secretly pick 1 Bey after acceptance.*"
+        matchup_line = (
+            f"🔴 **{ctx.author.display_name}** (`3/3 Deck Ready`) vs "
+            f"🔵 **{opponent.display_name}** (`3/3 Deck Ready`)\n"
+            "*After acceptance, both players will privately pick 1 Beyblade from their 3 Deck slots.*"
+        )
 
         challenge_embed = discord.Embed(
             title="⚔️ Beyblade Battle Challenge!",
@@ -403,10 +387,10 @@ class BattleCog(commands.Cog, name="Battle"):
 
         view = ChallengeView(ctx.author, opponent)
         challenge_embed.add_field(name="Battle rules", value=(
-            f"Format: **1v1** · Mode: **{'Ranked' if ranked else 'Casual'}**\n"
+            f"Format: **1v1 (Blind 3-Slot Pick)** · Mode: **{'Ranked' if ranked else 'Casual'}**\n"
             f"Bey level: **{bey_level if bey_level is not None else 'Actual levels'}** (both players)\n"
             f"Avatars: **{'On' if avatars else 'Off'}**"), inline=False)
-        msg  = await ctx.send(embed=challenge_embed, view=view)
+        msg = await ctx.send(embed=challenge_embed, view=view)
         await view.wait()
 
         if not view.accepted:
@@ -421,55 +405,75 @@ class BattleCog(commands.Cog, name="Battle"):
         except Exception:
             pass
 
-        if multi_slot:
-            pick_view = BlindDeckPickView([(ctx.author, c_choices), (opponent, o_choices)])
-            pick_embed = discord.Embed(
-                title="🎯 Choose Your Launch Beyblade!",
-                description=(
-                    "Select **1 Beyblade** from your dropdown below.\n"
-                    "*Your choice stays hidden until both players lock in (60s timeout → Equipped Bey).*"
-                ),
-                color=discord.Color.blurple(),
+        if self._any_player_busy(ctx.author, opponent):
+            return await ctx.send(
+                "⚠️ One of you entered another active battle before this challenge was accepted."
             )
-            for m, choices in ((ctx.author, c_choices), (opponent, o_choices)):
-                status_txt = (
-                    f"🔒 Locked (1 Bey): **{choices[0][1]['name']}**"
-                    if len(choices) <= 1
-                    else f"⏳ Choosing from **{len(choices)}** Beys..."
-                )
-                pick_embed.add_field(name=f"{m.display_name}", value=status_txt, inline=True)
-            pick_msg = await ctx.send(embed=pick_embed, view=pick_view)
+
+        reloaded = await self._load_validated_1v1_decks(ctx, opponent, bey_level)
+        if reloaded is None:
+            return
+        c_profile, c_slots, o_profile, o_slots = reloaded
+
+        self.pending_picks.add(ctx.author.id)
+        self.pending_picks.add(opponent.id)
+        try:
+            pick_view = BlindDeckPickView(
+                [(ctx.author, c_slots), (opponent, o_slots)],
+                profiles={ctx.author.id: c_profile, opponent.id: o_profile},
+                bey_level=bey_level,
+            )
+            pick_msg = await ctx.send(embed=pick_view.build_embed(), view=pick_view)
             pick_view.message = pick_msg
             await pick_view.wait()
-            if not getattr(pick_view, "_edited_done", False):
+
+            is_real_pick = isinstance(BlindDeckPickView, type) and isinstance(pick_view, BlindDeckPickView)
+            if not pick_view.is_ready:
+                if is_real_pick:
+                    await pick_view.mark_timed_out()
+                else:
+                    try:
+                        await pick_msg.edit(view=None)
+                    except Exception:
+                        pass
+                return
+
+            if is_real_pick:
+                await pick_view.mark_revealed()
+            else:
                 try:
                     await pick_msg.edit(view=None)
                 except Exception:
                     pass
 
+            c_slot_idx = pick_view.picks[ctx.author.id]
+            o_slot_idx = pick_view.picks[opponent.id]
+            c_entry = dict(c_slots)[c_slot_idx]
+            o_entry = dict(o_slots)[o_slot_idx]
+
             try:
-                blade1, sp1, copy1 = await resolve_pick(ctx.author, c_profile, c_choices, pick_view.picks[ctx.author.id])
-                blade2, sp2, copy2 = await resolve_pick(opponent, o_profile, o_choices, pick_view.picks[opponent.id])
+                blade1, sp1, _copy1 = self._resolve_slot_fighter(c_profile, c_entry, bey_level)
+                blade2, sp2, _copy2 = self._resolve_slot_fighter(o_profile, o_entry, bey_level)
             except ValueError as exc:
                 return await ctx.send(f"❌ {exc}")
             if not blade1 or not blade2:
                 return await ctx.send("❌ One of the selected Beyblades could not be resolved.")
 
-            r1 = RARITY_EMOJIS.get(blade1.get("rarity", "Common"), "")
-            r2 = RARITY_EMOJIS.get(blade2.get("rarity", "Common"), "")
-            await ctx.send(
-                f"🔥 **3… 2… 1… LET IT RIP!**\n"
-                f"{ctx.author.mention}: {r1} **{blade1['name']}** vs "
-                f"{opponent.mention}: {r2} **{blade2['name']}**"
+            vs_embed = build_vs_reveal_embed(
+                ctx.author, c_profile, c_entry,
+                opponent, o_profile, o_entry,
+                ranked=ranked,
+                bey_level=bey_level,
             )
+            await ctx.send(embed=vs_embed)
+
             if blade1.get("dual_special"):
                 await _resolve_dual_special(ctx, ctx.author, blade1)
             if blade2.get("dual_special"):
                 await _resolve_dual_special(ctx, opponent, blade2)
 
-        slot_profiles = {str(ctx.author.id): sp1, str(opponent.id): sp2}
+            slot_profiles = {str(ctx.author.id): sp1, str(opponent.id): sp2}
 
-        try:
             if ranked:
                 await self._run_ranked_match(ctx, opponent, blade1, blade2, profiles=slot_profiles)
             else:
@@ -489,6 +493,8 @@ class BattleCog(commands.Cog, name="Battle"):
             traceback.print_exc()
             await ctx.send("⚠️ An error occurred during the battle. The battle has been ended.")
         finally:
+            self.pending_picks.discard(ctx.author.id)
+            self.pending_picks.discard(opponent.id)
             self.active_battles.pop(ctx.author.id, None)
             self.active_battles.pop(opponent.id,   None)
 
