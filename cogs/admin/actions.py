@@ -1877,8 +1877,11 @@ async def _battlereset(ctx: ActionCtx) -> Result:
     cog = ctx.bot.get_cog("Battle") if ctx.bot else None
     if not cog:
         return Result.fail("❌ BattleCog is not loaded.")
-    n = len(cog.active_battles)
+    pending = getattr(cog, "pending_picks", None)
+    n = len(set(cog.active_battles) | set(pending or ()))
     cog.active_battles.clear()
+    if pending is not None:
+        pending.clear()
     return Result(message=f"✅ Cleared **{n}** battle slot(s).")
 
 

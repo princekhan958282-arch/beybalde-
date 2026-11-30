@@ -38,6 +38,7 @@ BATTLE_TIMEOUT       = 300   # seconds per round before forfeit
 # card for longer than the window would hit exactly the error this constant is
 # meant to avoid.
 SKILL_PROMPT_SECONDS = 120
+BLIND_PICK_TIMEOUT   = 60    # seconds for 1v1 blind 3-slot pick before match cancels
 
 # Normal-attack normalization.
 # Normal-attack damage is  atk_stat × matchup_mult × (crit) .  Because attack
