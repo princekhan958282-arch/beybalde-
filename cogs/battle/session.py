@@ -1170,6 +1170,11 @@ class BattleSession:
             inline=True,
         )
 
+        for _ab in (b1, b2):
+            if _ab.get("is_awakened") and _ab.get("image_url"):
+                embed.set_thumbnail(url=_ab["image_url"])
+                break
+
         embed.set_footer(text="▸ Choose your move below  •  Stamina regens each round")
         return embed
 
@@ -1267,6 +1272,9 @@ class BattleSession:
             # Flag prompted immediately so it never prompts repeatedly
             setattr(self, f"_corruption_prompted_{key}", True)
             blade["has_awakened"] = True
+            for _rid, _rule in self.ability._rules_for(blade, key):
+                if _rule.get("when") == "on_low_hp" and _rule.get("once") == "battle":
+                    self.ability.once_fired.add((key, _rid))
 
             player_obj = p1 if str(p1.id) == key else p2
             awakened = False
@@ -1443,7 +1451,13 @@ class BattleSession:
         for key, other, blade, move in ((k1, k2, b1, m1), (k2, k1, b2, m2)):
             self.ability._fire('on_round_start', key, other, blade, move,
                                'mirror', 0, 0, round_log)
-        gimmick_logs = self.type_gimmicks.begin_round({k1: m1, k2: m2}, started=True)
+        crit_reds = {
+            k1: self.ability.incoming_crit_chance_reduction(k2),
+            k2: self.ability.incoming_crit_chance_reduction(k1),
+        }
+        gimmick_logs = self.type_gimmicks.begin_round(
+            {k1: m1, k2: m2}, started=True, crit_chance_reductions=crit_reds
+        )
         for key in (k1, k2):
             gimmick_logs = [line.replace(f"— {key} activates", f"— {self.blades[key]['name']} activates") for line in gimmick_logs]
         round_log.extend(gimmick_logs)
@@ -1715,6 +1729,10 @@ class BattleSession:
             round_log.extend(self.ability.tick_extras())
         except Exception:                                # noqa: BLE001
             pass
+        try:
+            self.ability.check_awakening_thresholds(round_log)
+        except Exception:                                # noqa: BLE001
+            pass
         for key in (k1, k2):
             if self.hp[key] > 0 and self._ring_out_guard(key, round_log):
                 self._mark_finish(key, "ringout")
@@ -1780,6 +1798,10 @@ class BattleSession:
                     color=discord.Color.dark_embed(),
                 )
                 panel_embed.set_image(url="attachment://battle.jpg")
+                for _ab in (b1, b2):
+                    if _ab.get("is_awakened") and _ab.get("image_url"):
+                        panel_embed.set_thumbnail(url=_ab["image_url"])
+                        break
             else:
                 panel_embed = self._status_embed()
             self.panel_msg = await self.channel.send(

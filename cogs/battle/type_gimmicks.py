@@ -139,10 +139,11 @@ class TypeGimmickEngine:
             self.types[key] = new_type
             self.states[key] = GimmickState()
 
-    def begin_round(self, actions, *, started=False):
+    def begin_round(self, actions, *, started=False, crit_chance_reductions=None):
         if not started:
             self.start_round()
         logs = []
+        crit_reds = crit_chance_reductions or {}
         for key, action in actions.items():
             state = self.states[key]
             state.critical_strike_active = False
@@ -158,8 +159,9 @@ class TypeGimmickEngine:
                     continue
                 if not (valid or forced):
                     continue
+                red = float(crit_reds.get(key, 0.0) or 0.0) if name == 'critical_strike' else 0.0
                 chance = min(1.0, max(0.0, .05 + self.chance_bonus.get((key, name), 0)
-                                      + sum(self._values(key, name, 'gimmick_chance'))))
+                                      + sum(self._values(key, name, 'gimmick_chance')) - red))
                 if not forced and self.rng() >= chance:
                     continue
                 self._activate(key, name)

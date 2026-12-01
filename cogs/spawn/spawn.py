@@ -123,6 +123,18 @@ def _hidden_spawn_n(data: dict) -> int:
         return 0
 
 
+def _is_spawn_blocked(data: dict) -> bool:
+    """Return True if a blade is excluded from wild spawns."""
+    return bool(
+        data.get("booster_exclusive")
+        or data.get("boss_only")
+        or data.get("tournament_exclusive")
+        or data.get("event_exclusive")
+        or data.get("can_spawn") is False
+        or data.get("spawn_enabled") is False
+    )
+
+
 def _roll_hidden_spawn(beyblades: dict) -> Optional[dict]:
     """One spawn's worth of hidden rolls. Returns a winner, or None.
 
@@ -135,9 +147,9 @@ def _roll_hidden_spawn(beyblades: dict) -> Optional[dict]:
         n = _hidden_spawn_n(data)
         if n <= 0:
             continue
-        # Booster-exclusive and tournament-exclusive blades must stay pack/event-only even if stale or
-        # accidental hidden-drop metadata is present.
-        if data.get("booster_exclusive") or data.get("boss_only") or data.get("tournament_exclusive"):
+        # Booster-exclusive, tournament-exclusive, and event-exclusive/non-spawnable blades
+        # must stay pack/event-only even if stale or accidental hidden-drop metadata is present.
+        if _is_spawn_blocked(data):
             continue
         if data.get("rarity") in _NEVER_SPAWN or not obtainable(data):
             continue
@@ -159,7 +171,7 @@ def _pick_random_beyblade(beyblades: dict) -> Optional[dict]:
         # whose limited-time window has closed, or anything bound to named
         # owners — a wild spawn has no player in hand, so owner-bound content
         # must never land in the pool at all.
-        if data.get("booster_exclusive") or data.get("boss_only") or data.get("tournament_exclusive") or r in _NEVER_SPAWN:
+        if _is_spawn_blocked(data) or r in _NEVER_SPAWN:
             continue
         if not obtainable(data):
             continue
@@ -176,9 +188,7 @@ def _pick_random_beyblade(beyblades: dict) -> Optional[dict]:
     if not available_tiers:
         fallback = [
             v for v in beyblades.values()
-            if not v.get("booster_exclusive")
-            and not v.get("boss_only")
-            and not v.get("tournament_exclusive")
+            if not _is_spawn_blocked(v)
             and v.get("rarity", "Common") not in _NEVER_SPAWN
             and obtainable(v)
             and not _hidden_spawn_n(v)      # the fallback is still a pool
@@ -540,7 +550,7 @@ class SpawnCog(commands.Cog):
                 # Admin-forced Exclusive spawn: bypass the normal weights and
                 # the _NEVER_SPAWN filter, pick uniformly among Exclusives.
                 pool = [d for d in beyblades.values()
-                        if d.get("rarity") == "Exclusive" and not d.get("boss_only") and not d.get("tournament_exclusive")]
+                        if d.get("rarity") == "Exclusive" and not _is_spawn_blocked(d)]
                 chosen = random.choice(pool) if pool else None
             else:
                 # The hidden roll goes FIRST and short-circuits the weighted

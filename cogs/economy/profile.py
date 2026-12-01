@@ -527,6 +527,12 @@ async def build_info_embed(blade: dict, viewer_id=None) -> discord.Embed:
             value="**Tournament Exclusive**\nCannot be found in wild spawns.\nObtained via tournaments.",
             inline=False,
         )
+    elif blade.get("event_exclusive"):
+        embed.add_field(
+            name="🎉 Acquisition",
+            value="**Event Exclusive**\nCannot be found in wild spawns.\nObtained via Event Distribution / Admin Grant.",
+            inline=False,
+        )
     elif blade.get("booster_exclusive"):
         embed.add_field(
             name="📦 Acquisition",
@@ -665,6 +671,12 @@ async def build_beypedia_embed(blade: dict, viewer_id=None) -> discord.Embed:
         embed.add_field(
             name  = "🏆 Acquisition",
             value = "**Tournament Exclusive**\nCannot be found in wild spawns.\nObtained via tournaments.",
+            inline=False,
+        )
+    elif blade.get("event_exclusive"):
+        embed.add_field(
+            name="🎉 Acquisition",
+            value="**Event Exclusive**\nCannot be found in wild spawns.\nObtained via Event Distribution / Admin Grant.",
             inline=False,
         )
     elif blade.get("booster_exclusive"):
@@ -1734,7 +1746,7 @@ class BeyListView(discord.ui.View):
                 blade = self.beyblades.get(n, {})
                 mark  = "✅" if n.lower() in self.owned else "⬜"
                 emoji = RARITY_EMOJIS.get(blade.get("rarity", ""), "")
-                pack  = " 🏆" if blade.get("tournament_exclusive") else (" 📦" if blade.get("booster_exclusive") else "")
+                pack  = " 🏆" if blade.get("tournament_exclusive") else (" 🎉" if blade.get("event_exclusive") else (" 📦" if blade.get("booster_exclusive") else ""))
                 # Badges, not a separate tier — a Limited Ultimate still
                 # sorts, groups and colours as an Ultimate. The flags only
                 # change how it is obtained.

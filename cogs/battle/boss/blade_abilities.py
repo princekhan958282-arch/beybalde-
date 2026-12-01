@@ -345,6 +345,8 @@ class BladeKit:
         """Read the rules/do/op DSL. Returns True if anything applied."""
         touched = False
         for rule in ability.get("rules") or []:
+            if any(isinstance(c, dict) and c.get("cond") == "mode_is" for c in (rule.get("if") or [])):
+                continue
             when = str(rule.get("when") or "").lower()
             low = when in LOW_HP_TRIGGERS
             target = self.low_hp_mult if low else self.stat_mult

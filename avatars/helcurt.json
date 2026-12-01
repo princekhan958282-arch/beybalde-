@@ -20,11 +20,11 @@
     },
     {
       "name": "Nightfall Arrival",
-      "description": "Defence ignored \u2014 55% to 80% of the opponent's Defence is pierced for the first 3 rounds.",
+      "description": "Defence ignored \u2014 30% to 60% of the opponent's Defence is pierced for 1 turn. Makes Helcurt particularly dangerous against defensive opponents.",
       "bonuses": {
-        "defence_break_min": 0.55,
-        "defence_break_max": 0.8,
-        "defence_break_rounds": 3
+        "defence_break_min": 0.3,
+        "defence_break_max": 0.6,
+        "defence_break_rounds": 1
       }
     },
     {
@@ -58,9 +58,9 @@
     "resistance_status_chance": 0,
     "hp_flat": 79,
     "hp_percent": 0.15,
-    "defence_break_min": 0.55,
-    "defence_break_max": 0.8,
-    "defence_break_rounds": 3
+    "defence_break_min": 0.3,
+    "defence_break_max": 0.6,
+    "defence_break_rounds": 1
   },
   "generation": null,
   "_registry_order": 34,

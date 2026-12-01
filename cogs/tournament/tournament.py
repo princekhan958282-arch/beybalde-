@@ -113,6 +113,9 @@ def draft_pool() -> list[dict]:
             and not b.get("hidden_drop_one_in")
             and not b.get("booster_exclusive")
             and not b.get("tournament_exclusive")
+            and not b.get("event_exclusive")
+            and b.get("can_spawn") is not False
+            and b.get("spawn_enabled") is not False
             and obtainable(b)]
 
 
