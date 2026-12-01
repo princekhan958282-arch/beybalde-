@@ -289,7 +289,7 @@ class Fighter:
     def alive(self) -> bool:
         return self.hp > 0
 
-    def can(self, move: str) -> bool:
+    def can(self, move: str, *, check_stamina: bool = True) -> bool:
         states=self.avatar_combat_state.get('states',{})
         st=states.get('b')
         if st and move == MOVE_DEFENSE:
@@ -302,7 +302,7 @@ class Fighter:
             return False
         if move == MOVE_SPECIAL and self.dranzer_state.get('special_ready', 0) > self.phoenix_round:
             return False
-        return self.sp >= self.cost_for(move)
+        return (self.sp >= self.cost_for(move)) if check_stamina else True
 
     def legal_moves(self) -> list[str]:
         return [m for m in ALL_MOVES if self.can(m)] or [MOVE_STAMINA]

@@ -528,14 +528,69 @@ class RealRounds(unittest.IsolatedAsyncioTestCase):
         interaction = SimpleNamespace(response=response)
         s.stamina_manager.stamina[P] = 0
         await s.submit_move(interaction, s.players[0], 'attack')
-        self.assertIsNone(s.moves[P])
-        self.assertIn('Battle Stamina', response.send_message.call_args.args[0])
-        await s.submit_move(interaction, s.players[0], 'special')
-        self.assertIsNone(s.moves[P])
-        await s.submit_move(interaction, s.players[0], 'stamina')
-        self.assertEqual(s.moves[P], 'stamina')
+        self.assertEqual(s.moves[P], 'attack')
+        response.send_message.assert_awaited_once()
+        self.assertNotIn('Battle Stamina', response.send_message.call_args.args[0])
         await s.submit_move(interaction, s.players[0], 'charge')
-        self.assertEqual(s.moves[P], 'stamina')
+        self.assertEqual(s.moves[P], 'attack')
+
+        s2 = self.session()
+        r2 = SimpleNamespace(send_message=AsyncMock())
+        s2.stamina_manager.stamina[P] = 0
+        await s2.submit_move(SimpleNamespace(response=r2), s2.players[0], 'special')
+        self.assertIsNone(s2.moves[P])
+        await s2.submit_move(SimpleNamespace(response=r2), s2.players[0], 'charge')
+        self.assertEqual(s2.moves[P], 'charge')
+
+        s3 = self.session()
+        r3 = SimpleNamespace(send_message=AsyncMock())
+        s3.stamina_manager.stamina[P] = 0
+        s3.stamina_manager.gauge[P] = 150
+        await s3.submit_move(SimpleNamespace(response=r3), s3.players[0], 'special')
+        self.assertEqual(s3.moves[P], 'special')
+
+        s4 = self.session()
+        r4 = SimpleNamespace(send_message=AsyncMock())
+        s4.stamina_manager.stamina[P] = 0
+        await s4.submit_move(SimpleNamespace(response=r4), s4.players[0], 'defense')
+        self.assertEqual(s4.moves[P], 'defense')
+
+    async def test_boss_low_stamina_moves_allowed(self):
+        import discord
+        from cogs.battle.boss import boss_battle as bb
+        from cogs.battle.boss.blade_abilities import BladeKit
+        player = SimpleNamespace(id=1, display_name='Player', mention='<@1>')
+        actor = boss_ai.Fighter('Attack', 1000, 1000, 300, 300, 200, sp=0.0, sp_max=10.0)
+        fight = bb.BossFight(player, 'argus', party=[player],
+                             _fighters={1: actor}, _kits={1: BladeKit({})},
+                             _blades={1: {}})
+        fight.boss.sp = 0.0
+        self.assertFalse(fight.boss.can(boss_ai.MOVE_ATTACK))
+
+        cog = SimpleNamespace(_spawn=lambda *a, **k: None)
+        view = bb.BossView(cog, fight)
+        view.push = AsyncMock()
+        btns = {getattr(c, 'label', ''): c for c in view.children if isinstance(c, discord.ui.Button)}
+        self.assertFalse(btns['Attack'].disabled)
+        self.assertFalse(btns['Defend'].disabled)
+        self.assertFalse(btns['Recover'].disabled)
+        self.assertFalse(btns['Charge'].disabled)
+        self.assertTrue(btns['SPECIAL'].disabled)
+
+        actor.gauge = boss_ai.SPECIAL_GAUGE_MAX
+        view._build()
+        btns_sp = {getattr(c, 'label', ''): c for c in view.children if isinstance(c, discord.ui.Button)}
+        self.assertFalse(btns_sp['SPECIAL'].disabled)
+
+        inter = SimpleNamespace(
+            user=player,
+            channel=SimpleNamespace(),
+            response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()),
+        )
+        await btns['Attack'].callback(inter)
+        inter.response.defer.assert_awaited_once()
+        inter.response.send_message.assert_not_called()
+        self.assertEqual(fight.turn, 1)
 
     async def test_form_change_updates_gimmick_identity(self):
         s = self.session('Balance', 'Unknown')

@@ -1210,9 +1210,6 @@ class BattleSession:
         if move == MOVE_DEFENSE and self.defense_locked_turns.get(key, 0) > 0:
             await interaction.response.send_message("🛡️ **Defense is broken!** You cannot use Defense this turn.", ephemeral=True)
             return
-        if not self.stamina_manager.can_afford(key, move):
-            await interaction.response.send_message("⚠️ Not enough Battle Stamina. Use Stamina to recover.", ephemeral=True)
-            return
         if move == MOVE_SPECIAL:
             reason = special_gate.blocked_reason(self, key, self.blades.get(key),
                                                 self.stamina_manager.gauge.get(key, 0))

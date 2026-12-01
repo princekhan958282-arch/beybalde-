@@ -391,30 +391,34 @@ class DeckAsyncIntegrationTests(unittest.IsolatedAsyncioTestCase):
         timeout_text = str(timeout_view.build_timeout_embed().to_dict())
         self.assertNotIn("Draciel F", timeout_text)
 
-        # Gate rejects <3 deck slots for BOTH ;rivalbattle (3v3) and ;battle (1v1)
+        # Gate rejects <3 deck slots for ;rivalbattle (3v3), while ;battle (1v1) allows >=1 equipped Beyblade and rejects 0/3
         self._seed_player(3, ["Dranzer", "Draciel F"])
         await DB.mutate_user(3, lambda p: BD.set_deck_slot(p, 1, bey_name="Draciel F"))
+        self._seed_player(4, [])
         cog = BattleCog(SimpleNamespace(dispatch=lambda *a, **k: None))
         ctx_short_3v3 = SimpleNamespace(author=_member(3, "Max"), channel=MagicMock(guild=None), send=AsyncMock())
         await cog.rivalbattle.callback(cog, ctx_short_3v3, m2)
         self.assertIn("all 3 Deck Slots", ctx_short_3v3.send.call_args.args[0])
         self.assertEqual(cog.battle.name, "battle")
 
-        ctx_short_1v1_a = SimpleNamespace(author=_member(3, "Max"), channel=MagicMock(guild=None), send=AsyncMock())
-        await cog.battle.callback(cog, ctx_short_1v1_a, m2)
-        self.assertIn("all 3 Deck Slots", ctx_short_1v1_a.send.call_args.args[0])
+        m4 = _member(4, "EmptyDeck")
+        ctx_empty_1v1_a = SimpleNamespace(author=m4, channel=MagicMock(guild=None), send=AsyncMock())
+        await cog.battle.callback(cog, ctx_empty_1v1_a, m2)
+        self.assertIn("1 Beyblade equipped", ctx_empty_1v1_a.send.call_args.args[0])
 
-        ctx_short_1v1_b = SimpleNamespace(author=m1, channel=MagicMock(guild=None), send=AsyncMock())
-        await cog.battle.callback(cog, ctx_short_1v1_b, _member(3, "Max"))
-        self.assertIn("all 3 Deck Slots", ctx_short_1v1_b.send.call_args.args[0])
+        ctx_empty_1v1_b = SimpleNamespace(author=m1, channel=MagicMock(guild=None), send=AsyncMock())
+        await cog.battle.callback(cog, ctx_empty_1v1_b, m4)
+        self.assertIn("1 Beyblade equipped", ctx_empty_1v1_b.send.call_args.args[0])
 
-        # With two 3-slot players, 1v1 ;battle invokes BlindDeckPickView
-        ctx_1v1 = SimpleNamespace(author=m1, channel=MagicMock(guild=None, send=AsyncMock()), send=AsyncMock(return_value=MagicMock(edit=AsyncMock())))
+        # With a 1-slot player and a 2-slot player, 1v1 ;battle invokes BlindDeckPickView cleanly
+        self._seed_player(5, ["Dranzer"])
+        m5 = _member(5, "SoloBey")
+        ctx_solo_1v1 = SimpleNamespace(author=m5, channel=MagicMock(guild=None, send=AsyncMock()), send=AsyncMock(return_value=MagicMock(edit=AsyncMock())))
         fake_chall = MagicMock()
         fake_chall.accepted = True
         fake_chall.wait = AsyncMock()
         fake_pick = MagicMock()
-        fake_pick.picks = {m1.id: 0, m2.id: 0}
+        fake_pick.picks = {m5.id: 0, 3: 1}
         fake_pick.is_ready = True
         fake_pick.wait = AsyncMock()
         fake_sess = MagicMock()
@@ -425,9 +429,15 @@ class DeckAsyncIntegrationTests(unittest.IsolatedAsyncioTestCase):
             patch.object(BattleSession, "create", new=AsyncMock(return_value=fake_sess)),
             patch("cogs.battle.battle._resolve_dual_special", new=AsyncMock()),
         ):
-            await cog.battle.callback(cog, ctx_1v1, m2)
+            await cog.battle.callback(cog, ctx_solo_1v1, _member(3, "Max"))
             self.assertTrue(mock_pick_cls.called)
             fake_sess.run.assert_awaited_once()
+        # Verify real BlindDeckPickView renders 1-slot PrivateSlotPickView cleanly
+        p5 = await DB.get_user(5)
+        solo_view = BlindDeckPickView([(m5, BD.filled_deck_slots(p5)), (m2, BD.filled_deck_slots(p2))], profiles={m5.id: p5, m2.id: p2})
+        solo_priv_emb = solo_view.build_private_embed(m5)
+        self.assertIn("Confirm your equipped Beyblade", solo_priv_emb.description)
+        self.assertEqual(len(solo_view.build_private_view(m5).buttons_by_slot), 1)
 
         # _run_rival_match cycles strictly Slot 1 -> Slot 2 -> Slot 3 -> Slot 1 up to 3 points
         def _team(prof: dict):
@@ -866,11 +876,17 @@ class DeckAsyncIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("**1** battle slot", res.message)
         self.assertFalse(cog.pending_picks)
 
-        # 3) Post-accept stale-deck guard if opponent clears a deck slot before accepting
-        async def clear_slot3_during_wait():
-            await DB.mutate_user(41, lambda p: BD.clear_deck_slot(p, 2))
+        # 3) Post-accept stale-deck guard if opponent loses all equipped Beyblades before accepting
+        async def clear_all_slots_during_wait():
+            await DB.mutate_user(41, lambda p: p.update({
+                "active_beyblade": None,
+                "active_bey_instance": None,
+                "active_boss_copy_id": None,
+                "active_custom_bey": None,
+                "equipped_deck": [None, None, None],
+            }))
 
-        chall_stale = MagicMock(accepted=True, wait=AsyncMock(side_effect=clear_slot3_during_wait))
+        chall_stale = MagicMock(accepted=True, wait=AsyncMock(side_effect=clear_all_slots_during_wait))
         ctx_stale = SimpleNamespace(author=m40, channel=MagicMock(guild=None), send=AsyncMock(return_value=MagicMock(edit=AsyncMock())))
         with (
             patch("cogs.battle.battle.ChallengeView", return_value=chall_stale),
@@ -878,10 +894,14 @@ class DeckAsyncIntegrationTests(unittest.IsolatedAsyncioTestCase):
         ):
             await cog.battle.callback(cog, ctx_stale, m41)
         mock_pick_cls.assert_not_called()
-        self.assertIn("all 3 Deck Slots", ctx_stale.send.call_args.args[0])
+        self.assertIn("1 Beyblade equipped", ctx_stale.send.call_args.args[0])
 
         # 4) Timeout finishes editing under _edit_lock before waking waiter
-        await DB.mutate_user(41, lambda p: BD.set_deck_slot(p, 2, bey_name="Bloody Longinus"))
+        await DB.mutate_user(41, lambda p: (
+            BD.set_deck_slot(p, 0, bey_name="Brave Valkyrie"),
+            BD.set_deck_slot(p, 1, bey_name="Vanish Fafnir"),
+            BD.set_deck_slot(p, 2, bey_name="Bloody Longinus"),
+        ))
         p40, p41 = await DB.get_user(40), await DB.get_user(41)
         lock_view = BlindDeckPickView(
             [(m40, BD.filled_deck_slots(p40)), (m41, BD.filled_deck_slots(p41))],

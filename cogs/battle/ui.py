@@ -4,8 +4,8 @@ battle/ui.py
 Discord UI components for the battle system.
 
 ChallengeView       — accept/decline challenge prompt sent to the opponent.
-BlindDeckPickView   — public status embed + private ephemeral 3-slot blind pick UI for 1v1.
-PrivateSlotPickView — ephemeral 3-slot selection buttons shown only to the active player.
+BlindDeckPickView   — public status embed + private ephemeral blind pick UI for 1v1.
+PrivateSlotPickView — ephemeral equipped-slot selection buttons shown only to the active player.
 
 The per-round control panel (_InChannelControlPanel) lives in session.py
 because it holds a direct reference to BattleSession and would create a
@@ -204,7 +204,7 @@ def build_vs_reveal_embed(
         text=(
             "Ranked 1v1 · First to 3 points · Bench slots stay unused"
             if ranked
-            else "Casual 1v1 · Other 2 equipped Deck slots remain on the bench"
+            else "Casual 1v1 · Any other equipped Deck slots remain on the bench"
         )
     )
     return embed
@@ -242,7 +242,7 @@ class ChallengeView(ui.View):
 
 
 class PrivateSlotPickView(ui.View):
-    """Ephemeral 3-slot Beyblade selector shown privately to one active player."""
+    """Ephemeral equipped-slot Beyblade selector shown privately to one active player."""
 
     def __init__(
         self,
@@ -342,7 +342,7 @@ class PrivateSlotPickView(ui.View):
 
 
 class BlindDeckPickView(ui.View):
-    """Public readiness status view with an ephemeral 3-slot blind picker for 1v1."""
+    """Public readiness status view with an ephemeral equipped-slot blind picker for 1v1."""
 
     def __init__(
         self,
@@ -409,7 +409,7 @@ class BlindDeckPickView(ui.View):
                 "Both players have locked in! Revealing fighters..."
                 if all_ready
                 else (
-                    "Click **Choose Beyblade** below to privately pick **1 Beyblade** from your 3 Deck slots.\n"
+                    "Click **Choose Beyblade** below to privately pick **1 Beyblade** from your equipped Deck.\n"
                     f"*Your choice stays hidden until both players are Ready ✅ ({timeout_secs}s timeout cancels the match).*"
                 )
             ),
@@ -439,16 +439,22 @@ class BlindDeckPickView(ui.View):
         return embed
 
     def build_private_embed(self, member: discord.Member) -> discord.Embed:
-        """Render the private ephemeral embed listing all 3 equipped Deck slots and stats."""
+        """Render the private ephemeral embed listing equipped Deck slots and stats."""
+        previews = self._slot_previews_for(member.id)
+        bench_note = (
+            "*Your other equipped Deck slots stay unused on the bench.*"
+            if len(previews) > 1
+            else "*Confirm your equipped Beyblade below to lock in.*"
+        )
         embed = discord.Embed(
             title="🎯 Choose Your Fighter (Private)",
             description=(
-                "Only you can see this message. Pick **1 Beyblade** from your 3 equipped Deck slots.\n"
-                "*Your remaining 2 slots stay unused on the bench.*"
+                "Only you can see this message. Pick **1 Beyblade** from your equipped Deck.\n"
+                f"{bench_note}"
             ),
             color=discord.Color.blurple(),
         )
-        for slot_idx, _entry, info in self._slot_previews_for(member.id):
+        for slot_idx, _entry, info in previews:
             embed.add_field(
                 name=f"Slot {slot_idx + 1}: {info['name']}",
                 value=format_fighter_stats_line(info),
@@ -459,7 +465,7 @@ class BlindDeckPickView(ui.View):
         return embed
 
     def build_private_view(self, member: discord.Member) -> PrivateSlotPickView:
-        """Build the private ephemeral 3-button view for `member`."""
+        """Build the private ephemeral slot-button view for `member`."""
         return PrivateSlotPickView(self, member, self._slot_previews_for(member.id))
 
     @ui.button(label="Choose Beyblade", emoji="🎯", style=discord.ButtonStyle.primary)

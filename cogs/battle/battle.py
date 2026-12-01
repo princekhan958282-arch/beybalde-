@@ -217,7 +217,7 @@ class BattleCog(commands.Cog, name="Battle"):
     @app_commands.guild_only()
     @app_commands.describe(player="Player to challenge", bey_level="Set BOTH Beys to this level (blank uses actual levels)",
                            avatars="Allow avatars and their bonuses for both players",
-                           format="1v1 (blind-pick 1 of your 3 Deck Beys) or 3v3 Rival (use all 3 Deck slots)")
+                           format="1v1 (blind-pick 1 of your equipped Deck Beys) or 3v3 Rival (use all 3 Deck slots)")
     async def battle_challenge(self, interaction: discord.Interaction, player: discord.Member,
                      bey_level: Optional[app_commands.Range[int, 1, 100]] = None,
                      avatars: bool = True,
@@ -277,23 +277,23 @@ class BattleCog(commands.Cog, name="Battle"):
     async def _load_validated_1v1_decks(
         self, ctx: commands.Context, opponent: discord.Member, bey_level: Optional[int]
     ) -> Optional[tuple[dict, list[tuple[int, dict]], dict, list[tuple[int, dict]]]]:
-        """Load both players' 3-slot decks and verify they are valid for 1v1."""
+        """Load both players' equipped Deck slots and verify each has at least 1 Beyblade for 1v1."""
         c_profile = await get_user(ctx.author.id)
         o_profile = await get_user(opponent.id)
         c_slots = filled_deck_slots(c_profile)
         o_slots = filled_deck_slots(o_profile)
 
-        if len(c_slots) < 3:
+        if not c_slots:
             await ctx.send(
-                f"❌ {ctx.author.mention} 1v1 battles require **all 3 Deck Slots** equipped "
-                f"(you currently have **{len(c_slots)}/3**).\n"
-                f"Use `;deck` or `/inventory` to equip Slots 1, 2, and 3!"
+                f"❌ {ctx.author.mention} 1v1 battles require at least **1 Beyblade equipped** in your Deck "
+                f"(you currently have **0/3**).\n"
+                f"Use `;deck`, `;equip`, or `/inventory` to equip a Beyblade!"
             )
             return None
-        if len(o_slots) < 3:
+        if not o_slots:
             await ctx.send(
-                f"❌ {opponent.mention} needs **all 3 Deck Slots** equipped for a 1v1 battle "
-                f"(currently **{len(o_slots)}/3**). Use `;deck` or `/inventory` first!"
+                f"❌ {opponent.mention} needs at least **1 Beyblade equipped** in their Deck for a 1v1 battle "
+                f"(currently **0/3**). Use `;deck` or `;equip` first!"
             )
             return None
 
@@ -339,8 +339,8 @@ class BattleCog(commands.Cog, name="Battle"):
         name="battle",
         help=(
             "Challenge another player to a 1v1 Beyblade battle!\n\n"
-            "Both players must have all 3 Deck slots equipped (use `;deck` first).\n"
-            "After accepting, both players privately pick 1 of their 3 equipped Beyblades "
+            "Both players must have at least 1 Beyblade equipped in their Deck (`;deck` or `;equip`).\n"
+            "After accepting, both players privately pick 1 of their equipped Deck Beyblades "
             "before the simultaneous reveal and launch.\n"
             "Moves are chosen via buttons visible to everyone in the channel.\n\n"
             "**Moves:**\n"
@@ -374,11 +374,12 @@ class BattleCog(commands.Cog, name="Battle"):
         loaded = await self._load_validated_1v1_decks(ctx, opponent, bey_level)
         if loaded is None:
             return
+        _c_profile, c_slots, _o_profile, o_slots = loaded
 
         matchup_line = (
-            f"🔴 **{ctx.author.display_name}** (`3/3 Deck Ready`) vs "
-            f"🔵 **{opponent.display_name}** (`3/3 Deck Ready`)\n"
-            "*After acceptance, both players will privately pick 1 Beyblade from their 3 Deck slots.*"
+            f"🔴 **{ctx.author.display_name}** (`{len(c_slots)}/3 Deck Ready`) vs "
+            f"🔵 **{opponent.display_name}** (`{len(o_slots)}/3 Deck Ready`)\n"
+            "*After acceptance, both players will privately pick 1 Beyblade from their equipped Deck slots.*"
         )
 
         challenge_embed = discord.Embed(
@@ -389,7 +390,7 @@ class BattleCog(commands.Cog, name="Battle"):
 
         view = ChallengeView(ctx.author, opponent)
         challenge_embed.add_field(name="Battle rules", value=(
-            f"Format: **1v1 (Blind 3-Slot Pick)** · Mode: **{'Ranked' if ranked else 'Casual'}**\n"
+            f"Format: **1v1 (Blind Pick)** · Mode: **{'Ranked' if ranked else 'Casual'}**\n"
             f"Bey level: **{bey_level if bey_level is not None else 'Actual levels'}** (both players)\n"
             f"Avatars: **{'On' if avatars else 'Off'}**"), inline=False)
         msg = await ctx.send(embed=challenge_embed, view=view)
