@@ -406,11 +406,15 @@ def scoped_profile_for_slot(profile: dict, slot_entry: dict) -> tuple[dict, Opti
                 return scoped, (boss_copy.to_blade(c, src) if src else None), c
         return scoped, None, None
 
+    rings = [
+        str(p) for p in (profile.get("equipped_parts") or [])
+        if isinstance(p, str) and p and not REGISTRY.part(p)
+    ]
     for inst in (profile.get("bey_instances") or []):
         if inst.get("instance_id") == entry["id"]:
             if isinstance(inst.get("parts"), dict):
                 from .bey_components import definition_for
-                resolved = []
+                resolved = list(rings)
                 for v in inst["parts"].values():
                     if not isinstance(v, str) or not v:
                         continue
@@ -421,7 +425,7 @@ def scoped_profile_for_slot(profile: dict, slot_entry: dict) -> tuple[dict, Opti
                     resolved.append(str(pdef["name"]) if pdef else str(v))
                 scoped["equipped_parts"] = resolved
             else:
-                scoped["equipped_parts"] = []
+                scoped["equipped_parts"] = rings
             break
 
     custom = profile.get("custom_bey")

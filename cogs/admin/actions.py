@@ -1855,7 +1855,8 @@ async def _listbattles(ctx: ActionCtx) -> Result:
     cog = ctx.bot.get_cog("Battle") if ctx.bot else None
     if not cog:
         return Result.fail("❌ BattleCog is not loaded.")
-    if not cog.active_battles:
+    pending = set(getattr(cog, "pending_picks", ()) or ())
+    if not cog.active_battles and not pending:
         return Result(message="✅ No active battles.")
     seen, lines = set(), []
     for uid, session in cog.active_battles.items():
@@ -1867,6 +1868,9 @@ async def _listbattles(ctx: ActionCtx) -> Result:
         lines.append(f"• {getattr(p1, 'display_name', uid)} vs "
                      f"{getattr(p2, 'display_name', '?')} in "
                      f"#{getattr(ch, 'name', '?')}")
+    for uid in sorted(pending):
+        if uid not in cog.active_battles:
+            lines.append(f"• User `{uid}` in blind pick / match setup")
     return Result(embed=_embed(f"⚔️  Active battles ({len(lines)})", 0x5865F2,
                                "\n".join(lines[:30])))
 

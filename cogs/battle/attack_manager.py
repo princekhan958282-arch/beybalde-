@@ -73,43 +73,19 @@ if TYPE_CHECKING:
     from .session import BattleSession
 
 
-_FULL_CRITICAL_HIT_IDS = frozenset({"bb041", "bb166"})
-_FULL_CRITICAL_HIT_NAMES = frozenset({
-    "azeroth veyrath",
-    "argus prime org",
-    "argus prime",
-    "argus",
-})
-_RADIANT_CRITICAL_HIT_NAMES = frozenset({
-    "radiant valkyrie",
-    "radiant valkyrie: silver flame",
-})
-_RADIANT_CRITICAL_HIT_SPEC = (0.35, 1.50, 0.30)
-
-
 def critical_hit_spec(blade: dict | None, move: str) -> tuple[float, float, float] | None:
     """Return ``(chance, dmg_mult, def_ignore)`` for exclusive Critical Hit, or ``None``.
 
-    Exclusive eligibility:
-      - Bloody Longinus (BB001): MOVE_SPECIAL only (5%, 150% dmg, 60% DEF ignore).
-      - Azeroth Veyrath (BB041): MOVE_ATTACK & MOVE_SPECIAL (5%, 150% dmg, 60% DEF ignore).
-      - ARGUS PRIME org (BB166) / Argus Boss Copies: MOVE_ATTACK & MOVE_SPECIAL (5%, 150% dmg, 60% DEF ignore).
-      - Radiant Valkyrie (BB113): MOVE_ATTACK & MOVE_SPECIAL (35%, 150% dmg, 30% DEF ignore).
+    Evaluates declarative ``critical_hit`` ops in the blade's abilities via
+    ``GeneticEngine.static_critical_hit_specs`` (zero hardcoded Bey IDs/names).
     """
-    if not blade or move not in (MOVE_ATTACK, MOVE_SPECIAL):
+    from cogs.abilities.genetic_engine import GeneticEngine
+
+    specs = GeneticEngine.static_critical_hit_specs(blade, move)
+    if not specs:
         return None
-    bid = str(blade.get("id") or "").strip().casefold()
-    name = str(blade.get("name") or "").strip().casefold()
-    boss_source = str(blade.get("boss_source") or "").strip().casefold()
-    if bid == "bb001" or name == "bloody longinus":
-        if move == MOVE_SPECIAL:
-            return (CRITICAL_HIT_CHANCE, CRITICAL_HIT_DAMAGE_MULT, CRITICAL_HIT_DEF_IGNORE)
-        return None
-    if bid in _FULL_CRITICAL_HIT_IDS or boss_source == "argus" or name in _FULL_CRITICAL_HIT_NAMES:
-        return (CRITICAL_HIT_CHANCE, CRITICAL_HIT_DAMAGE_MULT, CRITICAL_HIT_DEF_IGNORE)
-    if bid == "bb113" or name in _RADIANT_CRITICAL_HIT_NAMES:
-        return _RADIANT_CRITICAL_HIT_SPEC
-    return None
+    best = max(specs, key=lambda s: (s["dmg_mult"], s["def_ignore"], s["chance"]))
+    return (float(best["chance"]), float(best["dmg_mult"]), float(best["def_ignore"]))
 
 
 def critical_hit_allowed(blade: dict | None, move: str) -> bool:
@@ -126,7 +102,53 @@ class AttackManager:
 
     def __init__(self, session: "BattleSession") -> None:
         self.session = session
-        self._active_crit_hits: dict[str, tuple[float, float]] = {}
+        self._active_crit_hits: dict[str, tuple[float, float, bool]] = {}
+
+    def _genetic_engine(self):
+        ab = getattr(self.session, "ability", None)
+        if ab is None:
+            return None
+        if not hasattr(ab, "genetic") and hasattr(ab, "_ensure_state"):
+            ab._ensure_state()
+        return getattr(ab, "genetic", None)
+
+    def _crit_specs_for(self, mkey: str, mblade: dict, move: str) -> tuple[list[dict], list[dict]]:
+        gen = self._genetic_engine()
+        if gen is not None:
+            specs = gen.critical_hit_specs(mkey, mblade, move)
+        else:
+            from cogs.abilities.genetic_engine import GeneticEngine
+            specs = GeneticEngine.static_critical_hit_specs(mblade, move)
+        return (
+            [s for s in specs if not s.get("per_hit")],
+            [s for s in specs if s.get("per_hit")],
+        )
+
+    def _roll_crit_specs(
+        self, specs: list[dict], *, per_hit_flag: bool = False
+    ) -> tuple[float, float, bool] | None:
+        best: tuple[float, float, bool] | None = None
+        for spec in specs:
+            if self._roll_critical_hit(float(spec.get("chance", CRITICAL_HIT_CHANCE))):
+                cand = (
+                    float(spec.get("dmg_mult", CRITICAL_HIT_DAMAGE_MULT)),
+                    float(spec.get("def_ignore", CRITICAL_HIT_DEF_IGNORE)),
+                    bool(per_hit_flag or spec.get("per_hit")),
+                )
+                if best is None or cand[0] > best[0] or (cand[0] == best[0] and cand[1] > best[1]):
+                    best = cand
+        return best
+
+    def _apply_def_ignore_to_ostats(
+        self, okey: str, ostats: dict, def_ignore: float
+    ) -> dict:
+        if def_ignore <= 0 or ostats.get("_ignore_defense", False) or self._negates_crit(okey):
+            return ostats
+        out = dict(ostats)
+        def_before = float(out.get("defense", 50))
+        out["_counter_defense"] = def_before
+        out["defense"] = max(1.0, def_before * (1.0 - def_ignore))
+        return out
 
     def _roll_critical_hit(self, chance: float = CRITICAL_HIT_CHANCE) -> bool:
         """Roll the Critical Hit chance for eligible Beyblade moves."""
@@ -273,22 +295,29 @@ class AttackManager:
 
         # ── Raw damage from damage_rules ──────────────────────────────────────
         ostats = self.session.ability.dranzer.attack_stats(mkey, ostats)
-        crit_spec = critical_hit_spec(mblade, mmove) if mmove == MOVE_ATTACK else None
-        if crit_spec is not None:
-            crit_chance, crit_dmg_mult, crit_def_ignore = crit_spec
+        gen = self._genetic_engine()
+        mh_cfg = gen.attack_multi_hit_cfg(mkey, mblade) if (mmove == MOVE_ATTACK and gen is not None) else None
+        mh_hits = mh_cfg["hits"] if mh_cfg else 1
+
+        pre_crit_ostats = ostats
+        has_crit_strike = False
+        base_crit: tuple[float, float, bool] | None = None
+        per_hit_crit_specs: list[dict] = []
+        hit0_crit: tuple[float, float, bool] | None = None
+        if mmove == MOVE_ATTACK:
+            move_crit_specs, per_hit_crit_specs = self._crit_specs_for(mkey, mblade, mmove)
             engine = getattr(self.session, "type_gimmicks", None)
             has_crit_strike = bool(
                 (engine and engine.critical_applies(mkey, mmove))
                 or self.session.status.get_duration("guaranteed_crit_turns", mkey) > 0
                 or getattr(self.session.ability, "attack_guaranteed_crit", {}).get(mkey, False)
             )
-            if not has_crit_strike and self._roll_critical_hit(crit_chance):
-                self._active_crit_hits[mkey] = (crit_dmg_mult, crit_def_ignore)
-                if not ostats.get("_ignore_defense", False) and not self._negates_crit(okey):
-                    ostats = dict(ostats)
-                    def_before = float(ostats.get("defense", 50))
-                    ostats["_counter_defense"] = def_before
-                    ostats["defense"] = max(1.0, def_before * (1.0 - crit_def_ignore))
+            if not has_crit_strike:
+                base_crit = self._roll_crit_specs(move_crit_specs, per_hit_flag=False)
+                hit0_crit = base_crit or self._roll_crit_specs(per_hit_crit_specs, per_hit_flag=True)
+            if hit0_crit is not None:
+                self._active_crit_hits[mkey] = hit0_crit
+                ostats = self._apply_def_ignore_to_ostats(okey, ostats, hit0_crit[1])
         dmg_dealt, dmg_taken, matchup, is_crit = calc_damage(
             mmove, mstats, ostats, mblade, omove
         )
@@ -390,10 +419,12 @@ class AttackManager:
                         f"  ↩️ **Counter Surge** — {oblade['name']}'s counter "
                         f"hits **{cpct:g}%** harder (+{extra})!")
 
-        if dmg_taken > 0 and getattr(self.session.ability, "unleash_hound_active", {}).get(okey) and omove == MOVE_DEFENSE:
-            dmg_taken = math.ceil(dmg_taken * 2.70)
+        counter_cfg = gen.counter_multi_hit_cfg(okey, oblade) if (dmg_taken > 0 and omove == MOVE_DEFENSE and gen is not None) else None
+        if counter_cfg:
+            cmult = float(counter_cfg["counter_mult"])
+            dmg_taken = math.ceil(dmg_taken * cmult)
             logs.append(
-                f"  🐺 **Triple Bite** — {oblade['name']}'s shadow clones counter in unison (2.7x counter damage)!"
+                f"  {counter_cfg['emoji']} **{counter_cfg['label']}** — {oblade['name']} counters in unison ({cmult:g}x counter damage)!"
             )
 
         # NOTE: stat_mult (level bonus) is now baked into the effective stats
@@ -442,48 +473,108 @@ class AttackManager:
             dmg_dealt += sf_bonus
             logs.extend(sf_logs)
 
-        # ── Ability engine (rage, buffs, shields, chains, etc.) ───────────────
-        dmg_dealt, dmg_taken, ab_logs = self.session.ability.apply(
-            mkey, okey, mblade, oblade, mmove, matchup, dmg_dealt, dmg_taken
+        # ── Ability engine & unified multi-hit Attack loop ──────────────────
+        base_subhit_raw = dmg_dealt
+        uncretted_raw = None
+        if mmove == MOVE_ATTACK and mh_hits > 1 and per_hit_crit_specs and ostats is not pre_crit_ostats:
+            uncretted_raw, _, _, _ = calc_damage(mmove, mstats, pre_crit_ostats, mblade, omove)
+
+        hit1_dmg, dmg_taken, ab_logs = self.session.ability.apply(
+            mkey, okey, mblade, oblade, mmove, matchup, dmg_dealt, dmg_taken,
+            is_first_hit=True, cumulative_dmg=0, is_last_hit=(mh_hits <= 1),
         )
         logs.extend(ab_logs)
         crit_pending = self._active_crit_hits.pop(mkey, None)
         if crit_pending is not None:
-            dmg_dealt = self._apply_crit_fallback(
-                mkey, okey, mblade, dmg_dealt, logs, crit_pending
+            hit1_dmg = self._apply_crit_fallback(
+                mkey, okey, mblade, hit1_dmg, logs, crit_pending
             )
+        dmg_dealt = hit1_dmg
 
-        # ── Triple Bite clone assault (Unleash the Hound active) ──────────────
-        if mmove == MOVE_ATTACK and dmg_dealt > 0 and getattr(self.session.ability, "unleash_hound_active", {}).get(mkey):
-            clone1_dmg = math.ceil(dmg_dealt * 0.85)
-            clone2_dmg = math.ceil(dmg_dealt * 0.85)
-            total_clone_dmg = dmg_dealt + clone1_dmg + clone2_dmg
-            logs.append(
-                f"  🐺 **Triple Bite** — Unleash the Hound activates 3-hit clone assault (2.7x power amplification)!\n"
-                f"    • **Primary Strike:** {dmg_dealt} damage\n"
-                f"    • **Shadow Clone 1:** {clone1_dmg} damage\n"
-                f"    • **Shadow Clone 2:** {clone2_dmg} damage"
-            )
-            dmg_dealt = total_clone_dmg
-            for _ in (1, 2):
-                self.session.ability._fire(
-                    "on_attack_hit", mkey, okey, mblade, mmove, matchup,
-                    dmg_dealt, dmg_taken, logs
+        if mmove == MOVE_ATTACK and mh_cfg and mh_hits > 1 and (hit1_dmg > 0 or mh_cfg.get("on_zero")):
+            hit_scales = mh_cfg["hit_scales"]
+            total_multi_dmg = hit1_dmg
+            sub_lines = [f"    • **Primary Strike:** {hit1_dmg} damage"]
+            extra_logs: list[str] = []
+            tg_engine = getattr(self.session, "type_gimmicks", None)
+            for hit_n in range(1, mh_hits):
+                scale = float(hit_scales[hit_n]) if hit_n < len(hit_scales) else 0.85
+                sub_crit = base_crit
+                if sub_crit is None and per_hit_crit_specs and not has_crit_strike:
+                    sub_crit = self._roll_crit_specs(per_hit_crit_specs, per_hit_flag=True)
+
+                if sub_crit is not None and sub_crit is not base_crit:
+                    adj_ostats = self._apply_def_ignore_to_ostats(okey, pre_crit_ostats, sub_crit[1])
+                    sub_calc, _, _, _ = calc_damage(mmove, mstats, adj_ostats, mblade, omove)
+                    sub_base = math.ceil(sub_calc * scale)
+                elif uncretted_raw is not None:
+                    sub_base = math.ceil(uncretted_raw * scale)
+                else:
+                    sub_base = math.ceil(base_subhit_raw * scale)
+
+                if sub_crit is not None:
+                    # Sub-hit of a move-level crit only logs once on Hit 1; per-hit crits log per sub-hit.
+                    self._active_crit_hits[mkey] = (
+                        sub_crit[0], sub_crit[1], bool(sub_crit[2] and sub_crit is not base_crit)
+                    )
+                else:
+                    self._active_crit_hits.pop(mkey, None)
+
+                sub_hit_logs: list[str] = []
+                if mh_cfg.get("activate_passives", True):
+                    sub_base, proc_logs = self.session.ability.process_hit_proc(
+                        mkey, mblade, okey, sub_base, move=MOVE_ATTACK
+                    )
+                    sub_hit_logs.extend(proc_logs)
+
+                sub_dmg, _, sub_ab_logs = self.session.ability.apply(
+                    mkey, okey, mblade, oblade, mmove, matchup, sub_base, 0,
+                    is_first_hit=False,
+                    cumulative_dmg=total_multi_dmg,
+                    is_last_hit=(hit_n == mh_hits - 1),
                 )
+                sub_hit_logs.extend(sub_ab_logs)
+                if tg_engine is None and mkey in self._active_crit_hits:
+                    c_pend = self._active_crit_hits.pop(mkey, None)
+                    sub_dmg = self._apply_crit_fallback(
+                        mkey, okey, mblade, sub_dmg, sub_hit_logs, c_pend,
+                        log_hit=bool(c_pend and len(c_pend) >= 3 and c_pend[2]),
+                    )
+                else:
+                    self._active_crit_hits.pop(mkey, None)
 
-        # ── Knockout chance bonus (generic proc for bonus true damage on hit) ─
+                total_multi_dmg += sub_dmg
+                sub_lines.append(f"    • **{mh_cfg['sub_label']} {hit_n}:** {sub_dmg} damage")
+                extra_logs.extend(sub_hit_logs)
+
+            self._active_crit_hits.pop(mkey, None)
+            logs.append(
+                f"  {mh_cfg['emoji']} **{mh_cfg['label']}** — {mh_hits}-hit assault "
+                f"({sum(hit_scales):.2g}x total scale)!\n" + "\n".join(sub_lines)
+            )
+            logs.extend(extra_logs)
+            dmg_dealt = total_multi_dmg
+
+        # ── Knockout chance bonus (stacks across active passives) ─────────────
         if dmg_dealt > 0 and mmove in (MOVE_ATTACK, MOVE_SPECIAL):
-            for ab in self.session.ability._get_abilities(mblade, mkey):
-                ko_chance = ab.get("knockout_chance_bonus", 0)
+            ko_list = (
+                gen.knockout_bonuses(mkey, mblade)
+                if gen is not None
+                else [
+                    (ab.get("name", "Knockout"), ab.get("knockout_chance_bonus", 0))
+                    for ab in self.session.ability._get_abilities(mblade, mkey)
+                    if ab.get("knockout_chance_bonus", 0) > 0
+                ]
+            )
+            for ko_name, ko_chance in ko_list:
                 if ko_chance > 0 and random.random() < ko_chance:
                     bonus_dmg = max(10, int(dmg_dealt * 0.25))  # 25% of hit as bonus true dmg
                     dmg_dealt += bonus_dmg
                     logs.append(
-                        f"  💥 **{ab.get('name', 'Knockout')}** — "
+                        f"  💥 **{ko_name}** — "
                         f"{mblade['name']} lands a devastating blow! "
                         f"+**{bonus_dmg} bonus true damage**!"
                     )
-                    break  # Only one KO bonus per hit
 
         # ── Gauge generation ──────────────────────────────────────────────────
         self._update_gauge(mkey, okey, mmove, dmg_dealt)
@@ -1061,14 +1152,27 @@ class AttackManager:
             (_tg_engine and _tg_engine.critical_applies(mkey, MOVE_SPECIAL))
             or getattr(ab_eng, "special_guaranteed_crit", {}).get(mkey, False)
         )
-        crit_spec = (
-            critical_hit_spec(mblade, MOVE_SPECIAL)
+        sp_move_crit_specs, sp_per_hit_crit_specs = (
+            self._crit_specs_for(mkey, mblade, MOVE_SPECIAL)
             if (not self_managed and hits > 0 and not _has_special_crit)
+            else ([], [])
+        )
+        sp_base_crit = (
+            self._roll_crit_specs(sp_move_crit_specs, per_hit_flag=False)
+            if sp_move_crit_specs
             else None
         )
-        if crit_spec is not None and self._roll_critical_hit(crit_spec[0]):
-            self._active_crit_hits[mkey] = (crit_spec[1], crit_spec[2])
         for hit_n in range(hits):
+            if sp_base_crit is not None:
+                self._active_crit_hits[mkey] = sp_base_crit
+            elif sp_per_hit_crit_specs and not _has_special_crit:
+                sub_sp_crit = self._roll_crit_specs(sp_per_hit_crit_specs, per_hit_flag=True)
+                if sub_sp_crit is not None:
+                    self._active_crit_hits[mkey] = sub_sp_crit
+                else:
+                    self._active_crit_hits.pop(mkey, None)
+            else:
+                self._active_crit_hits.pop(mkey, None)
             base_for_hit = hit_table[hit_n] if hit_n < len(hit_table) else per_hit
             if phoenix.owned(mkey):
                 base_for_hit = phoenix.special_damage(mkey, okey, hit_n) * _mh_mult
@@ -1115,9 +1219,11 @@ class AttackManager:
             )
 
             if _tg_engine is None and not self_managed and mkey in self._active_crit_hits:
+                c_sp_pend = self._active_crit_hits.get(mkey)
                 hit_dmg = self._apply_crit_fallback(
                     mkey, okey, mblade, hit_dmg, logs,
-                    self._active_crit_hits.get(mkey), log_hit=is_first,
+                    c_sp_pend,
+                    log_hit=bool(is_first or (c_sp_pend and len(c_sp_pend) >= 3 and c_sp_pend[2])),
                 )
 
             # Passive flat damage reduction (Dead Phoenix / Undying Blaze)
@@ -1175,16 +1281,25 @@ class AttackManager:
         dmg_dealt: int,
         logs:     list[str],
     ) -> tuple[int, list[str]]:
-        """Apply flat passive damage reduction from defender's abilities."""
-        for _oab in self.session.ability._get_abilities(oblade):
-            _red = _oab.get("passive_damage_reduction", 0)
+        """Apply stacked passive flat damage reductions from defender's active abilities."""
+        gen = self._genetic_engine()
+        reds = (
+            gen.passive_damage_reductions(okey, oblade)
+            if gen is not None
+            else [
+                (_oab.get("name", "Passive"), _oab.get("passive_damage_reduction", 0))
+                for _oab in self.session.ability._get_abilities(oblade, okey)
+                if _oab.get("passive_damage_reduction", 0)
+            ]
+        )
+        for ab_name, _red in reds:
             if _red and dmg_dealt > 0:
                 dmg_dealt = max(0, dmg_dealt - _red)
+                red_txt = int(_red) if float(_red).is_integer() else _red
                 logs.append(
-                    f"  🦅 **{_oab.get('name', 'Passive')}** — "
-                    f"{oblade['name']} reduces incoming damage by **{_red}**!"
+                    f"  🦅 **{ab_name}** — "
+                    f"{oblade['name']} reduces incoming damage by **{red_txt}**!"
                 )
-                break  # only one reduction per hit
         return dmg_dealt, logs
 
     def _apply_atk_type_mod(

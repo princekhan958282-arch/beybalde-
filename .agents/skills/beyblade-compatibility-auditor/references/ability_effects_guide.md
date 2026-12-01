@@ -31,8 +31,9 @@ Triggers tell `AbilityEngine` **when** to fire. All triggers are declared in `co
 
 | Trigger | Description & Typical Lore Phrasing |
 | :--- | :--- |
-| `on_attack_hit` | Fired when the owner's physical Attack lands successfully (*"when attacking", "on successful hit"*). |
-| `on_hit` | Fired on **every** individual hit of an Attack or multi-hit Special move (*"with each strike"*). |
+| `on_attack_hit` | Fired when the owner's physical Attack lands successfully (*"when attacking", "on successful hit"*). Add `"per_hit": true` on a rule to fire on every hit of a multi-hit Attack. |
+| `on_hit` | Fired on **every** individual hit of a multi-hit Attack or multi-hit Special move (*"with each strike"*). |
+| `on_any_hit` | Unified per-hit trigger fired on **every** individual hit of both Attacks (including multi-hit sub-hits) and Specials. |
 | `on_special` | Fired once when owner unleashes their Special move (*"when activating Special", "on Special launch"*). |
 | `on_special_last_hit` | Fired on the **final hit** of a Special move (*"the final strike applies...", "finishing hit"*). |
 | `on_defend` | Fired when owner selects Defense (*"when defending", "while in defensive stance"*). |
@@ -164,6 +165,17 @@ Operations define what happens when a rule triggers.
   { "op": "enemy_debuff_pct", "stat": "attack", "pct": 15, "turns": 2 }
   ```
 - **`burn` / `bleed` / `paralyze`**: Applies status conditions over time.
+
+### Conditions & Multi-Hit / Critical Traits
+- **`per_hit`**: Set `"per_hit": true` on `"passive"`, `"on_attack_hit"`, or `"critical_hit"` to trigger **all** ops on every hit of multi-hit Attacks and Specials (while keeping unflagged `"passive"` round-once).
+- **`critical_hit`** (`GeneticEngine`): Declarative critical-hit trait evaluated on Attacks and/or Specials (`chance`, `dmg_mult`, `def_ignore`, `moves`, optional `per_hit`, optional timed `turns`).
+  ```json
+  { "op": "critical_hit", "chance": 0.35, "dmg_mult": 1.5, "def_ignore": 0.3, "moves": ["attack", "special"], "per_hit": false }
+  ```
+- **`multi_hit_attack`** (`GeneticEngine`): Declarative multi-hit Attack & Defense-counter multiplier trait (`hits`, `hit_scales`, `counter_mult`, `label`, `sub_label`, `emoji`, `activate_passives`, optional timed `turns`).
+  ```json
+  { "op": "multi_hit_attack", "hits": 3, "hit_scales": [1.0, 0.85, 0.85], "counter_mult": 2.7, "label": "Triple Bite", "sub_label": "Shadow Clone", "emoji": "🐺", "activate_passives": true }
+  ```
 
 ### Resource & Economy Ops
 - **`consume_stamina` / `lose_stamina`**: Costs stamina to fuel powerful effects.

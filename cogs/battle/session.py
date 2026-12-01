@@ -693,6 +693,7 @@ class BattleSession:
         self.status = StatusManager(self)          # FIX #1/#3: Initialize StatusManager
         self.chain_handler = ChainHandler(self)    # FIX #1/#3: Initialize ChainHandler
         self.ability = AbilityEngine(self)
+        self.stability_manager.ability_engine = self.ability
         self.attack_manager  = AttackManager(self)
         self.defense_manager = DefenseManager(self)
 

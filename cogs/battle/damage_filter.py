@@ -546,17 +546,29 @@ class DamageFilter:
         dmg_dealt:   int,
         logs:        list[str],
     ) -> int:
-        """Apply % damage reduction from knockout_resistance_pct abilities."""
-        for ab in self.session.ability._get_abilities(other_blade, other_key):
-            resist_pct = ab.get("knockout_resistance_pct", 0)
-            if resist_pct > 0:
-                reduction = int(dmg_dealt * (resist_pct / 100))
-                if reduction > 0:
-                    dmg_dealt = max(1, dmg_dealt - reduction)
-                    logs.append(
-                        f"  🛡️ **{ab.get('name', 'Knockout Resistance')}** — "
-                        f"{other_blade['name']} reduced damage by {resist_pct}% "
-                        f"(-{reduction} dmg) → **{dmg_dealt} dmg**!"
-                    )
-                break  # Only one resistance applies per hit
+        """Apply combined % damage reduction from knockout_resistance_pct abilities."""
+        ab_eng = getattr(self.session, "ability", None)
+        genetic = getattr(ab_eng, "genetic", None) if ab_eng is not None else None
+        if genetic is not None:
+            resist_pct, names = genetic.knockout_resistance_pct(other_key, other_blade)
+        else:
+            resist_pct = 0.0
+            names = []
+            if ab_eng is not None:
+                for ab in ab_eng._get_abilities(other_blade, other_key):
+                    pct = float(ab.get("knockout_resistance_pct", 0) or 0)
+                    if pct > 0:
+                        resist_pct += pct
+                        names.append(str(ab.get("name", "Knockout Resistance")))
+            resist_pct = min(90.0, resist_pct)
+        if resist_pct > 0 and dmg_dealt > 0:
+            reduction = int(dmg_dealt * (resist_pct / 100.0))
+            if reduction > 0:
+                dmg_dealt = max(1, dmg_dealt - reduction)
+                label = " + ".join(dict.fromkeys(names)) or "Knockout Resistance"
+                logs.append(
+                    f"  🛡️ **{label}** — "
+                    f"{other_blade['name']} reduced damage by {resist_pct:g}% "
+                    f"(-{reduction} dmg) → **{dmg_dealt} dmg**!"
+                )
         return dmg_dealt

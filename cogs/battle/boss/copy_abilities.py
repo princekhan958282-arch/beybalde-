@@ -189,6 +189,9 @@ MECHANICS: dict[tuple, dict] = {
                     {"op": "crit_chance", "value": 60}]},
             {"when": "on_take_damage",
              "do": [{"op": "consume_counter", "name": "argus_eyes", "amount": 2}]},
+            {"when": "passive",
+             "do": [{"op": "critical_hit", "chance": 0.05, "dmg_mult": 1.5,
+                     "def_ignore": 0.6, "moves": ["attack", "special"]}]},
         ],
     },
     ("argus", 1): {

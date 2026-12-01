@@ -223,6 +223,10 @@ class Fighter:
     special_outgoing_amp: float = 0
     outgoing_flat: float = 0
     reflected_flat: float = 0
+    crit_chance: float = 0.0
+    crit_mult: float = 1.50
+    crit_def_ignore: float = 0.0
+    passive_pierce: float = 0.0
     draciel_state: dict = field(default_factory=dict)
     dranzer_state: dict = field(default_factory=dict)
 
@@ -356,6 +360,10 @@ class Fighter:
                        special_outgoing_amp=self.special_outgoing_amp,
                        outgoing_flat=self.outgoing_flat,
                        reflected_flat=self.reflected_flat,
+                       crit_chance=self.crit_chance,
+                       crit_mult=self.crit_mult,
+                       crit_def_ignore=self.crit_def_ignore,
+                       passive_pierce=self.passive_pierce,
                        draciel_state=copy.deepcopy(self.draciel_state),
                        dranzer_state=copy.deepcopy(self.dranzer_state))
 
@@ -422,11 +430,15 @@ CRIT_DAMAGE_BONUS = 0.55
 
 def _raw_damage(src: Fighter, special: bool = False,
                 vs_boss: bool = False, dst: Optional[Fighter] = None,
-                logs: Optional[list] = None, simulate=False, phoenix_damage=None) -> float:
+                logs: Optional[list] = None, simulate=False, phoenix_damage=None,
+                crit_def_ignore: float = 0.0) -> float:
     base = src.eff_attack * DMG_SCALE * src.dmg_mult
     if not special:
         pierce = src.state.pierce() if src.state else 0
+        pierce = max(pierce, float(getattr(src, "passive_pierce", 0.0) or 0.0))
         defense = dst.eff_defense * (1 - pierce) if dst else 50
+        if crit_def_ignore > 0:
+            defense *= max(0.0, 1.0 - min(1.0, float(crit_def_ignore)))
         from ..dranzer import version as phoenix_version
         if phoenix_version(src.ability_blade) == 'MS': defense *= .90
         if src.avatar_rule_pierce > 0:
@@ -552,11 +564,24 @@ def resolve(a: Fighter, b: Fighter, move_a: str, move_b: str, *, simulate=False)
         if avatar_bridge:
             other = 'b' if tag == 'a' else 'a'
             avatar_bridge.og.preprocess(tag,other,{'defense':dst.eff_defense})
+        has_gimmick_crit = engine.critical_applies(tag, move)
+        f_crit_procced = False
+        f_crit_def_ignore = 0.0
+        f_crit_chance = float(getattr(src, "crit_chance", 0.0) or 0.0)
+        f_crit_mult = float(getattr(src, "crit_mult", 1.50) or 1.50)
+        f_crit_pierce = float(getattr(src, "crit_def_ignore", 0.0) or 0.0)
+        if f_crit_chance > 0 and src.state is None and not has_gimmick_crit:
+            if simulate:
+                f_crit_def_ignore = f_crit_chance * f_crit_pierce
+            elif random.random() < f_crit_chance:
+                f_crit_procced = True
+                f_crit_def_ignore = f_crit_pierce
         dmg = _raw_damage(src, special,
                           vs_boss=getattr(dst, "special_atk_pct", None) is not None,
                           dst=dst, logs=ability_logs, simulate=simulate,
                           phoenix_damage=(phoenix.special_damage(tag, 'b' if tag == 'a' else 'a', phoenix_hit)
-                                          if special and phoenix and phoenix.owned(tag) else None))
+                                          if special and phoenix and phoenix.owned(tag) else None),
+                          crit_def_ignore=f_crit_def_ignore)
         if phoenix:
             other = 'b' if tag == 'a' else 'a'
             if move == MOVE_ATTACK and phoenix.enabled(tag):
@@ -620,6 +645,15 @@ def resolve(a: Fighter, b: Fighter, move_a: str, move_b: str, *, simulate=False)
         if rule_bridge:
             dmg = rule_bridge.defensive(other, tag, move, dmg)
         dmg = engine.critical(tag, move, dmg, [])
+        if dmg > 0 and f_crit_chance > 0 and src.state is None and not has_gimmick_crit:
+            if simulate:
+                dmg *= 1.0 + f_crit_chance * max(0.0, f_crit_mult - 1.0)
+            elif f_crit_procced:
+                dmg *= max(1.0, f_crit_mult)
+                ability_logs.append(
+                    f"  ⚡ **Critical Hit!** {src.name} deals **{int(round(f_crit_mult * 100))}% damage** "
+                    f"and ignores **{int(round(f_crit_def_ignore * 100))}% Defense**!"
+                )
         if draciel_bridge:
             dmg = draciel_bridge.runtime.outgoing(tag, move, dmg)
         if fire_controls and dmg > 0:

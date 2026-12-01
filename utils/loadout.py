@@ -140,6 +140,73 @@ async def avatar_bonuses(user_id: int):
             return None
 
 
+def mastery_multiplier(profile: Optional[dict], blade_name: Optional[str]) -> float:
+    """Combat stat multiplier from Blade Mastery on an already-loaded profile."""
+    if not blade_name or not isinstance(profile, dict):
+        return 1.0
+    try:
+        from cogs.extras.mastery import MASTERY_BONUS_PER_LEVEL, level_from_xp
+        entry = (profile.get("mastery") or {}).get(blade_name) or {}
+        return 1.0 + level_from_xp(entry.get("xp", 0)) * MASTERY_BONUS_PER_LEVEL
+    except Exception:                                    # noqa: BLE001
+        return 1.0
+
+
+def assemble_blade_stats(
+    profile: dict,
+    blade: dict,
+    *,
+    include_parts: bool = True,
+    av=None,
+) -> tuple[dict, dict[str, dict], int, dict[str, float], dict[str, int]]:
+    """Shared sync level + part + optional avatar stat assembly for cards and sessions."""
+    from copy import deepcopy
+    from utils.spin_mode import resolve as _resolve_spin
+
+    resolved = _resolve_spin(profile, blade)
+    raw_base = dict(resolved.get("stats") or {})
+    base = dict(raw_base)
+    level = int(resolved.get("level", 1) or 1)
+    if include_parts:
+        level, base = bey_level_and_stats(profile, resolved)
+
+    parts = part_bonuses(profile, resolved) if include_parts else {}
+    stats: dict[str, float] = {}
+    breakdown: dict[str, dict] = {}
+    methods = {"attack": "apply_attack_bonus", "defense": "apply_defence_bonus",
+               "stamina": "apply_stamina_bonus"}
+    for stat in set(base) | set(parts):
+        b = float(base.get(stat, 0) or 0)
+        raw = float(raw_base.get(stat, b) or 0)
+        p = float(parts.get(stat, 0) or 0)
+        subtotal = b + p
+
+        a = 0.0
+        if av is not None and stat in _AVATAR_STAT_MAP:
+            flat_key, pct_key = _AVATAR_STAT_MAP[stat]
+            flat = float(getattr(av, flat_key, 0.0) or 0.0)
+            pct = float(getattr(av, pct_key, 0.0) or 0.0)
+            a = flat + subtotal * pct
+            if stat in methods:
+                a = getattr(av, methods[stat])(subtotal) - subtotal
+
+        total = subtotal + a
+        stats[stat] = round(total)
+        breakdown[stat] = {"base": round(raw), "level": round(b - raw),
+                           "parts": round(p), "avatar": round(a),
+                           "total": round(total)}
+
+    out = deepcopy(resolved)
+    if include_parts and "main_frame" in resolved:
+        from utils.bey_components import assemble
+        assembled, _ = assemble(profile, resolved)
+        out["component_snapshot"] = assembled["component_snapshot"]
+    out["stats"] = stats
+    out["level"] = level
+    breakdown["_level"] = level
+    return out, breakdown, level, base, parts
+
+
 async def effective_blade(user_id: int, profile: Optional[dict] = None,
                     blade: Optional[dict] = None,
                     include_parts: bool = True,
@@ -170,65 +237,10 @@ async def effective_blade(user_id: int, profile: Optional[dict] = None,
     if not blade:
         return {}, {}, (await avatar_bonuses(user_id)) if include_avatar else None
 
-    # Which way a dual-spin blade is mounted, BEFORE anything reads its stats.
-    # Master Diabolos has a different statline, type and Special per mode, so
-    # resolving it later would level and equip the wrong configuration.
-    from utils.spin_mode import resolve as _resolve_spin
-    blade = _resolve_spin(profile, blade)
-
-    raw_base = dict(blade.get("stats") or {})
-    base = dict(raw_base)
-    level = 1
-    if include_parts:
-        # Levels apply to owned beys, not to boss copies — a copy is a fixed
-        # roll and levelling it would let a farmed copy overtake the boss it
-        # came from. `include_parts` is already False for copies, so it doubles
-        # as "is this a normal, ownable bey".
-        level, base = bey_level_and_stats(profile, blade)
-
-    parts = part_bonuses(profile, blade) if include_parts else {}
     av = (await avatar_bonuses(user_id)) if include_avatar else None
-
-    stats: dict[str, float] = {}
-    breakdown: dict[str, dict] = {}
-    for stat in set(base) | set(parts):
-        # `b` is the LEVELLED base; `raw` is the blade's printed stat. Keeping
-        # both means a caller can tell what levelling contributed — the boss
-        # fight needs exactly that to turn hp growth into a bigger HP pool.
-        b = float(base.get(stat, 0) or 0)
-        raw = float(raw_base.get(stat, b) or 0)
-        p = float(parts.get(stat, 0) or 0)
-        subtotal = b + p
-
-        a = 0.0
-        if av is not None and stat in _AVATAR_STAT_MAP:
-            methods = {"attack": "apply_attack_bonus", "defense": "apply_defence_bonus",
-                       "stamina": "apply_stamina_bonus"}
-            flat_key, pct_key = _AVATAR_STAT_MAP[stat]
-            flat = float(getattr(av, flat_key, 0.0) or 0.0)
-            pct = float(getattr(av, pct_key, 0.0) or 0.0)
-            # Percent applies to base+parts, so an avatar that reads "+10%
-            # attack" is worth more on a better-equipped blade — which is what
-            # a percentage is supposed to mean.
-            a = flat + subtotal * pct
-            if stat in methods:
-                a = getattr(av, methods[stat])(subtotal) - subtotal
-
-        total = subtotal + a
-        stats[stat] = round(total)
-        breakdown[stat] = {"base": round(raw), "level": round(b - raw),
-                           "parts": round(p), "avatar": round(a),
-                           "total": round(total)}
-
-    from copy import deepcopy
-    out = deepcopy(blade)
-    if include_parts and "main_frame" in blade:
-        from utils.bey_components import assemble
-        assembled, _ = assemble(profile, blade)
-        out["component_snapshot"] = assembled["component_snapshot"]
-    out["stats"] = stats
-    out["level"] = level
-    breakdown["_level"] = level
+    out, breakdown, _lvl, _base, _parts = assemble_blade_stats(
+        profile, blade, include_parts=include_parts, av=av
+    )
     return out, breakdown, av
 
 

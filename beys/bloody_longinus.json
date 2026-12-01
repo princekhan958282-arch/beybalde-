@@ -198,6 +198,21 @@
           }
         ],
         "_name": "Dragon Scream"
+      },
+      {
+        "when": "passive",
+        "do": [
+          {
+            "op": "critical_hit",
+            "chance": 0.05,
+            "dmg_mult": 1.5,
+            "def_ignore": 0.6,
+            "moves": [
+              "special"
+            ]
+          }
+        ],
+        "_name": "Dragon Scream (Critical Hit)"
       }
     ]
   },
@@ -397,6 +412,21 @@
             }
           ],
           "_name": "Dragon Scream"
+        },
+        {
+          "when": "passive",
+          "do": [
+            {
+              "op": "critical_hit",
+              "chance": 0.05,
+              "dmg_mult": 1.5,
+              "def_ignore": 0.6,
+              "moves": [
+                "special"
+              ]
+            }
+          ],
+          "_name": "Dragon Scream (Critical Hit)"
         }
       ]
     }

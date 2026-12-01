@@ -603,6 +603,10 @@ class BossFight:
             fighter.special_outgoing_amp = kit.boss_special_amp * (1 + kit.boss_damage_amp)
             fighter.outgoing_flat = kit.flat_damage
             fighter.reflected_flat = kit.reflect
+            fighter.crit_chance = kit.crit_chance
+            fighter.crit_mult = getattr(kit, "crit_mult", 1.50)
+            fighter.crit_def_ignore = getattr(kit, "crit_def_ignore", 0.0)
+            fighter.passive_pierce = kit.ignore_def
             fighter.ability_blade = self.blades.get(uid, {})
             fighter.gimmick_rules = [
                 {**rule, '_name': ability.get('name', fighter.name)}

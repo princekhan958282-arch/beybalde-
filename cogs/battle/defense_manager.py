@@ -195,18 +195,21 @@ class DefenseManager:
             base_def = ostats.get("defense", 50)
             ostats["defense"] = base_def + def_buf
 
-        # 3. Shatter-stack defense reduction (Dynamite Belial)
-        for _mab in ab_eng._get_abilities(mblade):
-            if _mab.get("trigger") == "on_attack_or_special":
-                shatter_red = ab_eng.get_shatter_defense_reduction(mkey, _mab)  # mkey = attacker who built shatter stacks
-                if shatter_red:
-                    ostats = dict(ostats)
-                    ostats["defense"] = max(0, ostats.get("defense", 50) - shatter_red)
-                    logs.append(
-                        f"  🪨 **Shatter** — {oblade['name']} defense reduced by "
-                        f"**{shatter_red}** from accumulated Shatter stacks!"
-                    )
-                break   # only one shatter ability per blade
+        # 3. Shatter-stack defense reduction (multi-passive via GeneticEngine)
+        genetic = getattr(ab_eng, "genetic", None)
+        shatter_abs = genetic.shatter_abilities(mkey, mblade) if genetic is not None else [
+            _mab for _mab in ab_eng._get_abilities(mblade, mkey)
+            if _mab.get("trigger") == "on_attack_or_special"
+        ]
+        for _mab in shatter_abs:
+            shatter_red = ab_eng.get_shatter_defense_reduction(mkey, _mab)  # mkey = attacker who built shatter stacks
+            if shatter_red:
+                ostats = dict(ostats)
+                ostats["defense"] = max(0, ostats.get("defense", 50) - shatter_red)
+                logs.append(
+                    f"  🪨 **Shatter** — {oblade['name']} defense reduced by "
+                    f"**{shatter_red}** from accumulated Shatter stacks!"
+                )
 
         return ostats, logs
 

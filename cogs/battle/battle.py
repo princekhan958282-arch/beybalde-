@@ -28,6 +28,7 @@ The cog is responsible only for:
   5. Exposing ;forfeit and ;battlestats
 """
 
+import inspect
 from typing import Literal, Optional
 
 import discord
@@ -327,10 +328,11 @@ class BattleCog(commands.Cog, name="Battle"):
         if copy_obj:
             import copy
             return copy.deepcopy(blade_raw), scoped, copy_obj
-        blade = _apply_parts(blade_raw, scoped)
         if bey_level is not None:
             from utils.spin_mode import resolve
             blade = resolve(scoped, blade_raw)
+        else:
+            blade = _apply_parts(blade_raw, scoped)
         return blade, scoped, None
 
     @commands.command(
@@ -410,26 +412,35 @@ class BattleCog(commands.Cog, name="Battle"):
                 "⚠️ One of you entered another active battle before this challenge was accepted."
             )
 
-        reloaded = await self._load_validated_1v1_decks(ctx, opponent, bey_level)
-        if reloaded is None:
-            return
-        c_profile, c_slots, o_profile, o_slots = reloaded
-
         self.pending_picks.add(ctx.author.id)
         self.pending_picks.add(opponent.id)
         try:
+            reloaded = await self._load_validated_1v1_decks(ctx, opponent, bey_level)
+            if reloaded is None:
+                return
+            c_profile, c_slots, o_profile, o_slots = reloaded
+
+            av_map: dict[int, object] = {}
+            if avatars:
+                try:
+                    from cogs.avatar import avatar_engine as _AE, NULL_BONUSES
+                    av_map[ctx.author.id] = await _AE.get_battle_bonuses(ctx.author.id, slot=0) or NULL_BONUSES
+                    av_map[opponent.id] = await _AE.get_battle_bonuses(opponent.id, slot=0) or NULL_BONUSES
+                except Exception:
+                    pass
+
             pick_view = BlindDeckPickView(
                 [(ctx.author, c_slots), (opponent, o_slots)],
                 profiles={ctx.author.id: c_profile, opponent.id: o_profile},
                 bey_level=bey_level,
+                avatar_bonuses=av_map or None,
             )
             pick_msg = await ctx.send(embed=pick_view.build_embed(), view=pick_view)
             pick_view.message = pick_msg
             await pick_view.wait()
 
-            is_real_pick = isinstance(BlindDeckPickView, type) and isinstance(pick_view, BlindDeckPickView)
             if not pick_view.is_ready:
-                if is_real_pick:
+                if inspect.iscoroutinefunction(getattr(pick_view, "mark_timed_out", None)):
                     await pick_view.mark_timed_out()
                 else:
                     try:
@@ -438,7 +449,7 @@ class BattleCog(commands.Cog, name="Battle"):
                         pass
                 return
 
-            if is_real_pick:
+            if inspect.iscoroutinefunction(getattr(pick_view, "mark_revealed", None)):
                 await pick_view.mark_revealed()
             else:
                 try:
@@ -464,6 +475,7 @@ class BattleCog(commands.Cog, name="Battle"):
                 opponent, o_profile, o_entry,
                 ranked=ranked,
                 bey_level=bey_level,
+                avatar_bonuses=av_map or None,
             )
             await ctx.send(embed=vs_embed)
 
@@ -587,6 +599,13 @@ class BattleCog(commands.Cog, name="Battle"):
             return
         await msg.edit(view=None)
 
+        if self._any_player_busy(ctx.author, opponent):
+            return await ctx.send(
+                "⚠️ One of you entered another active battle before this challenge was accepted."
+            )
+
+        self.pending_picks.add(ctx.author.id)
+        self.pending_picks.add(opponent.id)
         try:
             await self._run_rival_match(
                 ctx, opponent, team1, team2,
@@ -598,6 +617,8 @@ class BattleCog(commands.Cog, name="Battle"):
             traceback.print_exc()
             await ctx.send("⚠️ An error occurred during the Rival battle. The match has been ended.")
         finally:
+            self.pending_picks.discard(ctx.author.id)
+            self.pending_picks.discard(opponent.id)
             self.active_battles.pop(ctx.author.id, None)
             self.active_battles.pop(opponent.id, None)
 
