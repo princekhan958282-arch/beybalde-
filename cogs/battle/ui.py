@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from typing import Optional
+import math
+from typing import Any, Optional
 
 import discord
 from discord import ui
@@ -32,13 +33,15 @@ def resolve_slot_display(
     slot_entry: dict,
     *,
     bey_level: Optional[int] = None,
+    avatar_bonuses: Any = None,
 ) -> dict:
-    """Resolve display metadata and combat stats for one Deck slot."""
+    """Resolve display metadata and battle-accurate stats for one Deck slot."""
+    from .type_gimmicks import passive_stat_multiplier
     from utils import bey_levels as BL
     from utils.bey_deck import scoped_profile_for_slot
     from utils.database import get_beyblade
-    from utils.hp_system import blade_hp_stat, max_hp_for_blade
-    from utils.loadout import bey_level_and_stats, part_bonuses
+    from utils.hp_system import max_hp_for_blade
+    from utils.loadout import assemble_blade_stats, mastery_multiplier
     from utils.spin_mode import resolve as resolve_spin
 
     name = str(slot_entry.get("name") or "?")
@@ -79,44 +82,52 @@ def resolve_slot_display(
         else (profile if isinstance(profile, dict) else {})
     )
 
-    if not is_copy:
-        blade = resolve_spin(calc_prof, blade)
-        if bey_level is not None:
-            bkey = str(blade.get("name") or name)
-            calc_prof.setdefault("bey_progress", {}).setdefault(bkey, {})["xp"] = BL.xp_for_level(bey_level)
-        lvl, norm_stats = bey_level_and_stats(calc_prof, blade)
-        pdeltas = part_bonuses(calc_prof, blade)
-    else:
-        lvl = int(blade.get("level", 1) or 1)
-        norm_stats = dict(blade.get("stats") or {})
-        pdeltas = {}
+    if not is_copy and bey_level is not None:
+        resolved_spin = resolve_spin(calc_prof, blade)
+        bkey = str(resolved_spin.get("name") or name)
+        calc_prof.setdefault("bey_progress", {}).setdefault(bkey, {})["xp"] = BL.xp_for_level(bey_level)
 
-    stats = norm_stats or dict(blade.get("stats") or {})
-    merged_stats = dict(stats)
-    for key in ("attack", "defense", "stamina", "special", "hp"):
-        if key in stats or key in pdeltas:
-            merged_stats[key] = max(0, int(round(float(stats.get(key, 0) or 0) + float(pdeltas.get(key, 0) or 0))))
+    eff, _bd, lvl, base, pdeltas = assemble_blade_stats(
+        calc_prof, blade, include_parts=not is_copy, av=None
+    )
 
-    eff = dict(blade, stats=merged_stats, level=lvl)
-    hp_stat = blade_hp_stat(dict(blade, stats=stats, level=lvl)) + int(pdeltas.get("hp", 0) or 0)
-    max_hp = max_hp_for_blade(dict(eff, stats={**merged_stats, "hp": hp_stat}))
+    # Mirror BattleSession starting HP and stats: HP pool -> avatar HP -> type passive HP;
+    # ATK/DEF/STA -> mastery -> avatar -> type passive.
+    hp_pool = max_hp_for_blade(eff)
+    av = avatar_bonuses
+    if av is not None and getattr(av, "has_any_bonus", False):
+        hp_pool = int(av.apply_hp_bonus(hp_pool))
+    btype = eff.get("type") or blade.get("type")
+    max_hp = max(1, math.floor(hp_pool * passive_stat_multiplier(btype, "hp")))
+
+    stat_mult = 1.0 if bey_level is not None else mastery_multiplier(profile, eff.get("name") or name)
+    methods = {"attack": "apply_attack_bonus", "defense": "apply_defence_bonus",
+               "stamina": "apply_stamina_bonus"}
+    combat_stats: dict[str, int] = {}
+    for stat in ("attack", "defense", "stamina"):
+        raw = (float(base.get(stat, 0) or 0) + float(pdeltas.get(stat, 0) or 0)) * stat_mult
+        if av is not None and getattr(av, "has_any_bonus", False):
+            val = max(0, int(getattr(av, methods[stat])(raw)))
+        else:
+            val = max(0, int(raw))
+        combat_stats[stat] = max(0, int(round(val * passive_stat_multiplier(btype, stat))))
 
     parts: list[str] = []
     if kind == "instance":
         parts = [str(p) for p in (calc_prof.get("equipped_parts") or []) if isinstance(p, str) and p]
 
     return {
-        "name": str(blade.get("name") or name),
+        "name": str(eff.get("name") or blade.get("name") or name),
         "kind": kind,
         "rarity": str(eff.get("rarity") or blade.get("rarity") or "Common"),
-        "type": str(eff.get("type") or blade.get("type") or "Balance").title(),
+        "type": str(btype or "Balance").title(),
         "spin": str(eff.get("spin_direction") or eff.get("spin") or blade.get("spin_direction") or blade.get("spin") or "").upper(),
         "level": int(lvl or 1),
         "max_hp": int(max_hp),
-        "atk": max(0, int(merged_stats.get("attack", 0) or 0)),
-        "def_": max(0, int(merged_stats.get("defense", 0) or 0)),
-        "sta": max(0, int(merged_stats.get("stamina", 0) or 0)),
-        "spc": max(0, int(merged_stats.get("special", 0) or 0)),
+        "atk": combat_stats["attack"],
+        "def_": combat_stats["defense"],
+        "sta": combat_stats["stamina"],
+        "spc": max(0, int((eff.get("stats") or {}).get("special", 0) or 0)),
         "parts": parts,
         "copy_grade": (copy_obj or {}).get("grade"),
         "copy_id": (copy_obj or {}).get("id") or (slot_entry.get("id") if is_copy else None),
@@ -167,10 +178,12 @@ def build_vs_reveal_embed(
     *,
     ranked: bool = False,
     bey_level: Optional[int] = None,
+    avatar_bonuses: Optional[dict[int, Any]] = None,
 ) -> discord.Embed:
     """Render the public simultaneous VS reveal embed before the 1v1 battle starts."""
-    info1 = resolve_slot_display(profile1, entry1, bey_level=bey_level)
-    info2 = resolve_slot_display(profile2, entry2, bey_level=bey_level)
+    av_map = avatar_bonuses or {}
+    info1 = resolve_slot_display(profile1, entry1, bey_level=bey_level, avatar_bonuses=av_map.get(p1.id))
+    info2 = resolve_slot_display(profile2, entry2, bey_level=bey_level, avatar_bonuses=av_map.get(p2.id))
 
     r1 = RARITY_EMOJIS.get(info1["rarity"], "")
     r2 = RARITY_EMOJIS.get(info2["rarity"], "")
@@ -337,6 +350,7 @@ class BlindDeckPickView(ui.View):
         *,
         profiles: Optional[dict[int, dict]] = None,
         bey_level: Optional[int] = None,
+        avatar_bonuses: Optional[dict[int, Any]] = None,
         timeout: float = BLIND_PICK_TIMEOUT,
     ) -> None:
         super().__init__(timeout=timeout)
@@ -350,6 +364,7 @@ class BlindDeckPickView(ui.View):
             m.id: dict(slots) for m, slots in self._players_and_slots
         }
         self.profiles: dict[int, dict] = dict(profiles or {})
+        self.avatar_bonuses: dict[int, Any] = dict(avatar_bonuses or {})
         self.bey_level: Optional[int] = bey_level
         self.picks: dict[int, int] = {}
         self.timed_out: bool = False
@@ -368,9 +383,12 @@ class BlindDeckPickView(ui.View):
 
     def _slot_previews_for(self, user_id: int) -> list[tuple[int, dict, dict]]:
         profile = self.profiles.get(user_id)
+        av = self.avatar_bonuses.get(user_id)
         out: list[tuple[int, dict, dict]] = []
         for slot_idx, entry in self.slots_by_user.get(user_id, []):
-            info = resolve_slot_display(profile, entry, bey_level=self.bey_level)
+            info = resolve_slot_display(
+                profile, entry, bey_level=self.bey_level, avatar_bonuses=av
+            )
             out.append((slot_idx, entry, info))
         return out
 

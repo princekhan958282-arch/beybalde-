@@ -907,6 +907,143 @@ class DeckAsyncIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(lock_view.is_finished())
         self.assertTrue(lock_view._timeout_edited)
 
+    async def test_1v1_race_guard_ring_parts_stat_parity_and_listbattles(self):
+        from cogs.admin.actions import ActionCtx, _battlereset, _listbattles
+        from cogs.battle.ui import resolve_slot_display
+
+        copy_nem = BC_BOSS.roll_copy(BI_BOSS.REGISTRY["nemesis"], rng=random.Random(41))
+        self._seed_player(
+            50,
+            ["Dranzer", "Spriggan Requiem", "Brave Valkyrie"],
+            custom=_make_custom("Custom Bolt"),
+            boss_copies=[copy_nem],
+        )
+        self._seed_player(51, ["Draciel F", "Dead Phoenix", "Vanish Fafnir"])
+        self._seed_player(52, ["Brave Valkyrie", "Vanish Fafnir", "Bloody Longinus"])
+
+        await DB.mutate_user(50, lambda p: (
+            p.setdefault("parts", []).append("Omega Blaze Ring"),
+            p.setdefault("equipped_parts", []).append("Omega Blaze Ring"),
+            p.setdefault("mastery", {}).update({"Spriggan Requiem": {"xp": 1000}}),
+            BD.set_deck_slot(p, 1, bey_name="Spriggan Requiem"),
+            BD.set_deck_slot(p, 2, copy_id=copy_nem["id"]),
+        ))
+        await DB.mutate_user(51, lambda p: (
+            BD.set_deck_slot(p, 1, bey_name="Dead Phoenix"),
+            BD.set_deck_slot(p, 2, bey_name="Vanish Fafnir"),
+        ))
+        await DB.mutate_user(52, lambda p: (
+            BD.set_deck_slot(p, 1, bey_name="Vanish Fafnir"),
+            BD.set_deck_slot(p, 2, bey_name="Bloody Longinus"),
+        ))
+
+        m50, m51, m52 = _member(50, "Alice"), _member(51, "Bob"), _member(52, "Charlie")
+
+        # 1) Ring accessory preservation & resolve_slot_display parity vs BattleSession
+        p50 = await DB.get_user(50)
+        for slot_idx, entry in BD.filled_deck_slots(p50):
+            info = resolve_slot_display(p50, entry)
+            blade, scoped, _ = BattleCog._resolve_slot_fighter(p50, entry, None)
+            if entry["kind"] == "instance":
+                self.assertIn("Omega Blaze Ring", scoped["equipped_parts"])
+                self.assertIn("Omega Blaze Ring", info["parts"])
+            sess = await BattleSession.create(
+                bot=SimpleNamespace(dispatch=lambda *a, **k: None),
+                channel=MagicMock(guild=None, send=AsyncMock()),
+                p1=m50,
+                p2=m51,
+                blade1=blade,
+                blade2=copy.deepcopy(blade),
+                avatars_enabled=False,
+                profiles={str(m50.id): scoped, str(m51.id): scoped},
+            )
+            self.assertEqual(info["max_hp"], sess.max_hp_per_player[str(m50.id)], msg=entry["name"])
+            self.assertEqual(info["atk"], round(sess.battle_stats[str(m50.id)]["attack"]), msg=entry["name"])
+            self.assertEqual(info["def_"], round(sess.battle_stats[str(m50.id)]["defense"]), msg=entry["name"])
+            self.assertEqual(info["sta"], round(sess.battle_stats[str(m50.id)]["stamina"]), msg=entry["name"])
+            self.assertEqual(info["spc"], sess.special_stats[str(m50.id)], msg=entry["name"])
+
+        # 2) Concurrent post-accept race: two open ChallengeViews accept back-to-back across await get_user
+        cog = BattleCog(SimpleNamespace(dispatch=lambda *a, **k: None))
+        real_get_user = DB.get_user
+        ab_loading = asyncio.Event()
+        release_ab = asyncio.Event()
+        both_accepted = asyncio.Event()
+        async def paused_get_user(uid: int):
+            if both_accepted.is_set() and not ab_loading.is_set():
+                ab_loading.set()
+                await release_ab.wait()
+            return await real_get_user(uid)
+
+        async def fast_blind_pick(view_obj: BlindDeckPickView):
+            view_obj.select_slot(m50.id, 0)
+            view_obj.select_slot(m51.id, 0)
+
+        async def fake_send(*args, **kwargs):
+            vw = kwargs.get("view")
+            msg = MagicMock(edit=AsyncMock())
+            if isinstance(vw, BlindDeckPickView):
+                vw.wait = lambda: fast_blind_pick(vw)
+            return msg
+
+        ab_in_wait = asyncio.Event()
+        ac_in_wait = asyncio.Event()
+
+        async def wait_ab():
+            ab_in_wait.set()
+            await both_accepted.wait()
+
+        async def wait_ac():
+            ac_in_wait.set()
+            await ab_loading.wait()
+
+        chall_ab = MagicMock(accepted=True, wait=AsyncMock(side_effect=wait_ab))
+        chall_ac = MagicMock(accepted=True, wait=AsyncMock(side_effect=wait_ac))
+        ctx_ab = SimpleNamespace(author=m50, channel=MagicMock(guild=None, send=AsyncMock()), send=AsyncMock(side_effect=fake_send))
+        ctx_ac = SimpleNamespace(author=m50, channel=MagicMock(guild=None, send=AsyncMock()), send=AsyncMock(side_effect=fake_send))
+
+        sess_mock = MagicMock(run=AsyncMock())
+        with (
+            patch("cogs.battle.battle.ChallengeView", side_effect=[chall_ab, chall_ac]),
+            patch("cogs.battle.battle.get_user", side_effect=paused_get_user),
+            patch.object(BattleSession, "create", new=AsyncMock(return_value=sess_mock)) as mock_create,
+            patch("cogs.battle.battle._resolve_dual_special", new=AsyncMock()),
+        ):
+            task_ab = asyncio.create_task(cog.battle.callback(cog, ctx_ab, m51))
+            task_ac = asyncio.create_task(cog.battle.callback(cog, ctx_ac, m52))
+            await asyncio.gather(ab_in_wait.wait(), ac_in_wait.wait())
+            both_accepted.set()
+            await ab_loading.wait()
+            await asyncio.sleep(0)
+            release_ab.set()
+            await asyncio.gather(task_ab, task_ac)
+
+        self.assertEqual(mock_create.await_count, 1)
+        self.assertIn("entered another active battle", ctx_ac.send.call_args.args[0])
+        self.assertFalse(cog.pending_picks)
+
+        # 3) rivalbattle rejects accept if player is already in pending_picks + listbattles shows pending_picks
+        cog.pending_picks.add(m50.id)
+        bot_stub = SimpleNamespace(get_cog=lambda name: cog if name == "Battle" else None)
+        lst = await _listbattles(ActionCtx(bot=bot_stub, invoker=m50, invoker_id=m50.id))
+        self.assertTrue(lst.ok and lst.embed is not None)
+        self.assertIn(str(m50.id), lst.embed.description)
+
+        async def occupy_before_3v3_accept():
+            cog.pending_picks.add(m50.id)
+
+        cog.pending_picks.discard(m50.id)
+        chall_3v3 = MagicMock(accepted=True, wait=AsyncMock(side_effect=occupy_before_3v3_accept))
+        ctx_3v3 = SimpleNamespace(author=m50, channel=MagicMock(guild=None), send=AsyncMock(return_value=MagicMock(edit=AsyncMock())))
+        with (
+            patch("cogs.battle.battle.ChallengeView", return_value=chall_3v3),
+            patch.object(cog, "_run_rival_match", new=AsyncMock()) as mock_rival,
+        ):
+            await cog.rivalbattle.callback(cog, ctx_3v3, m51)
+        mock_rival.assert_not_awaited()
+        self.assertIn("another active battle", ctx_3v3.send.call_args.args[0])
+        await _battlereset(ActionCtx(bot=bot_stub, invoker=m50, invoker_id=m50.id))
+
 
 async def BattleCOG_resolve(profile: dict, slot_entry: dict) -> dict:
     blade, _, _ = BattleCog._resolve_slot_fighter(profile, slot_entry, None)
