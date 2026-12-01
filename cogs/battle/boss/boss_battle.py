@@ -1018,7 +1018,7 @@ class BossView(discord.ui.View):
             btn = discord.ui.Button(
                 label=label, emoji=emoji, style=style,
                 row=0 if i < 3 else 1,
-                disabled=f.finished or not f.foe.can(move),
+                disabled=f.finished or not f.foe.can(move, check_stamina=False),
             )
             btn.callback = self._make_cb(move)
             self.add_item(btn)
@@ -1103,9 +1103,9 @@ class BossView(discord.ui.View):
                 return await interaction.response.defer()
             if self.busy:
                 return await interaction.response.defer()
-            if not f.foe.can(move):
+            if not f.foe.can(move, check_stamina=False):
                 return await interaction.response.send_message(
-                    "Not enough stamina for that.", ephemeral=True)
+                    "That move isn't available right now.", ephemeral=True)
 
             self.busy = True
             try:

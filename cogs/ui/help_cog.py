@@ -187,7 +187,7 @@ COMMAND_DATA = {
     ],
     "battle": [
         ("/battle player [bey_level] [avatars] [format]", "Challenge 1v1 or 3v3 Burst Rival, with optional fixed levels & avatars"),
-        (";battle @user",   "Challenge another blader to a 1v1 match (blind-pick 1 of your 3 Deck Beys before launch)"),
+        (";battle @user",   "Challenge another blader to a 1v1 match (blind-pick 1 of your equipped Deck Beys before launch)"),
         (";rivalbattle @user", "Challenge to a 3-on-3 Burst Rival match using Slots 1 → 2 → 3 (;rival, ;3v3)"),
         (";deck [@user]",   "Manage your 3-Beyblade Rival Deck (set Slot 1/2/3, swap, clear; alias: ;rivaldeck)"),
         (";battlestats",    "View your full battle history & win/loss record"),
@@ -270,7 +270,7 @@ COMMAND_DATA = {
         (";start",                      "🌟 REQUIRED — pick your free starter Beyblade before anything else works"),
         (";whatnext",                   "The short version of what to do in this bot"),
         (";profile",                    "Your player card — level, record, rank"),
-        (";deck [@user]",               "🛡️ Equip 3 unique Beys for 1v1 blind picks & 3-on-3 Rival battles"),
+        (";deck [@user]",               "🛡️ Equip up to 3 unique Beys for 1v1 blind picks & 3-on-3 Rival battles"),
         (";inventory",                  "Everything you own"),
         (";list",                       "📖 Browse every blade — rarity dropdown, ✅ marks yours"),
         (";list <rarity>",              "Jump to a tier, e.g. `;list mythic`"),
