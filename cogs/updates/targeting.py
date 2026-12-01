@@ -13,9 +13,12 @@ from a name to the right query, and one filter applied on top of all of them.
 
 from __future__ import annotations
 
+import logging
 import time
 
 from . import store as S
+
+log = logging.getLogger("beyblade_bot.updates.targeting")
 
 ALL = "all"
 ACTIVE = "active"
@@ -161,3 +164,19 @@ def reachable(bot, ids) -> set:
             seen.add(m.id)
     want = {int(u) for u in ids}
     return want & seen
+
+
+async def ensure_guild_members(bot, audience: dict) -> None:
+    """Chunk target guild if needed so guild.members includes offline members."""
+    if bot is None or (audience or {}).get("kind") != SERVER:
+        return
+    try:
+        gid = int((audience or {}).get("guild_id") or 0)
+    except (TypeError, ValueError):
+        return
+    guild = bot.get_guild(gid)
+    if guild is not None and not getattr(guild, "chunked", True) and hasattr(guild, "chunk"):
+        try:
+            await guild.chunk()
+        except Exception as exc:                         # noqa: BLE001
+            log.warning("[updates] could not chunk guild %s: %s", gid, exc)

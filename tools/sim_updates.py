@@ -831,6 +831,27 @@ async def suite() -> None:
           any("1" in (f.value or "") and "Verify" in (f.value or "") for f in t_embed.fields),
           [(f.name, f.value) for f in t_embed.fields])
 
+    # ── 16. modal limits and reachable-first ordering ───────────────────────
+    print("\n── 16. modal limits & reachable-first DM ordering ──────────────")
+    modal = UP.ComposeModal(None)
+    check("ComposeModal title and all TextInput labels obey Discord caps",
+          len(modal.title) <= 45
+          and len(modal.children) <= 5
+          and all(1 <= len(c.label) <= 45 for c in modal.children),
+          [(c.label, len(c.label)) for c in modal.children])
+
+    seed(9201, blades=1)
+    seed(9202, blades=1)
+    reach_client = FakeClient(guilds=[FakeGuild(88, [9202])])
+    ordered_upd = SV.create(
+        event="UPDATE_RELEASED", title="Order", body="b",
+        audience={"kind": T.USERS, "ids": [9201, 9202], "skip_no_beys": False},
+    )
+    SV.queue(reach_client, ordered_upd["update_id"])
+    claimed_first = S.claim(ordered_upd["update_id"], 1)
+    check("reachable guild members are claimed ahead of unreachable DB users",
+          claimed_first == ["9202"], claimed_first)
+
 
 if __name__ == "__main__":
     sys.exit(main())

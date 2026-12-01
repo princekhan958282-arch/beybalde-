@@ -48,7 +48,7 @@ EVENTS = ("UPDATE_RELEASED", "EVENT_STARTED", "BALANCE_CHANGE",
 def clean_image_url(url: Optional[str]) -> Optional[str]:
     """Return a valid http(s) URL or None so invalid strings cannot fail DM embeds."""
     raw = str(url or "").strip()
-    if not raw:
+    if not raw or len(raw) > 2048 or any(ch.isspace() for ch in raw):
         return None
     parsed = urllib.parse.urlparse(raw)
     if parsed.scheme in ("http", "https") and parsed.netloc:
@@ -115,6 +115,8 @@ def queue(bot, update_id: str) -> dict:
     upd = S.get_update(update_id)
     if not upd:
         raise LookupError(f"no such update: {update_id}")
+    if upd.get("state") == CANCELLED:
+        raise ValueError("Cannot send a cancelled update — create a new draft.")
     aud = dict(upd.get("audience") or {})
     b_mode = aud.get("broadcast_mode", "dms")
 
@@ -125,15 +127,22 @@ def queue(bot, update_id: str) -> dict:
         from . import worker as W
         W.broadcast_guilds(bot, update_id)
 
-    # 2. DMs enqueue
+    # 2. DMs enqueue — deliver to reachable guild-cached players first so
+    # unreachable DB rows cannot stall real players behind rate limits.
     added, targeted_len, dropped, total_before = 0, 0, 0, 0
     if b_mode in ("dms", "both"):
         res = T.resolve(bot, aud)
-        added = S.enqueue(update_id, res["ids"])
-        targeted_len = len(res["ids"])
+        ids = res["ids"]
+        reach = T.reachable(bot, ids)
+        if reach:
+            ids = [u for u in ids if u in reach] + [u for u in ids if u not in reach]
+        added = S.enqueue(update_id, ids)
+        targeted_len = len(ids)
         dropped = res["dropped_no_beys"]
         total_before = res["total_before"]
-        S.set_update_state(update_id, QUEUED)
+        counts = S.counts(update_id) if ids else {}
+        has_pending = any(counts.get(st, 0) > 0 for st in ("PENDING", "RETRY", "SENDING"))
+        S.set_update_state(update_id, QUEUED if has_pending else DONE)
     else:
         # Guilds only: update is considered active
         S.set_update_state(update_id, DONE)

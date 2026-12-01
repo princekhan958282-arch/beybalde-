@@ -409,3 +409,292 @@ async def test_claim_reward_blocks_draft_and_grants_xp_level(monkeypatch, temp_d
     assert prof["xp"] == 5000
     assert prof["level"] > 0
     assert "Reward Claimed" in it2.response.sent[0]
+
+
+@pytest.mark.asyncio
+async def test_compose_modal_discord_limits_and_error_recovery(monkeypatch, temp_db):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    import discord
+    from utils import database as DB
+    from cogs.admin import actions as A
+    from cogs.updates import cog as UC
+    from cogs.updates import update_panel as UP
+
+    monkeypatch.setattr(DB, "USER_STORE", temp_db)
+
+    # Every modal in the /update flow must obey Discord's strict component limits
+    draft = SV.create(event="UPDATE_RELEASED", title="T", body="B", state=SV.DRAFT)
+    for modal in (
+        UP.ComposeModal(None),
+        UP.EditDraftModal(draft["update_id"], upd=draft),
+        UP.SectionsModal(draft["update_id"], upd=draft),
+    ):
+        assert 1 <= len(modal.title) <= 45
+        assert 1 <= len(modal.children) <= 5
+        for child in modal.children:
+            assert 1 <= len(child.label) <= 45, f"label too long: {child.label!r}"
+            if child.placeholder:
+                assert len(child.placeholder) <= 100
+            if child.max_length:
+                assert child.max_length <= 4000
+                if child.default:
+                    assert len(child.default) <= child.max_length
+
+    # Selecting "create" sends ComposeModal directly without deferring first
+    owner = SimpleNamespace(id=A.MASTER_ID)
+    actions = UC.UpdateActions(SimpleNamespace(bot=None))
+    actions._values = ["create"]
+
+    sent_modals = []
+
+    class _Resp:
+        def __init__(self, fail_modal=False):
+            self.done = False
+            self.fail_modal = fail_modal
+            self.deferred = False
+            self.sent = []
+
+        def is_done(self):
+            return self.done
+
+        async def defer(self, **kw):
+            self.deferred = True
+            self.done = True
+
+        async def send_modal(self, modal):
+            if self.fail_modal:
+                raise discord.HTTPException(
+                    SimpleNamespace(status=400, reason="Bad Request"), "bad modal"
+                )
+            sent_modals.append(modal)
+            self.done = True
+
+        async def send_message(self, content, ephemeral=False):
+            self.sent.append((content, ephemeral))
+            self.done = True
+
+    it_ok = SimpleNamespace(user=owner, response=_Resp(), followup=SimpleNamespace(send=AsyncMock()))
+    await actions.callback(it_ok)
+    assert not it_ok.response.deferred
+    assert len(sent_modals) == 1 and isinstance(sent_modals[0], UP.ComposeModal)
+
+    # If send_modal fails, UpdateActions must still answer the interaction ephemerally
+    it_fail = SimpleNamespace(user=owner, response=_Resp(fail_modal=True), followup=SimpleNamespace(send=AsyncMock()))
+    await actions.callback(it_fail)
+    assert it_fail.response.sent and it_fail.response.sent[0][1] is True
+
+    # ComposeModal.on_submit defers with thinking=True and creates a draft
+    modal = sent_modals[0]
+    modal.title_in._value = "v1.6.1 Hotfix"
+    modal.body_in._value = "## ✨ Features\n- Fixed /update modal"
+    modal.image_in._value = ""
+    modal.reward_in._value = "250 coins"
+    submit_followups = []
+
+    class _Followup:
+        async def send(self, *args, **kwargs):
+            submit_followups.append((args, kwargs))
+
+    it_sub = SimpleNamespace(user=owner, response=_Resp(), followup=_Followup())
+    await modal.on_submit(it_sub)
+    assert it_sub.response.deferred is True
+    assert len(submit_followups) == 1
+    assert submit_followups[0][1]["ephemeral"] is True
+    assert isinstance(submit_followups[0][1]["view"], UP.ComposeView)
+
+
+@pytest.mark.asyncio
+async def test_worker_rate_limit_bot_and_batch_isolation(monkeypatch, temp_db):
+    import asyncio
+    from types import SimpleNamespace
+    import discord
+    from utils import database as DB
+    from cogs.updates import worker as W
+
+    monkeypatch.setattr(DB, "USER_STORE", temp_db)
+
+    temp_db.put_one("1001", {"user_id": "1001", "inventory": ["Valkyrie"]})
+    temp_db.put_one("1002", {"user_id": "1002", "inventory": ["Valkyrie"]})
+    temp_db.put_one("1003", {"user_id": "1003", "inventory": ["Valkyrie"]})
+    temp_db.put_one("1004", {"user_id": "1004", "inventory": ["Valkyrie"]})
+
+    upd = SV.create(
+        event="UPDATE_RELEASED", title="DM Resilience", body="Testing",
+        audience={"kind": "users", "ids": [1001, 1002, 1003, 1004], "skip_no_beys": False},
+    )
+    uid = upd["update_id"]
+    S.enqueue(uid, ["not_an_int", 1001, 1002, 1003, 1004])
+
+    delivered = []
+    slept = []
+
+    async def fake_sleep(sec, *a, **kw):
+        slept.append(sec)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+    class _Bot:
+        guilds = []
+
+        def get_user(self, user_id):
+            if user_id == 1001:
+                return SimpleNamespace(id=1001, bot=True)
+            if user_id == 1004:
+                async def _ok_send(**kw):
+                    delivered.append(user_id)
+                return SimpleNamespace(id=1004, bot=False, send=_ok_send)
+            return None
+
+        async def fetch_user(self, user_id):
+            if user_id == 1002:
+                raise discord.RateLimited(1.5)
+            if user_id == 1003:
+                raise RuntimeError("transient network drop")
+            if user_id == 999999:
+                raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "unknown")
+            raise AssertionError(f"unexpected fetch_user({user_id})")
+
+    wk = W.DeliveryWorker(_Bot())
+    res = await wk.run_batch(uid)
+
+    # Bad id and bot account must be BLOCKED; RateLimited and RuntimeError must be RETRY;
+    # and user 1004 in the same batch must still be delivered without getting stranded.
+    assert res["claimed"] == 5
+    assert delivered == [1004]
+    assert 1.5 in slept
+    counts = S.counts(uid)
+    assert counts.get("SENDING", 0) == 0
+    assert counts.get("SENT", 0) == 1
+    assert counts.get("BLOCKED", 0) == 2
+    assert counts.get("RETRY", 0) == 2
+    # Preference check must not create phantom profile rows for unknown IDs
+    state_unknown, note_unknown = await wk._send_one(upd, "999999")
+    assert state_unknown == W.BLOCKED and "no such user" in note_unknown
+    assert temp_db.has("999999") is False
+    # Cancelled updates cannot be re-queued
+    SV.cancel(uid)
+    with pytest.raises(ValueError):
+        SV.queue(_Bot(), uid)
+
+
+@pytest.mark.asyncio
+async def test_edit_and_sections_modals_empty_queue_and_chunk_fallback(monkeypatch, temp_db):
+    import asyncio
+    from types import SimpleNamespace
+    import discord
+    from utils import database as DB
+    from cogs.admin import actions as A
+    from cogs.updates import targeting as T
+    from cogs.updates import update_panel as UP
+
+    monkeypatch.setattr(DB, "USER_STORE", temp_db)
+
+    owner = SimpleNamespace(id=A.MASTER_ID)
+    draft = SV.create(
+        event="UPDATE_RELEASED", title="Original", body="Intro",
+        audience={"kind": T.ALL, "skip_no_beys": True}, state=SV.DRAFT,
+    )
+    did = draft["update_id"]
+
+    class _ModalResp:
+        def __init__(self):
+            self.deferred = False
+            self.sent = []
+
+        def is_done(self):
+            return self.deferred or bool(self.sent)
+
+        async def defer(self, **kw):
+            self.deferred = True
+
+        async def send_message(self, content, ephemeral=False):
+            self.sent.append((content, ephemeral))
+
+    class _Followup:
+        def __init__(self):
+            self.sent = []
+
+        async def send(self, *args, **kwargs):
+            self.sent.append((args, kwargs))
+
+    edits = []
+
+    def _make_inter():
+        async def edit_original_response(**kw):
+            edits.append(kw)
+        return SimpleNamespace(
+            user=owner,
+            response=_ModalResp(),
+            followup=_Followup(),
+            edit_original_response=edit_original_response,
+        )
+
+    # EditDraftModal updates draft via defer() + edit_original_response()
+    em = UP.EditDraftModal(did, upd=draft)
+    em.title_in._value = "Updated Title"
+    em.body_in._value = "Updated Body"
+    em.image_in._value = "https://example.com/banner.png"
+    em.reward_in._value = "100 coins"
+    it_edit = _make_inter()
+    await em.on_submit(it_edit)
+    assert it_edit.response.deferred is True
+    assert len(edits) == 1 and "Updated Title" in edits[0]["embed"].title
+
+    # SectionsModal updates sections via defer() + edit_original_response()
+    sm = UP.SectionsModal(did, upd=S.get_update(did))
+    sm.features_in._value = "- Faster DMs"
+    sm.balance_in._value = ""
+    sm.fixes_in._value = "- Fixed modal label"
+    it_sec = _make_inter()
+    await sm.on_submit(it_sec)
+    assert it_sec.response.deferred is True
+    assert len(edits) == 2 and "Features" in S.get_update(did)["body"]
+
+    # Missing draft returns an ephemeral followup instead of crashing
+    em_gone = UP.EditDraftModal("upd_missing", upd={})
+    em_gone.image_in._value = ""
+    it_gone = _make_inter()
+    await em_gone.on_submit(it_gone)
+    assert it_gone.followup.sent and "no longer exists" in it_gone.followup.sent[0][0][0]
+
+    # ensure_guild_members must swallow chunk errors instead of failing Preview/Send
+    async def _fail_chunk():
+        raise discord.ClientException("members intent disabled")
+
+    bad_guild = SimpleNamespace(chunked=False, chunk=_fail_chunk)
+    await T.ensure_guild_members(
+        SimpleNamespace(get_guild=lambda _gid: bad_guild),
+        {"kind": T.SERVER, "guild_id": 42},
+    )
+
+    # Empty DM audience transitions to DONE (not stuck in QUEUED), and threaded SendButton
+    # safely schedules guild broadcasts on the running event loop.
+    empty_dm = SV.create(
+        event="UPDATE_RELEASED", title="No Recipients", body="Empty",
+        audience={"kind": T.USERS, "ids": [], "skip_no_beys": False},
+        broadcast_mode="dms",
+    )
+    res_empty = SV.queue(None, empty_dm["update_id"])
+    assert res_empty["queued"] == 0
+    assert S.get_update(empty_dm["update_id"])["state"] == SV.DONE
+
+    # Threaded SendButton with broadcast_mode='both' schedules broadcast_guilds cleanly
+    temp_db.put_one("8881", {"user_id": "8881", "inventory": ["Valkyrie"]})
+    both_upd = SV.create(
+        event="UPDATE_RELEASED", title="Both", body="Body",
+        audience={"kind": T.USERS, "ids": [8881], "skip_no_beys": False},
+        broadcast_mode="both",
+    )
+    bot_with_loop = SimpleNamespace(
+        guilds=[],
+        loop=asyncio.get_running_loop(),
+        get_guild=lambda _g: None,
+    )
+    cog_obj = SimpleNamespace(bot=bot_with_loop, wake=lambda: None)
+    send_btn = UP.SendButton(both_upd["update_id"], cog_obj)
+    it_send = _make_inter()
+    await send_btn.callback(it_send)
+    await asyncio.sleep(0)
+    assert it_send.followup.sent and "queued" in it_send.followup.sent[0][0][0].lower()
+    assert S.get_update(both_upd["update_id"])["state"] == SV.QUEUED

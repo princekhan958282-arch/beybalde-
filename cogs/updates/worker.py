@@ -371,10 +371,11 @@ class UpdateRatingButton(discord.ui.DynamicItem[discord.ui.Button],
             ephemeral=True)
 
 
-def update_view(user_id: Optional[int], update_id: str, is_dm: bool = True) -> discord.ui.View:
+def update_view(user_id: Optional[int], update_id: str, is_dm: bool = True,
+                *, upd: Optional[dict] = None) -> discord.ui.View:
     view = discord.ui.View(timeout=None)
-    upd = S.get_update(update_id) or {}
-    reward = (upd.get("audience") or {}).get("reward")
+    row_data = upd if upd is not None else (S.get_update(update_id) or {})
+    reward = (row_data.get("audience") or {}).get("reward")
     if is_dm:
         view.add_item(UpdateVerifyButton(update_id, row=0))
         if reward:
@@ -393,8 +394,9 @@ def update_view(user_id: Optional[int], update_id: str, is_dm: bool = True) -> d
     return view
 
 
-def update_dm_view(user_id: int, update_id: str) -> discord.ui.View:
-    return update_view(user_id, update_id, is_dm=True)
+def update_dm_view(user_id: int, update_id: str,
+                   *, upd: Optional[dict] = None) -> discord.ui.View:
+    return update_view(user_id, update_id, is_dm=True, upd=upd)
 
 
 _BG_TASKS: set[asyncio.Task] = set()
@@ -406,7 +408,7 @@ async def broadcast_guilds_async(bot, update_id: str) -> dict:
     if not upd:
         return {"sent": 0, "failed": 0, "total": 0}
     embed = build_embed(upd)
-    view = update_view(None, update_id, is_dm=False)
+    view = update_view(None, update_id, is_dm=False, upd=upd)
     sent, failed = 0, 0
     for guild in getattr(bot, "guilds", []):
         cid = get_announce_channel(guild.id)
@@ -440,10 +442,20 @@ async def broadcast_guilds_async(bot, update_id: str) -> dict:
 
 
 def broadcast_guilds(bot, update_id: str) -> None:
-    try:
+    def _schedule() -> None:
         task = asyncio.create_task(broadcast_guilds_async(bot, update_id))
         _BG_TASKS.add(task)
         task.add_done_callback(_BG_TASKS.discard)
+
+    try:
+        asyncio.get_running_loop()
+        _schedule()
+    except RuntimeError:
+        loop = getattr(bot, "loop", None)
+        if loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(_schedule)
+        else:
+            log.exception("[updates] could not schedule guild broadcast for %s", update_id)
     except Exception:
         log.exception("[updates] could not schedule guild broadcast for %s", update_id)
 
@@ -462,17 +474,26 @@ class DeliveryWorker:
     def wake(self) -> None:
         self._wake.set()
 
+    async def _sleep_rate_limit(self, exc: BaseException, where: str) -> tuple[str, str]:
+        wait = min(BACKOFF_CAP, float(getattr(exc, "retry_after", 5.0) or 5.0))
+        log.warning("[updates] %s rate limited, sleeping %.1fs", where, wait)
+        await asyncio.sleep(wait)
+        return RETRY, "rate limited"
+
     # ── One delivery ─────────────────────────────────────────────────────────
     async def _send_one(self, upd: dict, user_id: str) -> tuple[str, str]:
         """`(state, note)` for one player. Never raises."""
-        uid = int(user_id)
-
-        # The preference check happens HERE, at delivery, not at enqueue.
-        # A player who opts out after a broadcast is queued should still stop
-        # receiving it — the queue can be minutes long.
         try:
-            from utils.database import get_user
-            ok, why = P.wants(await get_user(uid), event=upd.get("event"),
+            uid = int(user_id)
+        except (TypeError, ValueError):
+            return BLOCKED, "invalid user id"
+
+        # Read-only preference check: avoids _users_lock contention and never
+        # creates phantom profiles for unknown IDs.
+        try:
+            from utils import database as DB
+            profile = await asyncio.to_thread(DB.USER_STORE.get_one, str(uid))
+            ok, why = P.wants(profile or {}, event=upd.get("event"),
                               priority=upd.get("priority"))
             if not ok:
                 return BLOCKED, why
@@ -483,12 +504,21 @@ class DeliveryWorker:
             user = self.bot.get_user(uid) or await self.bot.fetch_user(uid)
         except discord.NotFound:
             return BLOCKED, "no such user"
+        except discord.RateLimited as exc:
+            return await self._sleep_rate_limit(exc, "fetch_user")
         except discord.HTTPException as exc:
+            if getattr(exc, "status", None) == 429:
+                return await self._sleep_rate_limit(exc, "fetch_user")
             return RETRY, f"fetch failed: {exc}"
+        except Exception as exc:                         # noqa: BLE001
+            return RETRY, f"fetch error: {type(exc).__name__}: {exc}"
+
+        if getattr(user, "bot", False):
+            return BLOCKED, "bot account"
 
         try:
             await user.send(embed=build_embed(upd),
-                            view=update_dm_view(uid, upd["update_id"]))
+                            view=update_dm_view(uid, upd["update_id"], upd=upd))
             return SENT, ""
         except discord.Forbidden:
             # DMs closed, or no shared server. Terminal: retrying cannot
@@ -496,13 +526,11 @@ class DeliveryWorker:
             return BLOCKED, "DMs closed"
         except discord.NotFound:
             return BLOCKED, "no such user"
+        except discord.RateLimited as exc:
+            return await self._sleep_rate_limit(exc, "user.send")
         except discord.HTTPException as exc:
             if getattr(exc, "status", None) == 429:
-                wait = min(BACKOFF_CAP,
-                           float(getattr(exc, "retry_after", 5.0) or 5.0))
-                log.warning("[updates] rate limited, sleeping %.1fs", wait)
-                await asyncio.sleep(wait)
-                return RETRY, "rate limited"
+                return await self._sleep_rate_limit(exc, "user.send")
             return RETRY, f"http {getattr(exc, 'status', '?')}"
         except Exception as exc:                         # noqa: BLE001
             return RETRY, f"{type(exc).__name__}: {exc}"
@@ -522,7 +550,12 @@ class DeliveryWorker:
 
         tally = {SENT: 0, BLOCKED: 0, RETRY: 0, FAILED: 0}
         for user_id in claimed:
-            state, note = await self._send_one(upd, user_id)
+            try:
+                state, note = await self._send_one(upd, user_id)
+            except Exception as exc:                     # noqa: BLE001
+                log.exception("[updates] unexpected failure sending %s to %s",
+                              update_id, user_id)
+                state, note = RETRY, f"{type(exc).__name__}: {exc}"
             if state == RETRY:
                 # Exhausted retries stop being retries. Without this a player
                 # the bot can never reach would be tried forever.
@@ -546,12 +579,13 @@ class DeliveryWorker:
             done = {}
             try:
                 for update_id in S.pending_updates():
-                    upd = S.get_update(update_id) or {}
+                    upd = S.get_update(update_id)
+                    if not upd or upd.get("state") == SV.CANCELLED:
+                        S.drop_pending(update_id)
+                        continue
                     sched = upd.get("scheduled_at")
                     if sched and float(sched) > time.time():
                         continue          # not yet — the whole scheduler
-                    if upd.get("state") == SV.CANCELLED:
-                        continue
                     self.current = update_id
                     res = await self.run_batch(update_id)
                     done[update_id] = res
