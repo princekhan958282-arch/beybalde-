@@ -36,6 +36,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -60,6 +61,7 @@ def _ensure_console_logging() -> None:
     log.addHandler(handler)
     log.setLevel(logging.INFO)
     log.propagate = False
+
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REQUIREMENTS = os.path.join(_ROOT, "requirements.txt")
@@ -146,31 +148,93 @@ def _satisfied(name: str, op: str, want: str) -> bool:
     return _as_tuple(have) >= _as_tuple(want)
 
 
+def _get_disk_tmp_dir() -> str | None:
+    """Create a temporary directory on the persistent container disk.
+
+    Pterodactyl Docker containers often mount /tmp in a tiny RAM-backed tmpfs,
+    causing [Errno 28] No space left on device when pip unpacks large wheels
+    like playwright or pillow. Pointing TMPDIR to the container's 4GiB disk
+    avoids filling /tmp.
+    """
+    candidate_roots = [_ROOT, os.path.expanduser("~")]
+    for base in candidate_roots:
+        if os.path.isdir(base) and os.access(base, os.W_OK):
+            tmp_path = os.path.join(base, ".pip_tmp")
+            try:
+                os.makedirs(tmp_path, exist_ok=True)
+                return tmp_path
+            except OSError:
+                continue
+    return None
+
+
 def _pip_install(specs: list[str]) -> bool:
-    cmd = [sys.executable, "-m", "pip", "install", "--upgrade",
-           "--disable-pip-version-check", "--no-input", *specs]
-    # Panels often run as a non-root user without a writable site-packages;
-    # --user is the difference between working and a permissions wall.
-    if not os.access(os.path.dirname(os.__file__) + "/site-packages", os.W_OK):
-        cmd.insert(4, "--user")
-    log.info("[bootstrap] installing: %s", " ".join(specs))
+    # Use a disk-backed temp dir and --no-cache-dir so we don't exhaust /tmp
+    tmp_dir = _get_disk_tmp_dir()
+    pip_env = os.environ.copy()
+    if tmp_dir:
+        pip_env["TMPDIR"] = tmp_dir
+        pip_env["TEMP"] = tmp_dir
+        pip_env["TMP"] = tmp_dir
+
+    use_user = not os.access(os.path.dirname(os.__file__) + "/site-packages", os.W_OK)
+
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
-                              timeout=PIP_TIMEOUT)
-    except FileNotFoundError:
-        log.error("[bootstrap] pip is not available in this container.")
-        return False
-    except subprocess.TimeoutExpired:
-        log.error("[bootstrap] pip timed out after %ss.", PIP_TIMEOUT)
-        return False
-    if proc.returncode != 0:
-        tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-4:]
-        log.error("[bootstrap] pip failed (exit %s):", proc.returncode)
-        for line in tail:
-            log.error("[bootstrap]   %s", line)
-        return False
-    log.info("[bootstrap] install finished.")
-    return True
+        # Install packages one by one so temporary unpacked wheels don't pile up
+        # simultaneously on disk.
+        for spec in specs:
+            cmd = [
+                sys.executable, "-m", "pip", "install",
+                "--upgrade",
+                "--no-cache-dir",
+                "--disable-pip-version-check",
+                "--no-input",
+            ]
+            if use_user:
+                cmd.append("--user")
+            cmd.append(spec)
+
+            log.info("[bootstrap] installing: %s", spec)
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=PIP_TIMEOUT,
+                    env=pip_env,
+                )
+            except FileNotFoundError:
+                log.error("[bootstrap] pip is not available in this container.")
+                return False
+            except subprocess.TimeoutExpired:
+                log.error("[bootstrap] pip timed out while installing %s after %ss.", spec, PIP_TIMEOUT)
+                return False
+
+            if proc.returncode != 0:
+                tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-4:]
+                log.error("[bootstrap] pip failed on %s (exit %s):", spec, proc.returncode)
+                for line in tail:
+                    log.error("[bootstrap]   %s", line)
+                return False
+
+            # Clean temp folder between packages to keep disk usage minimal
+            if tmp_dir and os.path.exists(tmp_dir):
+                for entry in os.listdir(tmp_dir):
+                    entry_path = os.path.join(tmp_dir, entry)
+                    try:
+                        if os.path.isdir(entry_path):
+                            shutil.rmtree(entry_path, ignore_errors=True)
+                        else:
+                            os.remove(entry_path)
+                    except OSError:
+                        pass
+
+        log.info("[bootstrap] install finished.")
+        return True
+    finally:
+        # Always remove the temporary build folder when finished
+        if tmp_dir and os.path.exists(tmp_dir):
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def missing() -> list[str]:
@@ -207,13 +271,13 @@ def ensure() -> None:
         log.error("[bootstrap] still missing after one install attempt: %s",
                   ", ".join(needed))
         log.error("[bootstrap] run this once by hand, then restart:")
-        log.error("[bootstrap]   %s -m pip install -U %s",
+        log.error("[bootstrap]   TMPDIR=/home/container/.pip_tmp %s -m pip install --no-cache-dir -U %s",
                   sys.executable, " ".join(f'"{s}"' for s in needed))
         return
 
     if not _pip_install(needed):
         log.error("[bootstrap] automatic install failed. Run by hand:")
-        log.error("[bootstrap]   %s -m pip install -U %s",
+        log.error("[bootstrap]   TMPDIR=/home/container/.pip_tmp %s -m pip install --no-cache-dir -U %s",
                   sys.executable, " ".join(f'"{s}"' for s in needed))
         return
 
