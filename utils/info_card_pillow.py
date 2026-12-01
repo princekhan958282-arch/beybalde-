@@ -210,6 +210,8 @@ def _render(blade: dict, parts: dict) -> io.BytesIO:
     _badges = []
     if blade.get("tournament_exclusive"):
         _badges.append("🏆 TOURNAMENT EXCLUSIVE")
+    if blade.get("event_exclusive"):
+        _badges.append("🎉 EVENT EXCLUSIVE")
     if blade.get("booster_exclusive"):
         _badges.append("📦 BOOSTER EXCLUSIVE")
     if is_limited(blade):

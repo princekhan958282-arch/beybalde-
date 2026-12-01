@@ -30,20 +30,80 @@
   },
   "ability": {
     "name": "Infinity Attack",
-    "trigger": "passive",
-    "description": "Attack Mode. The Infinity Ring charges every 2 turns, amplifying damage by 30% per charge. Switching into this form converts 50% of the shed Defense into Attack.",
+    "trigger": "turn_start",
+    "description": "Attack Mode. The Infinity Ring charges every 2 turns, amplifying damage by 30% per charge until the end of battle. Switching into this form converts 50% of the shed Defense into Attack.",
     "ring_charge_interval": 2,
     "ring_charge_dmg_amp": 0.3,
-    "switch_conversion_atk_pct": 0.5
+    "switch_conversion_atk_pct": 0.5,
+    "rules": [
+      {
+        "when": "turn_start",
+        "if": [
+          {
+            "cond": "round_multiple_of",
+            "value": 2
+          }
+        ],
+        "do": [
+          {
+            "op": "dmg_amp",
+            "value": 0.3
+          },
+          {
+            "op": "gain_counter",
+            "name": "infinity_ring_charge",
+            "amount": 1,
+            "max": 99,
+            "label": "Infinity Charge",
+            "emoji": "⚔️"
+          },
+          {
+            "op": "log",
+            "text": "⚔️ **Infinity Attack** — Infinity Ring charges! +30% damage stack gained until end of battle!"
+          }
+        ],
+        "_name": "Infinity Attack"
+      }
+    ]
   },
   "abilities": [
     {
       "name": "Infinity Attack",
-      "trigger": "passive",
-      "description": "Attack Mode. The Infinity Ring charges every 2 turns, amplifying damage by 30% per charge. Switching into this form converts 50% of the shed Defense into Attack.",
+      "trigger": "turn_start",
+      "description": "Attack Mode. The Infinity Ring charges every 2 turns, amplifying damage by 30% per charge until the end of battle. Switching into this form converts 50% of the shed Defense into Attack.",
       "ring_charge_interval": 2,
       "ring_charge_dmg_amp": 0.3,
-      "switch_conversion_atk_pct": 0.5
+      "switch_conversion_atk_pct": 0.5,
+      "rules": [
+        {
+          "when": "turn_start",
+          "if": [
+            {
+              "cond": "round_multiple_of",
+              "value": 2
+            }
+          ],
+          "do": [
+            {
+              "op": "dmg_amp",
+              "value": 0.3
+            },
+            {
+              "op": "gain_counter",
+              "name": "infinity_ring_charge",
+              "amount": 1,
+              "max": 99,
+              "label": "Infinity Charge",
+              "emoji": "⚔️"
+            },
+            {
+              "op": "log",
+              "text": "⚔️ **Infinity Attack** — Infinity Ring charges! +30% damage stack gained until end of battle!"
+            }
+          ],
+          "_name": "Infinity Attack"
+        }
+      ]
     },
     {
       "name": "Infinity Defense",

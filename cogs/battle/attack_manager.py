@@ -125,11 +125,14 @@ class AttackManager:
         )
 
     def _roll_crit_specs(
-        self, specs: list[dict], *, per_hit_flag: bool = False
+        self, specs: list[dict], *, per_hit_flag: bool = False, defender_key: str = ""
     ) -> tuple[float, float, bool] | None:
         best: tuple[float, float, bool] | None = None
         for spec in specs:
-            if self._roll_critical_hit(float(spec.get("chance", CRITICAL_HIT_CHANCE))):
+            if self._roll_critical_hit(
+                float(spec.get("chance", CRITICAL_HIT_CHANCE)),
+                defender_key=defender_key,
+            ):
                 cand = (
                     float(spec.get("dmg_mult", CRITICAL_HIT_DAMAGE_MULT)),
                     float(spec.get("def_ignore", CRITICAL_HIT_DEF_IGNORE)),
@@ -150,8 +153,11 @@ class AttackManager:
         out["defense"] = max(1.0, def_before * (1.0 - def_ignore))
         return out
 
-    def _roll_critical_hit(self, chance: float = CRITICAL_HIT_CHANCE) -> bool:
+    def _roll_critical_hit(self, chance: float = CRITICAL_HIT_CHANCE, *, defender_key: str = "") -> bool:
         """Roll the Critical Hit chance for eligible Beyblade moves."""
+        ab_eng = getattr(self.session, "ability", None)
+        if ab_eng is not None and hasattr(ab_eng, "incoming_crit_chance_reduction") and defender_key:
+            chance = max(0.0, float(chance) - ab_eng.incoming_crit_chance_reduction(defender_key))
         engine = getattr(self.session, "type_gimmicks", None)
         rng_fn = getattr(engine, "rng", None) if engine is not None else None
         if not callable(rng_fn):
@@ -188,6 +194,9 @@ class AttackManager:
             dmg_mult, def_ignore = float(crit_spec[0]), float(crit_spec[1])
         else:
             dmg_mult, def_ignore = CRITICAL_HIT_DAMAGE_MULT, CRITICAL_HIT_DEF_IGNORE
+        ab_eng = getattr(self.session, "ability", None)
+        if ab_eng is not None and hasattr(ab_eng, "mitigate_crit_multiplier"):
+            dmg_mult = ab_eng.mitigate_crit_multiplier(okey, dmg_mult)
         dmg_dealt *= dmg_mult
         self.session.ability.last_hit_was_crit = True
         if log_hit and dmg_dealt > 0:
@@ -313,8 +322,8 @@ class AttackManager:
                 or getattr(self.session.ability, "attack_guaranteed_crit", {}).get(mkey, False)
             )
             if not has_crit_strike:
-                base_crit = self._roll_crit_specs(move_crit_specs, per_hit_flag=False)
-                hit0_crit = base_crit or self._roll_crit_specs(per_hit_crit_specs, per_hit_flag=True)
+                base_crit = self._roll_crit_specs(move_crit_specs, per_hit_flag=False, defender_key=okey)
+                hit0_crit = base_crit or self._roll_crit_specs(per_hit_crit_specs, per_hit_flag=True, defender_key=okey)
             if hit0_crit is not None:
                 self._active_crit_hits[mkey] = hit0_crit
                 ostats = self._apply_def_ignore_to_ostats(okey, ostats, hit0_crit[1])
@@ -501,7 +510,7 @@ class AttackManager:
                 scale = float(hit_scales[hit_n]) if hit_n < len(hit_scales) else 0.85
                 sub_crit = base_crit
                 if sub_crit is None and per_hit_crit_specs and not has_crit_strike:
-                    sub_crit = self._roll_crit_specs(per_hit_crit_specs, per_hit_flag=True)
+                    sub_crit = self._roll_crit_specs(per_hit_crit_specs, per_hit_flag=True, defender_key=okey)
 
                 if sub_crit is not None and sub_crit is not base_crit:
                     adj_ostats = self._apply_def_ignore_to_ostats(okey, pre_crit_ostats, sub_crit[1])
@@ -1158,7 +1167,7 @@ class AttackManager:
             else ([], [])
         )
         sp_base_crit = (
-            self._roll_crit_specs(sp_move_crit_specs, per_hit_flag=False)
+            self._roll_crit_specs(sp_move_crit_specs, per_hit_flag=False, defender_key=okey)
             if sp_move_crit_specs
             else None
         )
@@ -1166,7 +1175,7 @@ class AttackManager:
             if sp_base_crit is not None:
                 self._active_crit_hits[mkey] = sp_base_crit
             elif sp_per_hit_crit_specs and not _has_special_crit:
-                sub_sp_crit = self._roll_crit_specs(sp_per_hit_crit_specs, per_hit_flag=True)
+                sub_sp_crit = self._roll_crit_specs(sp_per_hit_crit_specs, per_hit_flag=True, defender_key=okey)
                 if sub_sp_crit is not None:
                     self._active_crit_hits[mkey] = sub_sp_crit
                 else:
@@ -1184,11 +1193,15 @@ class AttackManager:
             if has_chain_crit:
                 if not chain_crit_active:
                     crit_chance = max(0.25, getattr(ab_eng, "crit_chance_bonus", {}).get(mkey, 0.0))
+                    if hasattr(ab_eng, "incoming_crit_chance_reduction"):
+                        crit_chance = max(0.0, crit_chance - ab_eng.incoming_crit_chance_reduction(okey))
                     if random.random() < crit_chance:
                         chain_crit_active = True
                         logs.append(f"  💥 **CHAIN CRIT ACTIVATED!** — Hit {hit_n + 1} scores a Critical Hit! All subsequent strikes locked to Critical Hits!")
                 if chain_crit_active:
                     crit_mult = getattr(ab_eng, "crit_damage_mult", {}).get(mkey, 1.5)
+                    if hasattr(ab_eng, "mitigate_crit_multiplier"):
+                        crit_mult = ab_eng.mitigate_crit_multiplier(okey, crit_mult)
                     hit_base = math.ceil(hit_base * crit_mult)
             if (_sm_block.get('non_damage') and hit_n >= _authored
                     and hit_base <= 0):

@@ -1,0 +1,345 @@
+{
+  "id": "BB173",
+  "name": "Diablo Fusion",
+  "aliases": [
+    "diablo_fusion",
+    "Diablo fusion",
+    "Awakened Diablo",
+    "awakened_diablo"
+  ],
+  "rarity": "Mythic",
+  "type": "Balance",
+  "spin_direction": "Left",
+  "burst_height": "Mid",
+  "generation": "Burst",
+  "can_spawn": false,
+  "spawn_enabled": false,
+  "event_exclusive": true,
+  "limited": true,
+  "booster_exclusive": false,
+  "tournament_exclusive": false,
+  "image_url": "https://cdn.discordapp.com/attachments/1510856884943454208/1577173595300561088/41227-clean_2.png?ex=6b0f98df&is=6b0e475f&hm=75b646bfd3c342c9f0b5b7ca678dafefff53a88655df83b8b709a83940a43312&",
+  "awakened_image_url": "https://cdn.discordapp.com/attachments/1510856884943454208/1577173613264764938/file_00000000022482119f9ff18165a8939f.png?ex=6b0f98e3&is=6b0e4763&hm=464e93e8ef2af6d133f69d5cb10d545782498dcb30226caaa5cf901af4aaeb2b&",
+  "assets": {
+    "base": {
+      "asset_name": "Diablo fusion",
+      "display_name": "Diablo Fusion",
+      "image_url": "https://cdn.discordapp.com/attachments/1510856884943454208/1577173595300561088/41227-clean_2.png?ex=6b0f98df&is=6b0e475f&hm=75b646bfd3c342c9f0b5b7ca678dafefff53a88655df83b8b709a83940a43312&"
+    },
+    "awakened": {
+      "asset_name": "Awakened Diablo",
+      "display_name": "Awakened Diablo",
+      "image_url": "https://cdn.discordapp.com/attachments/1510856884943454208/1577173613264764938/file_00000000022482119f9ff18165a8939f.png?ex=6b0f98e3&is=6b0e4763&hm=464e93e8ef2af6d133f69d5cb10d545782498dcb30226caaa5cf901af4aaeb2b&"
+    }
+  },
+  "description": "A Limited Event Mythic Balance-type Left-Spin Beyblade forged with a Primary Metallic Blade and Secondary Purple Crystal Sub-Blade. Below 40% HP, Cosmic Overdrive awakens it into Awakened Diablo for 6 turns.",
+  "stats": {
+    "hp": 135,
+    "attack": 127,
+    "defense": 104,
+    "stamina": 130,
+    "special": 180
+  },
+  "main_frame": {
+    "hp": 61,
+    "attack": 57,
+    "defense": 47,
+    "stamina": 58
+  },
+  "default_parts": {
+    "disk": "BB173_default_disk",
+    "driver": "BB173_default_driver"
+  },
+  "_registry_order": 174,
+  "component_migration": {
+    "strategy": "authorized_45_27_5_27_5",
+    "rounding": "largest_remainder_frame_disk_driver_tiebreak",
+    "version": 2
+  },
+  "special_move": {
+    "name": "Diablo Starfall",
+    "description": "Unleashes a 3-hit meteoric dragon dive using the twin aluminum locks and gold dragon jaws, dealing 60 damage + 4 Stability damage per hit (180 total damage + 12 Stability damage).",
+    "hits": 3,
+    "damage_per_hit": 60,
+    "total_damage": 180,
+    "stability_damage_per_hit": 4,
+    "flavour_texts": [
+      "☄️🐉 **Diablo Starfall** — twin aluminum locks and gold dragon jaws ignite in a meteoric dive!",
+      "💥 **Starfall Impact** — three consecutive cosmic strikes crush the opponent's stance!"
+    ]
+  },
+  "ability": {
+    "name": "Fang Barrage",
+    "trigger": "on_attack_hit",
+    "description": "Converts every standard attack into a 2-hit combo: Hit 1 deals standard ATK-based physical damage (+2% ATK), and Hit 2 (Purple Crystal Sub-Blade) deals 2 Stability damage (6 in Cosmic Overdrive) and restores +0.1 Stamina.",
+    "rules": [
+      {
+        "when": "on_attack_hit",
+        "if": [
+          {
+            "cond": "mode_is_not",
+            "value": "cosmic_overdrive"
+          }
+        ],
+        "do": [
+          {
+            "op": "bonus_damage_stat",
+            "stat": "attack",
+            "scale": 0.02,
+            "label": "Fang Barrage"
+          },
+          {
+            "op": "enemy_lose_stability",
+            "amount": 2,
+            "value": 2,
+            "label": "Fang Barrage"
+          },
+          {
+            "op": "gain_stamina",
+            "value": 0.1,
+            "label": "Fang Barrage"
+          },
+          {
+            "op": "log",
+            "text": "⚔️ **Fang Barrage** — 2-hit combo! Purple Crystal Sub-Blade deals 2 Stability damage and restores +0.1 Stamina!"
+          }
+        ],
+        "_name": "Fang Barrage"
+      },
+      {
+        "when": "on_attack_hit",
+        "if": [
+          {
+            "cond": "mode_is",
+            "value": "cosmic_overdrive"
+          }
+        ],
+        "do": [
+          {
+            "op": "bonus_damage_stat",
+            "stat": "attack",
+            "scale": 0.02,
+            "label": "Enhanced Fang Barrage"
+          },
+          {
+            "op": "enemy_lose_stability",
+            "amount": 6,
+            "value": 6,
+            "label": "Enhanced Fang Barrage"
+          },
+          {
+            "op": "gain_stamina",
+            "value": 0.1,
+            "label": "Enhanced Fang Barrage"
+          },
+          {
+            "op": "log",
+            "text": "🔥 **Enhanced Fang Barrage** — 2-hit combo! Purple Crystal Sub-Blade deals 6 Stability damage and restores +0.1 Stamina!"
+          }
+        ],
+        "_name": "Enhanced Fang Barrage"
+      }
+    ]
+  },
+  "abilities": [
+    {
+      "name": "Fang Barrage",
+      "trigger": "on_attack_hit",
+      "description": "Converts every standard attack into a 2-hit combo: Hit 1 deals standard ATK-based physical damage (+2% ATK), and Hit 2 (Purple Crystal Sub-Blade) deals 2 Stability damage (6 in Cosmic Overdrive) and restores +0.1 Stamina.",
+      "rules": [
+        {
+          "when": "on_attack_hit",
+          "if": [
+            {
+              "cond": "mode_is_not",
+              "value": "cosmic_overdrive"
+            }
+          ],
+          "do": [
+            {
+              "op": "bonus_damage_stat",
+              "stat": "attack",
+              "scale": 0.02,
+              "label": "Fang Barrage"
+            },
+            {
+              "op": "enemy_lose_stability",
+              "amount": 2,
+              "value": 2,
+              "label": "Fang Barrage"
+            },
+            {
+              "op": "gain_stamina",
+              "value": 0.1,
+              "label": "Fang Barrage"
+            },
+            {
+              "op": "log",
+              "text": "⚔️ **Fang Barrage** — 2-hit combo! Purple Crystal Sub-Blade deals 2 Stability damage and restores +0.1 Stamina!"
+            }
+          ],
+          "_name": "Fang Barrage"
+        },
+        {
+          "when": "on_attack_hit",
+          "if": [
+            {
+              "cond": "mode_is",
+              "value": "cosmic_overdrive"
+            }
+          ],
+          "do": [
+            {
+              "op": "bonus_damage_stat",
+              "stat": "attack",
+              "scale": 0.02,
+              "label": "Enhanced Fang Barrage"
+            },
+            {
+              "op": "enemy_lose_stability",
+              "amount": 6,
+              "value": 6,
+              "label": "Enhanced Fang Barrage"
+            },
+            {
+              "op": "gain_stamina",
+              "value": 0.1,
+              "label": "Enhanced Fang Barrage"
+            },
+            {
+              "op": "log",
+              "text": "🔥 **Enhanced Fang Barrage** — 2-hit combo! Purple Crystal Sub-Blade deals 6 Stability damage and restores +0.1 Stamina!"
+            }
+          ],
+          "_name": "Enhanced Fang Barrage"
+        }
+      ]
+    },
+    {
+      "name": "Cosmic Overdrive",
+      "trigger": "on_low_hp",
+      "description": "When HP drops below 40%, Diablo Fusion transforms into Awakened Diablo for 6 turns: Enhanced Fang Barrage deals 6 Stability damage, incoming direct damage is reduced by 46%, incoming Critical Hit bonus damage is reduced by 50%, enemy Critical Strike chance is reduced by 25%, and stamina consumption is multiplied by 1.2x.",
+      "rules": [
+        {
+          "when": "on_low_hp",
+          "if": [
+            {
+              "cond": "hp_below_pct",
+              "value": 0.4
+            }
+          ],
+          "once": "battle",
+          "do": [
+            {
+              "op": "evolve_form",
+              "name": "Awakened Diablo",
+              "asset_name": "Awakened Diablo",
+              "image_url": "https://cdn.discordapp.com/attachments/1510856884943454208/1577173613264764938/file_00000000022482119f9ff18165a8939f.png?ex=6b0f98e3&is=6b0e4763&hm=464e93e8ef2af6d133f69d5cb10d545782498dcb30226caaa5cf901af4aaeb2b&",
+              "is_awakened": true,
+              "quiet": true
+            },
+            {
+              "op": "stamina_cost_increase",
+              "value": 0.2,
+              "turns": 6,
+              "moves": [
+                "attack",
+                "defense",
+                "charge",
+                "special"
+              ],
+              "label": "Cosmic Overdrive"
+            },
+            {
+              "op": "set_mode",
+              "name": "cosmic_overdrive",
+              "turns": 6,
+              "revert_to": "",
+              "on_expire": [
+                {
+                  "op": "evolve_form",
+                  "name": "Diablo Fusion",
+                  "asset_name": "Diablo fusion",
+                  "image_url": "https://cdn.discordapp.com/attachments/1510856884943454208/1577173595300561088/41227-clean_2.png?ex=6b0f98df&is=6b0e475f&hm=75b646bfd3c342c9f0b5b7ca678dafefff53a88655df83b8b709a83940a43312&",
+                  "is_awakened": false,
+                  "quiet": true
+                },
+                {
+                  "op": "log",
+                  "text": "⏳ **Cosmic Overdrive** expires — Awakened Diablo reverts to **Diablo Fusion**!"
+                }
+              ]
+            },
+            {
+              "op": "log",
+              "text": "🔥 Diablo Fusion's Cosmic Overdrive activates! Transformed into Awakened Diablo for 6 turns!"
+            }
+          ],
+          "_name": "Cosmic Overdrive"
+        },
+        {
+          "when": "on_take_damage",
+          "if": [
+            {
+              "cond": "mode_is",
+              "value": "cosmic_overdrive"
+            }
+          ],
+          "do": [
+            {
+              "op": "reduce_damage_pct",
+              "value": 46,
+              "label": "Cosmic Overdrive"
+            }
+          ],
+          "_name": "Cosmic Overdrive — Direct Damage Reduction"
+        },
+        {
+          "when": "passive",
+          "if": [
+            {
+              "cond": "mode_is",
+              "value": "cosmic_overdrive"
+            }
+          ],
+          "do": [
+            {
+              "op": "reduce_enemy_crit_chance",
+              "value": 0.25
+            },
+            {
+              "op": "reduce_crit_damage_pct",
+              "value": 50
+            }
+          ],
+          "_name": "Cosmic Overdrive — Critical Mitigation"
+        }
+      ]
+    },
+    {
+      "name": "Diablo Starfall",
+      "trigger": "on_hit",
+      "description": "Each of Diablo Starfall's 3 hits deals 4 Stability damage to the opponent (12 total Stability damage).",
+      "rules": [
+        {
+          "when": "on_hit",
+          "if": [
+            {
+              "cond": "move_is",
+              "value": "special"
+            }
+          ],
+          "do": [
+            {
+              "op": "enemy_lose_stability",
+              "amount": 4,
+              "value": 4,
+              "label": "Diablo Starfall"
+            }
+          ],
+          "_name": "Diablo Starfall"
+        }
+      ]
+    }
+  ]
+}

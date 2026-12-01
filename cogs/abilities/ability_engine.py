@@ -229,6 +229,8 @@ class AbilityEngine:
         # [key, amount, rounds_left] for dmg_amp grants that expire. Swept by
         # tick_dmg_amps() at end of round.
         self.timed_dmg_amps: list[list] = []
+        # [key, pct, rounds_left, ab_name] for temporary stamina_cost_increase grants.
+        self.timed_stamina_cost_increases: list[list] = []
         # key -> rounds during which this attacker's hits cannot be dodged.
         # Ticked down alongside the other durations at end of round.
         self.undodgeable_turns: dict[str, int] = {}
@@ -317,6 +319,7 @@ class AbilityEngine:
             ("_compiled", dict),
             ("special_amp_stack", dict),
             ("timed_dmg_amps", list),
+            ("timed_stamina_cost_increases", list),
             ("undodgeable_turns", dict),
             ("ability_amp", dict),
             ("reflect_windows", dict),
@@ -1873,11 +1876,22 @@ class AbilityEngine:
                         pct = float(val)
                         pct = pct if pct <= 1 else pct / 100
                         pct = min(3.0, max(0.0, pct))
-                        sm.cost_increase[key] = max(
-                            sm.cost_increase.get(key, 0.0), pct)
-                        if pct > 0:
-                            logs.append(f"🩸 **{ab_name}** — attacks cost "
-                                        f"{int(pct * 100)}% more stamina!")
+                        turns = int(op.get("turns", 0) or 0)
+                        if turns > 0 and pct > 0:
+                            sm.cost_increase[key] = round(
+                                sm.cost_increase.get(key, 0.0) + pct, 4)
+                            self.timed_stamina_cost_increases.append(
+                                [key, pct, turns, ab_name])
+                            logs.append(
+                                f"🩸 **{ab_name}** — actions cost "
+                                f"+{int(round(pct * 100))}% stamina for {turns} turn(s)!"
+                            )
+                        else:
+                            sm.cost_increase[key] = max(
+                                sm.cost_increase.get(key, 0.0), pct)
+                            if pct > 0:
+                                logs.append(f"🩸 **{ab_name}** — attacks cost "
+                                            f"{int(pct * 100)}% more stamina!")
                 except Exception:
                     pass
             elif kind == "bonus_damage_stat":
@@ -2136,8 +2150,14 @@ class AbilityEngine:
                     new_img  = op.get("image_url")
                     if new_name:
                         bl["name"] = str(new_name)
+                        bl["active_display_name"] = str(new_name)
                     if new_img:
                         bl["image_url"] = str(new_img)
+                        bl["active_image_url"] = str(new_img)
+                    if "asset_name" in op:
+                        bl["active_asset_name"] = str(op["asset_name"])
+                    if "is_awakened" in op:
+                        bl["is_awakened"] = bool(op["is_awakened"])
                     if new_type:
                         bl["type"] = str(new_type)
                         gimmicks = getattr(self.session, "type_gimmicks", None)
@@ -2151,8 +2171,9 @@ class AbilityEngine:
                                 type_mods[key] = TypeModifiers(bl, stats=stats)
                         except Exception:                # noqa: BLE001
                             pass
-                    logs.append(f"🌌 **{ab_name}** — {bl.get('name', '?')} "
-                                f"awakens in a new form!")
+                    if not op.get("quiet"):
+                        logs.append(f"🌌 **{ab_name}** — {bl.get('name', '?')} "
+                                    f"awakens in a new form!")
             elif kind == "enter_eclipse_phase":
                 self.eclipse_phase[key] = True
                 logs.append(f"🌑 **{ab_name}** — Eclipse Thunderbird enters the Eclipse Phase! (+10% Attack, Ω Special unlocked!)")
@@ -2178,6 +2199,8 @@ class AbilityEngine:
                 )
             elif kind in ("critical_hit", "multi_hit_attack", "unleash_hound"):
                 self.genetic.execute(kind, op, ab_name, key, logs)
+            elif kind in ("reduce_enemy_crit_chance", "reduce_crit_damage_pct"):
+                pass  # Read dynamically via _passive_pct while the rule's conditions hold.
             elif kind == "queue_chain":
                 self.session.chain_handler.queue(key, op.get("steps", []))
             elif kind == "disable_ability_2":
@@ -2479,12 +2502,14 @@ class AbilityEngine:
             p = self.crit_chance_bonus.get(mover_key, 0.0)
             if is_first_hit:
                 p += self.tactical.crit_bonus(mover_key, move)
+            p = max(0.0, p - self.incoming_crit_chance_reduction(other_key))
             if p > 0 and dmg_dealt > 0 and (matchup == "win" or self.obsession_stacks.get(mover_key, 0) > 0) \
                     and random.random() < min(0.95, p):
                 mult = self.crit_damage_mult.get(mover_key, 1.5)
-                dmg_dealt = math.ceil(dmg_dealt * mult)
+                eff_mult = self.mitigate_crit_multiplier(other_key, mult)
+                dmg_dealt = math.ceil(dmg_dealt * eff_mult)
                 self.last_hit_was_crit = True
-                logs.append(f"🎯 **CRITICAL!** — damage ×{mult:g}!")
+                logs.append(f"🎯 **CRITICAL!** — damage ×{eff_mult:g}!")
 
         from cogs.battle.special_guard import guarded, reduce_special
         # A hit floor belongs before guard and shields. Applying it after
@@ -2526,7 +2551,10 @@ class AbilityEngine:
             avatar_crit = False
             if move == MOVE_ATTACK and not natural and not forced and not forced_hit and not crit_hit:
                 from cogs.battle import avatar_combat
-                avatar_crit = avatar_combat.roll_extra_crit(self.session, mover_key, False)
+                avatar_crit = avatar_combat.roll_extra_crit(
+                    self.session, mover_key, False,
+                    chance_reduction=self.incoming_crit_chance_reduction(other_key),
+                )
             if negate_crit and (
                 forced_special
                 or (move == MOVE_ATTACK and (forced or forced_hit or crit_hit))
@@ -2541,30 +2569,35 @@ class AbilityEngine:
                 if forced_special and is_last_hit:
                     self.special_guaranteed_crit.pop(mover_key, None)
             elif forced_special and not natural:
-                dmg_dealt *= 2.0
+                eff_mult = self.mitigate_crit_multiplier(other_key, 2.0)
+                dmg_dealt *= eff_mult
                 self.last_hit_was_crit = True
                 if dmg_dealt > 0:
-                    logs.append("💥 **CRITICAL!** — Special strike! Damage ×2!")
+                    logs.append(f"💥 **CRITICAL!** — Special strike! Damage ×{eff_mult:g}!")
                 if is_last_hit:
                     self.special_guaranteed_crit.pop(mover_key, None)
             elif move == MOVE_ATTACK and (forced or forced_hit or avatar_crit) and not natural:
-                dmg_dealt *= 2.0
+                eff_mult = self.mitigate_crit_multiplier(other_key, 2.0)
+                dmg_dealt *= eff_mult
                 self.last_hit_was_crit = True
                 if avatar_crit and dmg_dealt > 0:
-                    logs.append("💥 **Avatar** — critical strike! Damage ×2!")
+                    logs.append(f"💥 **Avatar** — critical strike! Damage ×{eff_mult:g}!")
                 if forced:
                     self.guaranteed_crit_turns[mover_key] = max(0, forced - 1)
             elif move in (MOVE_ATTACK, MOVE_SPECIAL) and crit_hit and not natural:
-                dmg_dealt *= crit_dmg_mult
+                eff_mult = self.mitigate_crit_multiplier(other_key, crit_dmg_mult)
+                dmg_dealt *= eff_mult
                 self.last_hit_was_crit = True
                 if dmg_dealt > 0 and (is_first_hit or crit_log_each):
-                    dmg_pct = int(round(crit_dmg_mult * 100))
+                    dmg_pct = int(round(eff_mult * 100))
                     def_pct = int(round(crit_def_ignore * 100))
                     logs.append(
                         f"  ⚡ **Critical Hit!** {mover_blade['name']} deals **{dmg_pct}% damage** and ignores **{def_pct}% Defense**!"
                     )
             else:
-                dmg_dealt = engine.critical(mover_key, move, dmg_dealt, logs)
+                before_crit = dmg_dealt
+                after_crit = engine.critical(mover_key, move, dmg_dealt, logs)
+                dmg_dealt = self.apply_incoming_crit_mitigation(other_key, before_crit, after_crit)
                 self.last_hit_was_crit |= natural
                 if move == MOVE_ATTACK and forced and natural:
                     self.guaranteed_crit_turns[mover_key] = max(0, forced - 1)
@@ -2914,6 +2947,18 @@ class AbilityEngine:
                     self.clone_duration.pop(k, None)
                     logs.append("🐺 **Unleash the Hound** — The shadow clones disperse back into the shadows.")
 
+        if getattr(self, "timed_stamina_cost_increases", None):
+            still_costs: list[list] = []
+            sm = getattr(getattr(self, "session", None), "stamina_manager", None)
+            for entry in self.timed_stamina_cost_increases:
+                entry[2] -= 1
+                if entry[2] > 0:
+                    still_costs.append(entry)
+                elif sm is not None and hasattr(sm, "cost_increase"):
+                    cur_inc = float(sm.cost_increase.get(entry[0], 0.0) or 0.0)
+                    sm.cost_increase[entry[0]] = max(0.0, round(cur_inc - float(entry[1]), 4))
+            self.timed_stamina_cost_increases = still_costs
+
         if not getattr(self, "timed_modes", None):
             return logs
         still: list[dict] = []
@@ -3053,6 +3098,63 @@ class AbilityEngine:
     def counter_damage_pct(self, key: str, blade: dict) -> float:
         """Extra percent this blade adds to a counter it lands."""
         return max(0.0, self._passive_pct(key, blade, "counter_damage_pct"))
+
+    def _incoming_crit_pct(self, defender_key: str, op_name: str) -> float:
+        """Read fractional crit-mitigation op (0.0-1.0) off defender's active rules."""
+        if not defender_key:
+            return 0.0
+        self._ensure_state()
+        blade = (getattr(self.session, "blades", None) or {}).get(defender_key)
+        if not blade:
+            return 0.0
+        raw = self._passive_pct(defender_key, blade, op_name)
+        if raw > 1.0:
+            raw /= 100.0
+        return max(0.0, min(1.0, raw))
+
+    def incoming_crit_chance_reduction(self, defender_key: str) -> float:
+        """Absolute crit-chance reduction (0.0-1.0) applied against attackers."""
+        return self._incoming_crit_pct(defender_key, "reduce_enemy_crit_chance")
+
+    def incoming_crit_damage_reduction(self, defender_key: str) -> float:
+        """Fractional reduction (0.0-1.0) applied to incoming bonus crit damage."""
+        return self._incoming_crit_pct(defender_key, "reduce_crit_damage_pct")
+
+    def mitigate_crit_multiplier(self, defender_key: str, mult: float) -> float:
+        """Scale down only the bonus crit portion (> 1.0) by defender's crit-damage mitigation."""
+        red = self.incoming_crit_damage_reduction(defender_key)
+        if red <= 0.0 or mult <= 1.0:
+            return float(mult)
+        return 1.0 + (float(mult) - 1.0) * (1.0 - red)
+
+    def apply_incoming_crit_mitigation(
+        self, defender_key: str, base_dmg: float, crit_dmg: float
+    ) -> float:
+        """Reduce incoming bonus crit damage (crit_dmg - base_dmg) by defender mitigation."""
+        red = self.incoming_crit_damage_reduction(defender_key)
+        if red <= 0.0 or crit_dmg <= base_dmg:
+            return crit_dmg
+        return base_dmg + (crit_dmg - base_dmg) * (1.0 - red)
+
+    def check_awakening_thresholds(self, logs: list[str]) -> None:
+        """Trigger low-HP `evolve_form` rules immediately once HP drops below threshold."""
+        self._ensure_state()
+        blades = getattr(self.session, "blades", None) or {}
+        hp_map = getattr(self.session, "hp", None) or {}
+        for key, blade in list(blades.items()):
+            if hp_map.get(key, 0) <= 0 or blade.get("has_awakened"):
+                continue
+            if self.st is not None and callable(getattr(self.st, "is_silenced", None)) and self.st.is_silenced(key):
+                continue
+            okey = self._other_key(key)
+            for rid, rule in self._rules_for(blade, key):
+                if rule.get("when") != "on_low_hp":
+                    continue
+                if not any(isinstance(op, dict) and op.get("op") == "evolve_form" for op in (rule.get("do") or [])):
+                    continue
+                if self._rule_fires(rid, rule, "on_low_hp", key, okey, "", ""):
+                    ab_name = rule.get("_name", blade.get("name", "Ability"))
+                    self._run_ops(rule, ab_name, key, okey, "", 0, 0, logs)
 
     def _compiled_for(self, blade: dict) -> list:
         """Compiled rules for a blade, tolerating anything unexpected."""

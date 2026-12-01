@@ -41,14 +41,15 @@ def _av(session, key: str):
 
 # ── Crit ─────────────────────────────────────────────────────────────────────
 
-def roll_extra_crit(session, key: str, already_crit: bool) -> bool:
+def roll_extra_crit(session, key: str, already_crit: bool, *, chance_reduction: float = 0.0) -> bool:
     """Give the avatar a second chance at a crit the blade did not roll."""
     if already_crit:
         return True
     av = _av(session, key)
     if av is None or av.crit_percent <= 0.0:
         return False
-    return random.random() < av.crit_percent
+    eff = max(0.0, av.crit_percent - max(0.0, float(chance_reduction)))
+    return random.random() < eff
 
 
 def on_crit(session, key: str) -> list[str]:
