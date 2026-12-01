@@ -394,13 +394,16 @@ class StabilityManager:
             delta = draciel.stability_delta(key, delta, action=action)
         if delta < 0:
             blade = self._blades.get(key, {})
-            for ab in self._get_abilities_for_blade(blade):
-                resist_pct = ab.get("burst_resistance_pct", 0)
-                if resist_pct > 0:
-                    # Reduce the loss by resist_pct
-                    reduction = int(abs(delta) * (resist_pct / 100))
-                    delta = min(-1, delta + reduction)  # keep at least -1
-                    break
+            ab_eng = getattr(self, "ability_engine", None)
+            genetic = getattr(ab_eng, "genetic", None) if ab_eng is not None else None
+            if genetic is not None:
+                resist_pct = genetic.burst_resistance_pct(key, blade)
+            else:
+                from cogs.abilities.genetic_engine import GeneticEngine
+                resist_pct = GeneticEngine.static_burst_resistance_pct(blade)
+            if resist_pct > 0:
+                reduction = int(abs(delta) * (resist_pct / 100.0))
+                delta = min(-1, delta + reduction)  # keep at least -1
 
         old = self.stability.get(key, STABILITY_DEFAULT)
         tactical = getattr(self, "tactical_runtime", None)

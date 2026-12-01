@@ -30,6 +30,7 @@ parts of a kit are dormant here.
 
 from typing import Optional
 from cogs.abilities.extended_effects import OPS as EXTENDED_OPS
+from cogs.abilities.genetic_engine import normalize_crit_op, normalize_multihit_op
 from cogs.abilities.tactical_effects import OPS as TACTICAL_OPS
 
 # effect name → how the boss engine consumes it
@@ -91,6 +92,8 @@ class BladeKit:
         self.reflect = 0.0
         self.ignore_def = 0.0
         self.crit_chance = 0.0
+        self.crit_mult = 1.50
+        self.crit_def_ignore = 0.0
         self.heal_pct = 0.0
         self.true_damage = False
         self.flat_damage = 0.0
@@ -346,11 +349,29 @@ class BladeKit:
             low = when in LOW_HP_TRIGGERS
             target = self.low_hp_mult if low else self.stat_mult
             for op in rule.get("do") or []:
-                if op.get("op") in EXTENDED_OPS | TACTICAL_OPS | {'burst_mechanic', 'burst_finisher'}:
+                op_name = str(op.get("op") or "")
+                if op_name == "critical_hit":
+                    spec = normalize_crit_op(op, ability.get("name", "Critical Hit"))
+                    self.crit_chance = max(self.crit_chance, min(0.60, spec["chance"]))
+                    self.crit_mult = max(self.crit_mult, spec["dmg_mult"])
+                    self.crit_def_ignore = max(self.crit_def_ignore, spec["def_ignore"])
+                    touched = True
+                    continue
+                if op_name == "multi_hit_attack":
+                    cfg = normalize_multihit_op(op, ability.get("name", "Multi-Hit"))
+                    extra = max(0.0, (sum(cfg["hit_scales"]) - 1.0) * (0.15 if rule.get("if") else 0.35))
+                    if extra > 0:
+                        self.dmg_amp = min(MAX_DMG_AMP, self.dmg_amp + extra)
+                    touched = True
+                    continue
+                if op_name == "unleash_hound":
+                    touched = True
+                    continue
+                if op_name in EXTENDED_OPS | TACTICAL_OPS | {'burst_mechanic', 'burst_finisher'}:
                     note = f"{ability.get('name', 'Ability')}: {op['op']} (shared engine only)"
                     if note not in self.dormant:
                         self.dormant.append(note)
-                kind = self.OP_TO_EFFECT.get(str(op.get("op") or ""))
+                kind = self.OP_TO_EFFECT.get(op_name)
                 if kind is None:
                     continue
                 # `value` is the house default; `amount` and `per_stack` are

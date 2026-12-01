@@ -87,6 +87,7 @@
           "rules": [
             {
               "when": "on_attack_hit",
+              "per_hit": true,
               "_name": "Killing Frenzy",
               "do": [
                 {
@@ -107,7 +108,24 @@
             {
               "when": "passive",
               "_name": "Triple Bite",
-              "do": []
+              "if": [
+                {
+                  "cond": "state_active",
+                  "value": "unleash_hound"
+                }
+              ],
+              "do": [
+                {
+                  "op": "multi_hit_attack",
+                  "hits": 3,
+                  "hit_scales": [1.0, 0.85, 0.85],
+                  "counter_mult": 2.7,
+                  "label": "Triple Bite",
+                  "sub_label": "Shadow Clone",
+                  "emoji": "\ud83d\udc3a",
+                  "activate_passives": true
+                }
+              ]
             }
           ]
         },
@@ -161,6 +179,7 @@
           "rules": [
             {
               "when": "on_attack_hit",
+              "per_hit": true,
               "_name": "Killing Frenzy",
               "do": [
                 {
@@ -181,7 +200,24 @@
             {
               "when": "passive",
               "_name": "Triple Bite",
-              "do": []
+              "if": [
+                {
+                  "cond": "state_active",
+                  "value": "unleash_hound"
+                }
+              ],
+              "do": [
+                {
+                  "op": "multi_hit_attack",
+                  "hits": 3,
+                  "hit_scales": [1.0, 0.85, 0.85],
+                  "counter_mult": 2.7,
+                  "label": "Triple Bite",
+                  "sub_label": "Shadow Clone",
+                  "emoji": "\ud83d\udc3a",
+                  "activate_passives": true
+                }
+              ]
             }
           ]
         },
@@ -213,6 +249,7 @@
       "rules": [
         {
           "when": "on_attack_hit",
+          "per_hit": true,
           "_name": "Killing Frenzy",
           "do": [
             {
@@ -233,7 +270,24 @@
         {
           "when": "passive",
           "_name": "Triple Bite",
-          "do": []
+          "if": [
+            {
+              "cond": "state_active",
+              "value": "unleash_hound"
+            }
+          ],
+          "do": [
+            {
+              "op": "multi_hit_attack",
+              "hits": 3,
+              "hit_scales": [1.0, 0.85, 0.85],
+              "counter_mult": 2.7,
+              "label": "Triple Bite",
+              "sub_label": "Shadow Clone",
+              "emoji": "\ud83d\udc3a",
+              "activate_passives": true
+            }
+          ]
         }
       ]
     },

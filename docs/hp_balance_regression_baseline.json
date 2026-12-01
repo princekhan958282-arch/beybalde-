@@ -273,7 +273,7 @@
     "BB041": {
       "name": "Azeroth Veyrath",
       "previous_sha256": "7e4978fc0c70cd2baa7239814dddfe7285df2969b049a5288a2d988a1f19f241",
-      "sha256": "18e4e0060145c3972f65f15abe7e114415642f9b2f76a1584bf2d03677f6eb7d"
+      "sha256": "62f935c77827799c158ec59e472152c129486cfb97f2bb3a9f527241c4bf59ab"
     },
     "BB103": {
       "name": "Deep Caynox ELT",
@@ -558,7 +558,7 @@
     "BB001": {
       "name": "Bloody Longinus",
       "previous_sha256": "7fc217c0446786f8b2d723f27c02419cd0079379916668975b80b90b65567d76",
-      "sha256": "1f42506b72ac7dee5879f119b5479fe896cdade0ac4b4d490e0bf0854c910a2d"
+      "sha256": "c639b343bc19b839bc4481aab5b932f57a2660bd78a53a7b7c743a596ae0f119"
     },
     "BB127": {
       "name": "Draciel V",
@@ -618,7 +618,7 @@
     "BB113": {
       "name": "Radiant Valkyrie",
       "previous_sha256": "f43f8ba34bfb81daa418e631a624889054678003ffc6000186f4380a65a837df",
-      "sha256": "2d71483c8a4ffbdc01c52ab8aa7d9f0b25f4a31b15a4d428121a37a683b9cc8f"
+      "sha256": "0c4f8e5802e84628e70763f1e8eb015f367a5c576129586fa429e98434f4413f"
     },
     "BB083": {
       "name": "Storm Spriggan",

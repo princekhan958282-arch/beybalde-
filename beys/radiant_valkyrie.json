@@ -313,6 +313,22 @@
             }
           ],
           "_name": "Radiant Core (15% Defense Ignore)"
+        },
+        {
+          "when": "passive",
+          "do": [
+            {
+              "op": "critical_hit",
+              "chance": 0.35,
+              "dmg_mult": 1.5,
+              "def_ignore": 0.3,
+              "moves": [
+                "attack",
+                "special"
+              ]
+            }
+          ],
+          "_name": "Radiant Core (Critical Hit)"
         }
       ]
     }

@@ -59,6 +59,7 @@ from cogs.battle.damage_filter import DamageFilter
 from cogs.battle import purification
 from .legacy_convert import legacy_convert
 from .extended_effects import ExtendedEffects, OPS as EXTENDED_OPS
+from .genetic_engine import GeneticEngine
 from .tactical_effects import TacticalEffects, OPS as TACTICAL_OPS
 
 # ── Vocabulary ────────────────────────────────────────────────────────────────
@@ -72,9 +73,10 @@ TRIGGERS = frozenset({
     "on_defense_win", "on_defense_loss", "on_defense_mirror",
     "on_stamina_win", "on_stamina_loss", "on_stamina_mirror",
     "on_any_win", "on_any_loss",
-    "on_attack_hit",    # owner's Attack landed (once per move)
+    "on_attack_hit",    # owner's Attack landed (once per move unless per_hit)
     "on_attack_land",   # alias for on_attack_hit
     "on_hit",           # per-hit proc (each hit of Attack / multi-hit Special)
+    "on_any_hit",       # unified per-hit trigger for Attacks & Specials
     "on_damage_dealt",  # post-commit hook with actual HP damage dealt
     "on_special",       # owner fired their Special (once, on first hit)
     "on_special_last_hit",  # final hit of multi-hit Special
@@ -138,6 +140,7 @@ class AbilityEngine:
         self.st      = session.status                 # StatusManager
         self.damage_filter = DamageFilter(session)
         self.extended = ExtendedEffects(self)
+        self.genetic = GeneticEngine(self)
         self.tactical = TacticalEffects(self)
         from .burst_mechanics import BurstMechanics
         self.burst = BurstMechanics(self)
@@ -341,6 +344,9 @@ class AbilityEngine:
         if not hasattr(self, "draciel"):
             from cogs.battle.draciel import DracielRuntime
             self.draciel = DracielRuntime(self.session)
+        if not hasattr(self, "genetic"):
+            self.genetic = GeneticEngine(self)
+        self.genetic.ensure_state()
 
     # =========================================================================
     #  Rule compilation
@@ -685,6 +691,13 @@ class AbilityEngine:
         if c == "matchup_is":          return matchup == v
         if c == "mode_is":             return self.modes.get(key) == v
         if c == "mode_is_not":         return self.modes.get(key) != v
+        if c == "state_active":
+            sname = str(v or cond.get("name", "")).strip().lower()
+            if sname == "unleash_hound":
+                return bool(self.unleash_hound_active.get(key, False))
+            if sname == "eclipse_phase":
+                return bool(self.eclipse_phase.get(key, False))
+            return self.modes.get(key) == sname
         if c == "counter_at_least":
             return self.counters.get((key, cond.get("name", "")), 0) >= int(v)
         if c == "counter_below":
@@ -2163,13 +2176,8 @@ class AbilityEngine:
                     f"🩸 **{ab_name}** — Cerberus gains an Obsession stack! "
                     f"({cur}/{max_s} stacks, +{int(crit_pct * 100)}% Crit Chance, duration refreshed to {dur} rounds!)"
                 )
-            elif kind == "unleash_hound":
-                dur = int(op.get("duration", 6))
-                self.unleash_hound_active[key] = True
-                self.clone_duration[key] = dur
-                logs.append(
-                    f"🐺 **{ab_name}** — Cerberus summons two invulnerable shadow clones for {dur} rounds!"
-                )
+            elif kind in ("critical_hit", "multi_hit_attack", "unleash_hound"):
+                self.genetic.execute(kind, op, ab_name, key, logs)
             elif kind == "queue_chain":
                 self.session.chain_handler.queue(key, op.get("steps", []))
             elif kind == "disable_ability_2":
@@ -2242,7 +2250,7 @@ class AbilityEngine:
         self._ensure_state()
         rules = self._rules_for(blade, key)
         canon_when = _TRIGGER_ALIASES.get(when, when)
-        deferred = (canon_when in ('on_attack_hit', 'on_hit') and
+        deferred = (canon_when in ('on_attack_hit', 'on_hit', 'on_any_hit') and
                     getattr(self.session, 'defer_landed_hit_effects', False) and
                     not any(rule.get('_chain') and _TRIGGER_ALIASES.get(rule.get('when'), rule.get('when')) == canon_when for _, rule in rules))
         real_counters = self.counters
@@ -2252,14 +2260,22 @@ class AbilityEngine:
         try:
             for rid, rule in rules:
                 if repeat_hit:
-                    # Periodic state runs once per move; passive damage riders
-                    # still apply to every authored Special hit.
-                    if when != 'passive' or rule.get('once'):
+                    per_hit = bool(rule.get('per_hit', False))
+                    if rule.get('once'):
                         continue
-                    rule = dict(rule, do=[op for op in rule.get('do', []) if
-                        op.get('op') in ('bonus_damage', 'bonus_damage_pct',
-                                         'bonus_damage_stat', 'damage_boost')])
-                    if not rule['do']:
+                    if canon_when == 'on_any_hit':
+                        pass
+                    elif per_hit and canon_when in ('passive', 'on_attack_hit', 'on_hit'):
+                        pass
+                    elif when == 'passive':
+                        # Periodic state runs once per move; passive damage riders
+                        # still apply to every authored Special/Attack hit.
+                        rule = dict(rule, do=[op for op in rule.get('do', []) if
+                            op.get('op') in ('bonus_damage', 'bonus_damage_pct',
+                                             'bonus_damage_stat', 'damage_boost')])
+                        if not rule['do']:
+                            continue
+                    else:
                         continue
                 if not self._rule_fires(rid, rule, when, key, okey, move, matchup):
                     continue
@@ -2416,15 +2432,15 @@ class AbilityEngine:
                 dmg_dealt, dmg_taken = self._fire("on_any_loss", mover_key,
                                                   other_key, mover_blade, move,
                                                   matchup, dmg_dealt, dmg_taken, logs)
-            if move == MOVE_ATTACK and is_first_hit and dmg_dealt > 0:
-                # Deliberately ONLY on_attack_hit here. `on_hit` is the
-                # per-Special-hit trigger and stays confined to
-                # process_hit_proc — keeping them separate is what stops a
-                # multi-hit Special from applying an attack-side effect once
-                # per hit.
+            if move == MOVE_ATTACK and dmg_dealt > 0:
                 dmg_dealt, dmg_taken = self._fire("on_attack_hit", mover_key,
                                                   other_key, mover_blade, move,
-                                                  matchup, dmg_dealt, dmg_taken, logs)
+                                                  matchup, dmg_dealt, dmg_taken, logs,
+                                                  repeat_hit=not is_first_hit)
+                dmg_dealt, dmg_taken = self._fire("on_any_hit", mover_key,
+                                                  other_key, mover_blade, move,
+                                                  matchup, dmg_dealt, dmg_taken, logs,
+                                                  repeat_hit=not is_first_hit)
             if move == MOVE_SPECIAL and is_first_hit:
                 before_special = dmg_dealt
                 dmg_dealt, dmg_taken = self._fire("on_special", mover_key,
@@ -2463,7 +2479,7 @@ class AbilityEngine:
             p = self.crit_chance_bonus.get(mover_key, 0.0)
             if is_first_hit:
                 p += self.tactical.crit_bonus(mover_key, move)
-            if p > 0 and dmg_dealt > 0 and (matchup == "win" or self.obsession_stacks.get(mover_key, 0) > 0) and is_first_hit \
+            if p > 0 and dmg_dealt > 0 and (matchup == "win" or self.obsession_stacks.get(mover_key, 0) > 0) \
                     and random.random() < min(0.95, p):
                 mult = self.crit_damage_mult.get(mover_key, 1.5)
                 dmg_dealt = math.ceil(dmg_dealt * mult)
@@ -2500,8 +2516,10 @@ class AbilityEngine:
             if move in (MOVE_ATTACK, MOVE_SPECIAL) and isinstance(crit_map, dict):
                 crit_raw = crit_map.pop(mover_key, None) if is_last_hit else crit_map.get(mover_key)
             crit_hit = bool(crit_raw)
+            crit_log_each = False
             if isinstance(crit_raw, tuple) and len(crit_raw) >= 2:
                 crit_dmg_mult, crit_def_ignore = float(crit_raw[0]), float(crit_raw[1])
+                crit_log_each = bool(crit_raw[2]) if len(crit_raw) >= 3 else False
             else:
                 from cogs.battle.constants import CRITICAL_HIT_DAMAGE_MULT, CRITICAL_HIT_DEF_IGNORE
                 crit_dmg_mult, crit_def_ignore = CRITICAL_HIT_DAMAGE_MULT, CRITICAL_HIT_DEF_IGNORE
@@ -2539,7 +2557,7 @@ class AbilityEngine:
             elif move in (MOVE_ATTACK, MOVE_SPECIAL) and crit_hit and not natural:
                 dmg_dealt *= crit_dmg_mult
                 self.last_hit_was_crit = True
-                if dmg_dealt > 0 and is_first_hit:
+                if dmg_dealt > 0 and (is_first_hit or crit_log_each):
                     dmg_pct = int(round(crit_dmg_mult * 100))
                     def_pct = int(round(crit_def_ignore * 100))
                     logs.append(
@@ -2611,7 +2629,7 @@ class AbilityEngine:
 
         # A rolled critical is not a landed hit. Reward only after final
         # avatar dodge/resistance and HP commit in AttackManager.
-        if self.last_hit_was_crit and dmg_dealt > 0 and is_first_hit:
+        if self.last_hit_was_crit and dmg_dealt > 0:
             self.pending_critical_rewards[mover_key] = True
 
         # Record per-hit rates; healing follows final dodge and HP commit.
@@ -2851,6 +2869,9 @@ class AbilityEngine:
         extended = getattr(self, "extended", None)
         if extended is not None:
             logs.extend(extended.tick())
+        genetic = getattr(self, "genetic", None)
+        if genetic is not None:
+            logs.extend(genetic.tick())
         cooldowns = getattr(self, "cooldowns", None)
         if cooldowns:
             for ck, turns in list(cooldowns.items()):
@@ -2919,13 +2940,15 @@ class AbilityEngine:
 
     # ── Per-hit proc (multi-hit specials / attack) ────────────────────────────
     def process_hit_proc(self, key: str, blade: dict, okey: str,
-                         hit_dmg: int) -> tuple[int, list[str]]:
+                         hit_dmg: int, *, move: str = MOVE_SPECIAL) -> tuple[int, list[str]]:
         logs: list[str] = []
-        # Only `on_hit` — `on_attack_hit` is the normal-attack trigger and must
-        # not fire here, or an attack-side effect would apply once per hit of a
-        # multi-hit Special.
-        hit_dmg, _ = self._fire("on_hit", key, okey, blade, MOVE_SPECIAL, "win",
+        # Fire `on_hit` on each sub-hit; `on_any_hit` fires here for Specials
+        # (for Attacks, `on_any_hit` runs inside `apply()` with full matchup/deferral).
+        hit_dmg, _ = self._fire("on_hit", key, okey, blade, move, "win",
                                 hit_dmg, 0, logs)
+        if move == MOVE_SPECIAL:
+            hit_dmg, _ = self._fire("on_any_hit", key, okey, blade, move, "win",
+                                    hit_dmg, 0, logs)
         return hit_dmg, logs
 
     # ── Generic primed one-shot bonus (old solar-flare contract) ─────────────

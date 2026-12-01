@@ -68,7 +68,43 @@
       "description": "Ignore 50% DEF. Critical hits deal +100% damage. Cannot be debuffed.",
       "ignore_def_pct": 0.5,
       "crit_damage_bonus_pct": 1,
-      "cannot_be_debuffed": true
+      "cannot_be_debuffed": true,
+      "rules": [
+        {
+          "when": "setup",
+          "do": [
+            {
+              "op": "crit_damage",
+              "value": 2.5
+            },
+            {
+              "op": "debuff_immune",
+              "value": 1
+            }
+          ],
+          "_name": "Knight Authority"
+        },
+        {
+          "when": "passive",
+          "do": [
+            {
+              "op": "ignore_defense",
+              "turns": 1
+            },
+            {
+              "op": "critical_hit",
+              "chance": 0.05,
+              "dmg_mult": 1.5,
+              "def_ignore": 0.6,
+              "moves": [
+                "attack",
+                "special"
+              ]
+            }
+          ],
+          "_name": "Knight Authority"
+        }
+      ]
     }
   ],
   "spin_direction": "Right",
