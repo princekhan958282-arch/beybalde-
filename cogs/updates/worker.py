@@ -442,10 +442,20 @@ async def broadcast_guilds_async(bot, update_id: str) -> dict:
 
 
 def broadcast_guilds(bot, update_id: str) -> None:
-    try:
+    def _schedule() -> None:
         task = asyncio.create_task(broadcast_guilds_async(bot, update_id))
         _BG_TASKS.add(task)
         task.add_done_callback(_BG_TASKS.discard)
+
+    try:
+        asyncio.get_running_loop()
+        _schedule()
+    except RuntimeError:
+        loop = getattr(bot, "loop", None)
+        if loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(_schedule)
+        else:
+            log.exception("[updates] could not schedule guild broadcast for %s", update_id)
     except Exception:
         log.exception("[updates] could not schedule guild broadcast for %s", update_id)
 

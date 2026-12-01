@@ -24,7 +24,6 @@ from . import prefs as P
 from . import reports as R
 from . import service as SV
 from . import store as S
-from . import targeting as T
 from . import update_panel as UP
 from . import worker as W
 
@@ -529,29 +528,14 @@ class UpdateActions(discord.ui.Select):
                 ephemeral=True)
 
     async def _preview(self, interaction, draft) -> None:
-        upd = S.get_update(draft)
-        if upd:
-            await T.ensure_guild_members(self.cog.bot, upd.get("audience") or {})
-        embeds = UP.preview_embeds(self.cog.bot, draft)
-        if embeds is None:
-            return await interaction.followup.send(
-                "That draft no longer exists.", ephemeral=True)
-        await interaction.followup.send(embeds=embeds, ephemeral=True)
+        await UP._deliver_preview(
+            self.cog.bot, interaction, draft,
+            lambda: UP.preview_embeds(self.cog.bot, draft))
 
     async def _send(self, interaction, draft) -> None:
-        upd = S.get_update(draft)
-        if upd:
-            await T.ensure_guild_members(self.cog.bot, upd.get("audience") or {})
-        try:
-            stats = UP.send_stats(self.cog.bot, draft)
-        except ValueError as exc:
-            return await interaction.followup.send(f"🛑 {exc}", ephemeral=True)
-        if stats is None:
-            return await interaction.followup.send(
-                "That draft no longer exists.", ephemeral=True)
-        self.cog.wake()
-        await interaction.followup.send(
-            UP.format_send_summary(stats), ephemeral=True)
+        await UP._deliver_send(
+            self.cog.bot, self.cog, interaction, draft,
+            lambda: UP.send_stats(self.cog.bot, draft))
 
     async def _checks(self, interaction, draft) -> None:
         sel = draft

@@ -576,3 +576,125 @@ async def test_worker_rate_limit_bot_and_batch_isolation(monkeypatch, temp_db):
     SV.cancel(uid)
     with pytest.raises(ValueError):
         SV.queue(_Bot(), uid)
+
+
+@pytest.mark.asyncio
+async def test_edit_and_sections_modals_empty_queue_and_chunk_fallback(monkeypatch, temp_db):
+    import asyncio
+    from types import SimpleNamespace
+    import discord
+    from utils import database as DB
+    from cogs.admin import actions as A
+    from cogs.updates import targeting as T
+    from cogs.updates import update_panel as UP
+
+    monkeypatch.setattr(DB, "USER_STORE", temp_db)
+
+    owner = SimpleNamespace(id=A.MASTER_ID)
+    draft = SV.create(
+        event="UPDATE_RELEASED", title="Original", body="Intro",
+        audience={"kind": T.ALL, "skip_no_beys": True}, state=SV.DRAFT,
+    )
+    did = draft["update_id"]
+
+    class _ModalResp:
+        def __init__(self):
+            self.deferred = False
+            self.sent = []
+
+        def is_done(self):
+            return self.deferred or bool(self.sent)
+
+        async def defer(self, **kw):
+            self.deferred = True
+
+        async def send_message(self, content, ephemeral=False):
+            self.sent.append((content, ephemeral))
+
+    class _Followup:
+        def __init__(self):
+            self.sent = []
+
+        async def send(self, *args, **kwargs):
+            self.sent.append((args, kwargs))
+
+    edits = []
+
+    def _make_inter():
+        async def edit_original_response(**kw):
+            edits.append(kw)
+        return SimpleNamespace(
+            user=owner,
+            response=_ModalResp(),
+            followup=_Followup(),
+            edit_original_response=edit_original_response,
+        )
+
+    # EditDraftModal updates draft via defer() + edit_original_response()
+    em = UP.EditDraftModal(did, upd=draft)
+    em.title_in._value = "Updated Title"
+    em.body_in._value = "Updated Body"
+    em.image_in._value = "https://example.com/banner.png"
+    em.reward_in._value = "100 coins"
+    it_edit = _make_inter()
+    await em.on_submit(it_edit)
+    assert it_edit.response.deferred is True
+    assert len(edits) == 1 and "Updated Title" in edits[0]["embed"].title
+
+    # SectionsModal updates sections via defer() + edit_original_response()
+    sm = UP.SectionsModal(did, upd=S.get_update(did))
+    sm.features_in._value = "- Faster DMs"
+    sm.balance_in._value = ""
+    sm.fixes_in._value = "- Fixed modal label"
+    it_sec = _make_inter()
+    await sm.on_submit(it_sec)
+    assert it_sec.response.deferred is True
+    assert len(edits) == 2 and "Features" in S.get_update(did)["body"]
+
+    # Missing draft returns an ephemeral followup instead of crashing
+    em_gone = UP.EditDraftModal("upd_missing", upd={})
+    em_gone.image_in._value = ""
+    it_gone = _make_inter()
+    await em_gone.on_submit(it_gone)
+    assert it_gone.followup.sent and "no longer exists" in it_gone.followup.sent[0][0][0]
+
+    # ensure_guild_members must swallow chunk errors instead of failing Preview/Send
+    async def _fail_chunk():
+        raise discord.ClientException("members intent disabled")
+
+    bad_guild = SimpleNamespace(chunked=False, chunk=_fail_chunk)
+    await T.ensure_guild_members(
+        SimpleNamespace(get_guild=lambda _gid: bad_guild),
+        {"kind": T.SERVER, "guild_id": 42},
+    )
+
+    # Empty DM audience transitions to DONE (not stuck in QUEUED), and threaded SendButton
+    # safely schedules guild broadcasts on the running event loop.
+    empty_dm = SV.create(
+        event="UPDATE_RELEASED", title="No Recipients", body="Empty",
+        audience={"kind": T.USERS, "ids": [], "skip_no_beys": False},
+        broadcast_mode="dms",
+    )
+    res_empty = SV.queue(None, empty_dm["update_id"])
+    assert res_empty["queued"] == 0
+    assert S.get_update(empty_dm["update_id"])["state"] == SV.DONE
+
+    # Threaded SendButton with broadcast_mode='both' schedules broadcast_guilds cleanly
+    temp_db.put_one("8881", {"user_id": "8881", "inventory": ["Valkyrie"]})
+    both_upd = SV.create(
+        event="UPDATE_RELEASED", title="Both", body="Body",
+        audience={"kind": T.USERS, "ids": [8881], "skip_no_beys": False},
+        broadcast_mode="both",
+    )
+    bot_with_loop = SimpleNamespace(
+        guilds=[],
+        loop=asyncio.get_running_loop(),
+        get_guild=lambda _g: None,
+    )
+    cog_obj = SimpleNamespace(bot=bot_with_loop, wake=lambda: None)
+    send_btn = UP.SendButton(both_upd["update_id"], cog_obj)
+    it_send = _make_inter()
+    await send_btn.callback(it_send)
+    await asyncio.sleep(0)
+    assert it_send.followup.sent and "queued" in it_send.followup.sent[0][0][0].lower()
+    assert S.get_update(both_upd["update_id"])["state"] == SV.QUEUED

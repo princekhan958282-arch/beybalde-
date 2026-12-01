@@ -185,6 +185,17 @@ class _UpdateModal(discord.ui.Modal):
                        error: Exception) -> None:
         await _reply_error(interaction, type(self).__name__, error)
 
+    async def _clean_image_or_reply(self, interaction: discord.Interaction,
+                                    raw_img: str) -> tuple[bool, Optional[str]]:
+        raw = str(raw_img or "").strip()
+        clean = SV.clean_image_url(raw)
+        if raw and clean is None:
+            await interaction.response.send_message(
+                "❌ **Image URL** must be a valid `http://` or `https://` URL.",
+                ephemeral=True)
+            return False, None
+        return True, clean
+
 
 class ComposeModal(_UpdateModal, title="📣 New update"):
     def __init__(self, panel) -> None:
@@ -214,12 +225,10 @@ class ComposeModal(_UpdateModal, title="📣 New update"):
             self.add_item(item)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        raw_img = str(self.image_in.value or "").strip()
-        clean_img = SV.clean_image_url(raw_img)
-        if raw_img and clean_img is None:
-            return await interaction.response.send_message(
-                "❌ **Image URL** must be a valid `http://` or `https://` URL.",
-                ephemeral=True)
+        ok, clean_img = await self._clean_image_or_reply(
+            interaction, self.image_in.value or "")
+        if not ok:
+            return
 
         await interaction.response.defer(ephemeral=True, thinking=True)
         reward = parse_reward_input(str(self.reward_in.value or ""))
@@ -278,12 +287,10 @@ class EditDraftModal(_UpdateModal, title="✏️ Edit update draft"):
             self.add_item(item)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        raw_img = str(self.image_in.value or "").strip()
-        clean_img = SV.clean_image_url(raw_img)
-        if raw_img and clean_img is None:
-            return await interaction.response.send_message(
-                "❌ **Image URL** must be a valid `http://` or `https://` URL.",
-                ephemeral=True)
+        ok, clean_img = await self._clean_image_or_reply(
+            interaction, self.image_in.value or "")
+        if not ok:
+            return
 
         await interaction.response.defer()
         upd = await asyncio.to_thread(S.get_update, self.update_id)
@@ -512,6 +519,38 @@ class EditDraftButton(discord.ui.Button):
             await _reply_error(interaction, "edit_info", exc)
 
 
+async def _deliver_preview(bot, interaction: discord.Interaction,
+                           update_id: str, fetch_fn=None) -> None:
+    upd = await asyncio.to_thread(S.get_update, update_id)
+    if upd:
+        await T.ensure_guild_members(bot, upd.get("audience") or {})
+    fn = fetch_fn or (lambda: preview_embeds(bot, update_id))
+    embeds = await asyncio.to_thread(fn)
+    if embeds is None:
+        return await interaction.followup.send(
+            "That draft is gone.", ephemeral=True)
+    await interaction.followup.send(embeds=embeds, ephemeral=True)
+
+
+async def _deliver_send(bot, cog, interaction: discord.Interaction,
+                        update_id: str, send_fn=None) -> None:
+    upd = await asyncio.to_thread(S.get_update, update_id)
+    if upd:
+        await T.ensure_guild_members(bot, upd.get("audience") or {})
+    fn = send_fn or (lambda: send_stats(bot, update_id))
+    try:
+        stats = await asyncio.to_thread(fn)
+    except ValueError as exc:
+        return await interaction.followup.send(f"🛑 {exc}", ephemeral=True)
+    if stats is None:
+        return await interaction.followup.send(
+            "That draft is gone.", ephemeral=True)
+    wake = getattr(cog, "wake", None)
+    if callable(wake):
+        wake()
+    await interaction.followup.send(format_send_summary(stats), ephemeral=True)
+
+
 class PreviewButton(discord.ui.Button):
     """See the reach before committing to it — without leaving this screen."""
 
@@ -531,14 +570,7 @@ class PreviewButton(discord.ui.Button):
                 "Can't preview from here — run **/update** and pick "
                 "**👁️ Preview** instead.", ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
-        upd = S.get_update(self.update_id)
-        if upd:
-            await T.ensure_guild_members(bot, upd.get("audience") or {})
-        embeds = preview_embeds(bot, self.update_id)
-        if embeds is None:
-            return await interaction.followup.send(
-                "That draft is gone.", ephemeral=True)
-        await interaction.followup.send(embeds=embeds, ephemeral=True)
+        await _deliver_preview(bot, interaction, self.update_id)
 
 
 class SendButton(discord.ui.Button):
@@ -560,20 +592,7 @@ class SendButton(discord.ui.Button):
                 "Can't send from here — run **/update** and pick "
                 "**🚀 Send** instead.", ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
-        upd = S.get_update(self.update_id)
-        if upd:
-            await T.ensure_guild_members(bot, upd.get("audience") or {})
-        try:
-            stats = send_stats(bot, self.update_id)
-        except ValueError as exc:
-            return await interaction.followup.send(f"🛑 {exc}", ephemeral=True)
-        if stats is None:
-            return await interaction.followup.send(
-                "That draft is gone.", ephemeral=True)
-        wake = getattr(self.cog, "wake", None)
-        if callable(wake):
-            wake()
-        await interaction.followup.send(format_send_summary(stats), ephemeral=True)
+        await _deliver_send(bot, self.cog, interaction, self.update_id)
 
 
 class DiscardDraftButton(discord.ui.Button):

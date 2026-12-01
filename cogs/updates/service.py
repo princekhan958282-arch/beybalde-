@@ -140,7 +140,9 @@ def queue(bot, update_id: str) -> dict:
         targeted_len = len(ids)
         dropped = res["dropped_no_beys"]
         total_before = res["total_before"]
-        S.set_update_state(update_id, QUEUED)
+        counts = S.counts(update_id) if ids else {}
+        has_pending = any(counts.get(st, 0) > 0 for st in ("PENDING", "RETRY", "SENDING"))
+        S.set_update_state(update_id, QUEUED if has_pending else DONE)
     else:
         # Guilds only: update is considered active
         S.set_update_state(update_id, DONE)
