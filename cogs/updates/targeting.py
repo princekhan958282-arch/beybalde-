@@ -161,3 +161,16 @@ def reachable(bot, ids) -> set:
             seen.add(m.id)
     want = {int(u) for u in ids}
     return want & seen
+
+
+async def ensure_guild_members(bot, audience: dict) -> None:
+    """Chunk target guild if needed so guild.members includes offline members."""
+    if bot is None or (audience or {}).get("kind") != SERVER:
+        return
+    try:
+        gid = int((audience or {}).get("guild_id") or 0)
+    except (TypeError, ValueError):
+        return
+    guild = bot.get_guild(gid)
+    if guild is not None and not getattr(guild, "chunked", True) and hasattr(guild, "chunk"):
+        await guild.chunk()

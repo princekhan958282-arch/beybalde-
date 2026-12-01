@@ -12,6 +12,7 @@ Everything it does is in `worker.py`; this owns the schedule and the lifecycle.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Optional
 
@@ -23,6 +24,7 @@ from . import prefs as P
 from . import reports as R
 from . import service as SV
 from . import store as S
+from . import targeting as T
 from . import update_panel as UP
 from . import worker as W
 
@@ -170,14 +172,20 @@ class NotificationCog(commands.Cog, name="Notifications"):
         self.worker.wake()
 
     # ── The worker's schedule ────────────────────────────────────────────────
-    @tasks.loop(seconds=W.TICK_SECONDS)
+    @tasks.loop(seconds=0)
     async def delivery_loop(self) -> None:
         if not self._recovered:
             # Anything a previous process died holding goes back on the queue
             # before the first batch of this one is claimed.
             self.worker.recover()
             self._recovered = True
+        self.worker._wake.clear()
         await self.worker.tick()
+        try:
+            await asyncio.wait_for(self.worker._wake.wait(),
+                                   timeout=W.TICK_SECONDS)
+        except asyncio.TimeoutError:
+            pass
 
     @delivery_loop.before_loop
     async def _before(self) -> None:
@@ -470,6 +478,10 @@ class UpdateMenu(discord.ui.View):
         self.cog = cog
         self.add_item(UpdateActions(cog))
 
+    async def on_error(self, interaction: discord.Interaction,
+                       error: Exception, item: discord.ui.Item) -> None:
+        await UP._reply_error(interaction, type(item).__name__, error)
+
 
 class UpdateActions(discord.ui.Select):
     OPTIONS = [
@@ -495,8 +507,11 @@ class UpdateActions(discord.ui.Select):
                 "That one isn't yours.", ephemeral=True)
         action = self.values[0]
         if action == "create":
-            return await interaction.response.send_modal(
-                UP.ComposeModal(self))
+            try:
+                return await interaction.response.send_modal(
+                    UP.ComposeModal(self))
+            except Exception as exc:                     # noqa: BLE001
+                return await UP._reply_error(interaction, "create", exc)
 
         await interaction.response.defer(ephemeral=True, thinking=True)
         draft = UP.active_draft_for(interaction.user.id)
@@ -514,11 +529,26 @@ class UpdateActions(discord.ui.Select):
                 ephemeral=True)
 
     async def _preview(self, interaction, draft) -> None:
+        upd = S.get_update(draft)
+        if upd:
+            await T.ensure_guild_members(self.cog.bot, upd.get("audience") or {})
         embeds = UP.preview_embeds(self.cog.bot, draft)
+        if embeds is None:
+            return await interaction.followup.send(
+                "That draft no longer exists.", ephemeral=True)
         await interaction.followup.send(embeds=embeds, ephemeral=True)
 
     async def _send(self, interaction, draft) -> None:
-        stats = UP.send_stats(self.cog.bot, draft)
+        upd = S.get_update(draft)
+        if upd:
+            await T.ensure_guild_members(self.cog.bot, upd.get("audience") or {})
+        try:
+            stats = UP.send_stats(self.cog.bot, draft)
+        except ValueError as exc:
+            return await interaction.followup.send(f"🛑 {exc}", ephemeral=True)
+        if stats is None:
+            return await interaction.followup.send(
+                "That draft no longer exists.", ephemeral=True)
         self.cog.wake()
         await interaction.followup.send(
             UP.format_send_summary(stats), ephemeral=True)

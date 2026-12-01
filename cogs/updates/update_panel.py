@@ -9,6 +9,7 @@ budget cleanly separated across ComposeView and ChecksTrackerView.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import Optional
@@ -160,7 +161,32 @@ def format_send_summary(stats: dict) -> str:
               "or **📊 Status** to watch progress.")
 
 
-class ComposeModal(discord.ui.Modal, title="📣 New update"):
+async def _reply_error(interaction: discord.Interaction, context: str,
+                       exc: BaseException) -> None:
+    """Log an interaction failure and always answer Discord ephemerally."""
+    log.exception("[updates] %s failed", context)
+    try:
+        from utils import errorlog
+        errorlog.record(f"updates.{context}", exc)
+    except Exception:                                    # noqa: BLE001
+        pass
+    msg = f"⚠️ `{context}` failed (`{type(exc).__name__}`) — see the error log."
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(msg, ephemeral=True)
+        else:
+            await interaction.response.send_message(msg, ephemeral=True)
+    except Exception:                                    # noqa: BLE001
+        pass
+
+
+class _UpdateModal(discord.ui.Modal):
+    async def on_error(self, interaction: discord.Interaction,
+                       error: Exception) -> None:
+        await _reply_error(interaction, type(self).__name__, error)
+
+
+class ComposeModal(_UpdateModal, title="📣 New update"):
     def __init__(self, panel) -> None:
         super().__init__(timeout=900)
         self.panel = panel
@@ -175,9 +201,10 @@ class ComposeModal(discord.ui.Modal, title="📣 New update"):
             label="Title", max_length=140, required=True,
             placeholder=f"Beycord {VERSION}")
         self.body_in = discord.ui.TextInput(
-            label="What changed? (supports ## Features / Balance / Fixes)",
+            label="What changed?",
+            placeholder="Supports ## Features, ## Balance, ## Fixes",
             style=discord.TextStyle.paragraph,
-            max_length=1800, required=True, default=drafted)
+            max_length=1800, required=True, default=drafted[:1800])
         self.image_in = discord.ui.TextInput(
             label="Image URL (optional, https://...)", required=False, max_length=400)
         self.reward_in = discord.ui.TextInput(
@@ -194,6 +221,7 @@ class ComposeModal(discord.ui.Modal, title="📣 New update"):
                 "❌ **Image URL** must be a valid `http://` or `https://` URL.",
                 ephemeral=True)
 
+        await interaction.response.defer(ephemeral=True, thinking=True)
         reward = parse_reward_input(str(self.reward_in.value or ""))
         from utils.buildinfo import VERSION
 
@@ -201,7 +229,8 @@ class ComposeModal(discord.ui.Modal, title="📣 New update"):
         parsed = W.parse_sections({"body": body})
         sections = parsed if any(parsed.get(k) for k in W.SECTION_META) else None
 
-        row = SV.create(
+        row = await asyncio.to_thread(
+            SV.create,
             event="UPDATE_RELEASED",
             title=str(self.title_in.value).strip(),
             body=body,
@@ -213,19 +242,22 @@ class ComposeModal(discord.ui.Modal, title="📣 New update"):
             scope="public",
             sections=sections,
             created_by=interaction.user.id,
-            reward=reward or None)
+            reward=reward or None,
+        )
         set_draft(interaction.user.id, row["update_id"])
-        await interaction.response.send_message(
-            embed=_draft_card(row["update_id"]),
-            view=ComposeView(row["update_id"], self.cog), ephemeral=True)
+        await interaction.followup.send(
+            embed=_draft_card(row["update_id"], upd=row),
+            view=ComposeView(row["update_id"], self.cog, upd=row),
+            ephemeral=True)
 
 
-class EditDraftModal(discord.ui.Modal, title="✏️ Edit update draft"):
-    def __init__(self, update_id: str, cog=None) -> None:
+class EditDraftModal(_UpdateModal, title="✏️ Edit update draft"):
+    def __init__(self, update_id: str, cog=None, *,
+                 upd: Optional[dict] = None) -> None:
         super().__init__(timeout=900)
         self.update_id = update_id
         self.cog = cog
-        upd = S.get_update(update_id) or {}
+        upd = upd if upd is not None else (S.get_update(update_id) or {})
         aud = upd.get("audience") or {}
         self.title_in = discord.ui.TextInput(
             label="Title", max_length=140, required=True,
@@ -246,16 +278,18 @@ class EditDraftModal(discord.ui.Modal, title="✏️ Edit update draft"):
             self.add_item(item)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        upd = S.get_update(self.update_id)
-        if not upd:
-            return await interaction.response.send_message(
-                "That draft no longer exists.", ephemeral=True)
         raw_img = str(self.image_in.value or "").strip()
         clean_img = SV.clean_image_url(raw_img)
         if raw_img and clean_img is None:
             return await interaction.response.send_message(
                 "❌ **Image URL** must be a valid `http://` or `https://` URL.",
                 ephemeral=True)
+
+        await interaction.response.defer()
+        upd = await asyncio.to_thread(S.get_update, self.update_id)
+        if not upd:
+            return await interaction.followup.send(
+                "That draft no longer exists.", ephemeral=True)
 
         body = str(self.body_in.value).strip()
         reward = parse_reward_input(str(self.reward_in.value or ""))
@@ -270,24 +304,26 @@ class EditDraftModal(discord.ui.Modal, title="✏️ Edit update draft"):
         else:
             aud.pop("sections", None)
 
-        S.put_update({
+        updated = {
             **upd,
             "title": str(self.title_in.value).strip()[:250] or "Untitled",
             "body": body,
             "image_url": clean_img,
             "audience": aud,
-        })
-        await interaction.response.edit_message(
-            embed=_draft_card(self.update_id),
-            view=ComposeView(self.update_id, self.cog))
+        }
+        await asyncio.to_thread(S.put_update, updated)
+        await interaction.edit_original_response(
+            embed=_draft_card(self.update_id, upd=updated),
+            view=ComposeView(self.update_id, self.cog, upd=updated))
 
 
-class SectionsModal(discord.ui.Modal, title="📝 Edit Patch Note Sections"):
-    def __init__(self, update_id: str, cog=None) -> None:
+class SectionsModal(_UpdateModal, title="📝 Edit Patch Note Sections"):
+    def __init__(self, update_id: str, cog=None, *,
+                 upd: Optional[dict] = None) -> None:
         super().__init__(timeout=900)
         self.update_id = update_id
         self.cog = cog
-        upd = S.get_update(update_id) or {}
+        upd = upd if upd is not None else (S.get_update(update_id) or {})
         secs = W.parse_sections(upd)
         self._summary = secs.get("SUMMARY", "")
         self.features_in = discord.ui.TextInput(
@@ -306,9 +342,10 @@ class SectionsModal(discord.ui.Modal, title="📝 Edit Patch Note Sections"):
             self.add_item(item)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        upd = S.get_update(self.update_id)
+        await interaction.response.defer()
+        upd = await asyncio.to_thread(S.get_update, self.update_id)
         if not upd:
-            return await interaction.response.send_message(
+            return await interaction.followup.send(
                 "That draft no longer exists.", ephemeral=True)
         sections = {
             "SUMMARY": self._summary,
@@ -324,15 +361,17 @@ class SectionsModal(discord.ui.Modal, title="📝 Edit Patch Note Sections"):
             aud["sections"] = sections
         else:
             aud.pop("sections", None)
-        S.put_update({**upd, "body": new_body, "audience": aud})
-        await interaction.response.edit_message(
-            embed=_draft_card(self.update_id),
-            view=ComposeView(self.update_id, self.cog))
+        updated = {**upd, "body": new_body, "audience": aud}
+        await asyncio.to_thread(S.put_update, updated)
+        await interaction.edit_original_response(
+            embed=_draft_card(self.update_id, upd=updated),
+            view=ComposeView(self.update_id, self.cog, upd=updated))
 
 
 class PrioritySelect(discord.ui.Select):
-    def __init__(self, update_id: str, cog=None) -> None:
-        upd = S.get_update(update_id) or {}
+    def __init__(self, update_id: str, cog=None, *,
+                 upd: Optional[dict] = None) -> None:
+        upd = upd if upd is not None else (S.get_update(update_id) or {})
         cur = P.normalise(upd.get("priority"))
         opts = []
         for p in P.PRIORITIES:
@@ -349,15 +388,17 @@ class PrioritySelect(discord.ui.Select):
     async def callback(self, interaction: discord.Interaction) -> None:
         upd = S.get_update(self.update_id)
         if upd:
-            S.put_update({**upd, "priority": self.values[0]})
+            upd = {**upd, "priority": self.values[0]}
+            S.put_update(upd)
         await interaction.response.edit_message(
-            embed=_draft_card(self.update_id),
-            view=ComposeView(self.update_id, self.cog))
+            embed=_draft_card(self.update_id, upd=upd),
+            view=ComposeView(self.update_id, self.cog, upd=upd))
 
 
 class AudienceSelect(discord.ui.Select):
-    def __init__(self, update_id: str, cog=None) -> None:
-        upd = S.get_update(update_id) or {}
+    def __init__(self, update_id: str, cog=None, *,
+                 upd: Optional[dict] = None) -> None:
+        upd = upd if upd is not None else (S.get_update(update_id) or {})
         cur = (upd.get("audience") or {}).get("kind", T.ALL)
         opts = []
         for kind in (T.ALL, T.ACTIVE, T.NEW):
@@ -375,15 +416,17 @@ class AudienceSelect(discord.ui.Select):
             aud = dict(upd.get("audience") or {})
             aud["kind"] = self.values[0]
             aud.setdefault("skip_no_beys", True)
-            S.put_update({**upd, "audience": aud})
+            upd = {**upd, "audience": aud}
+            S.put_update(upd)
         await interaction.response.edit_message(
-            embed=_draft_card(self.update_id),
-            view=ComposeView(self.update_id, self.cog))
+            embed=_draft_card(self.update_id, upd=upd),
+            view=ComposeView(self.update_id, self.cog, upd=upd))
 
 
 class BroadcastModeSelect(discord.ui.Select):
-    def __init__(self, update_id: str, cog=None) -> None:
-        upd = S.get_update(update_id) or {}
+    def __init__(self, update_id: str, cog=None, *,
+                 upd: Optional[dict] = None) -> None:
+        upd = upd if upd is not None else (S.get_update(update_id) or {})
         cur = (upd.get("audience") or {}).get("broadcast_mode", "both")
         opts = [
             discord.SelectOption(label="DMs & Server Channels", value="both", emoji="🚀",
@@ -402,15 +445,17 @@ class BroadcastModeSelect(discord.ui.Select):
         if upd:
             aud = dict(upd.get("audience") or {})
             aud["broadcast_mode"] = self.values[0]
-            S.put_update({**upd, "audience": aud})
+            upd = {**upd, "audience": aud}
+            S.put_update(upd)
         await interaction.response.edit_message(
-            embed=_draft_card(self.update_id),
-            view=ComposeView(self.update_id, self.cog))
+            embed=_draft_card(self.update_id, upd=upd),
+            view=ComposeView(self.update_id, self.cog, upd=upd))
 
 
 class SkipNoBeysButton(discord.ui.Button):
-    def __init__(self, update_id: str, cog=None) -> None:
-        upd = S.get_update(update_id) or {}
+    def __init__(self, update_id: str, cog=None, *,
+                 upd: Optional[dict] = None) -> None:
+        upd = upd if upd is not None else (S.get_update(update_id) or {})
         on = (upd.get("audience") or {}).get("skip_no_beys", True)
         super().__init__(
             label=("Skipping 0-blade users" if on
@@ -426,10 +471,11 @@ class SkipNoBeysButton(discord.ui.Button):
         if upd:
             aud = dict(upd.get("audience") or {})
             aud["skip_no_beys"] = not aud.get("skip_no_beys", True)
-            S.put_update({**upd, "audience": aud})
+            upd = {**upd, "audience": aud}
+            S.put_update(upd)
         await interaction.response.edit_message(
-            embed=_draft_card(self.update_id),
-            view=ComposeView(self.update_id, self.cog))
+            embed=_draft_card(self.update_id, upd=upd),
+            view=ComposeView(self.update_id, self.cog, upd=upd))
 
 
 class EditSectionsButton(discord.ui.Button):
@@ -443,7 +489,10 @@ class EditSectionsButton(discord.ui.Button):
         if not _is_owner(interaction.user):
             return await interaction.response.send_message(
                 "That one isn't yours.", ephemeral=True)
-        await interaction.response.send_modal(SectionsModal(self.update_id, self.cog))
+        try:
+            await interaction.response.send_modal(SectionsModal(self.update_id, self.cog))
+        except Exception as exc:                         # noqa: BLE001
+            await _reply_error(interaction, "edit_sections", exc)
 
 
 class EditDraftButton(discord.ui.Button):
@@ -457,7 +506,10 @@ class EditDraftButton(discord.ui.Button):
         if not _is_owner(interaction.user):
             return await interaction.response.send_message(
                 "That one isn't yours.", ephemeral=True)
-        await interaction.response.send_modal(EditDraftModal(self.update_id, self.cog))
+        try:
+            await interaction.response.send_modal(EditDraftModal(self.update_id, self.cog))
+        except Exception as exc:                         # noqa: BLE001
+            await _reply_error(interaction, "edit_info", exc)
 
 
 class PreviewButton(discord.ui.Button):
@@ -479,6 +531,9 @@ class PreviewButton(discord.ui.Button):
                 "Can't preview from here — run **/update** and pick "
                 "**👁️ Preview** instead.", ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
+        upd = S.get_update(self.update_id)
+        if upd:
+            await T.ensure_guild_members(bot, upd.get("audience") or {})
         embeds = preview_embeds(bot, self.update_id)
         if embeds is None:
             return await interaction.followup.send(
@@ -505,7 +560,13 @@ class SendButton(discord.ui.Button):
                 "Can't send from here — run **/update** and pick "
                 "**🚀 Send** instead.", ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
-        stats = send_stats(bot, self.update_id)
+        upd = S.get_update(self.update_id)
+        if upd:
+            await T.ensure_guild_members(bot, upd.get("audience") or {})
+        try:
+            stats = send_stats(bot, self.update_id)
+        except ValueError as exc:
+            return await interaction.followup.send(f"🛑 {exc}", ephemeral=True)
         if stats is None:
             return await interaction.followup.send(
                 "That draft is gone.", ephemeral=True)
@@ -541,23 +602,29 @@ class DiscardDraftButton(discord.ui.Button):
 
 
 class ComposeView(discord.ui.View):
-    def __init__(self, update_id: str, cog=None) -> None:
+    def __init__(self, update_id: str, cog=None, *,
+                 upd: Optional[dict] = None) -> None:
         super().__init__(timeout=900)
         self.update_id = update_id
         self.cog = cog
-        self.add_item(PrioritySelect(update_id, cog))
-        self.add_item(AudienceSelect(update_id, cog))
-        self.add_item(BroadcastModeSelect(update_id, cog))
-        self.add_item(SkipNoBeysButton(update_id, cog))
+        row_data = upd if upd is not None else (S.get_update(update_id) or {})
+        self.add_item(PrioritySelect(update_id, cog, upd=row_data))
+        self.add_item(AudienceSelect(update_id, cog, upd=row_data))
+        self.add_item(BroadcastModeSelect(update_id, cog, upd=row_data))
+        self.add_item(SkipNoBeysButton(update_id, cog, upd=row_data))
         self.add_item(EditSectionsButton(update_id, cog))
         self.add_item(EditDraftButton(update_id, cog))
         self.add_item(PreviewButton(update_id, cog))
         self.add_item(SendButton(update_id, cog))
         self.add_item(DiscardDraftButton(update_id, cog))
 
+    async def on_error(self, interaction: discord.Interaction,
+                       error: Exception, item: discord.ui.Item) -> None:
+        await _reply_error(interaction, type(item).__name__, error)
 
-def _draft_card(update_id: str) -> discord.Embed:
-    upd = S.get_update(update_id) or {}
+
+def _draft_card(update_id: str, *, upd: Optional[dict] = None) -> discord.Embed:
+    upd = upd if upd is not None else (S.get_update(update_id) or {})
     emoji, label, colour = P.PRIORITY_LABEL.get(
         P.normalise(upd.get("priority")), P.PRIORITY_LABEL[P.NORMAL])
     aud = upd.get("audience") or {}
