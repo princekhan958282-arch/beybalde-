@@ -169,6 +169,39 @@ class TestPrimeWhisper(unittest.TestCase):
         self.assertEqual(sess.status.get_buff_bonus("e", "attack"), -12)
         self.assertTrue(any("enemy attack -12 (10%)" in l.lower() for l in logs))
 
+    def test_04b_hex_plating_description_and_gilded_purge_defense_scaling(self):
+        """Hex Plating description matches 1.5 drain and Gilded Purge deals 120% current Defense."""
+        from cogs.battle.attack_manager import AttackManager
+        from cogs.battle.damage_rules import resolve_special_hits
+
+        self.assertIn("1.5 Stamina", self.blade["ability"]["description"])
+        self.assertIn("1.5 Stamina", self.blade["abilities"][0]["description"])
+        self.assertNotIn("15 Stamina", self.blade["ability"]["description"])
+
+        # Even if damage_per_hit is a list alongside damage_formula, formula wins
+        list_blade = json.loads(json.dumps(self.blade))
+        list_blade["special_move"]["damage_per_hit"] = [100]
+        self.assertEqual(resolve_special_hits(list_blade, 100, {"attack": 120, "defense": 200, "stamina": 90}), [240])
+
+        # End-to-end AttackManager._resolve_special uses 120% of current Defense (including Defense buffs)
+        sess = DummySession(self.blade, self.foe_blade)
+        sess.players = [SimpleNamespace(id="p", display_name="P"), SimpleNamespace(id="e", display_name="E")]
+        sess.moves = {"p": MOVE_SPECIAL, "e": MOVE_ATTACK}
+        sess.stat_mult = {"p": 1.0, "e": 1.0}
+        sess.part_deltas = {"p": {}, "e": {}}
+        sess.avatar_bonuses = {}
+        sess.bey_levels = {"p": 1, "e": 1}
+        sess.special_stats = {"p": 100, "e": 100}
+        sess.type_gimmicks = None
+        sess.type_mods = {}
+        sess.defer_landed_hit_effects = False
+        sess.ability = AbilityEngine(sess)
+        sess.stamina_manager.add_gauge = lambda *a, **kw: None
+        sess.status.add_buff("p", "defense", 60, rounds=2, source="Test")  # 140 + 60 = 200 DEF -> 240 dmg
+        am = AttackManager(sess)
+        dmg, _ = am._resolve_special("p", "e", MOVE_SPECIAL, self.blade, self.foe_blade, [])
+        self.assertEqual(dmg, 240)
+
     def test_05_corruption_awakened_dark_mode(self):
         """Corruption triggers when HP < 40%, heals 100 HP, boosts ATK +100 / SP +80, gives 20% lifesteal, and 2x stamina cost."""
         sess = DummySession(self.blade, self.foe_blade)
