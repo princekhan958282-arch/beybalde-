@@ -27,6 +27,8 @@ from utils.database import (
 )
 
 from . import story_data as SD
+from . import story_permissions as SP
+from . import story_store as SS
 from .story_match import LeagueMatch
 
 log = logging.getLogger("beyblade_bot.story")
@@ -117,7 +119,7 @@ def _state_icon(profile: dict, n: int, difficulty: str) -> str:
 
 
 class ChapterSelect(discord.ui.Select):
-    """🏫 Beyblade Burst School · 🔒 Xender Dojo — Coming Soon."""
+    """🏫 Beyblade Burst School · Published Story Campaigns · 🔒 Xender Dojo."""
 
     def __init__(self, cog: "StoryCog", user: discord.Member) -> None:
         opts = []
@@ -127,7 +129,18 @@ class ChapterSelect(discord.ui.Select):
                 value=ch["key"],
                 description=ch["blurb"][:100] or None,
                 emoji=ch["emoji"]))
-        super().__init__(placeholder="Where are you fighting?", options=opts)
+        try:
+            campaigns = SS.list_chapters(published_only=True)
+        except Exception:
+            campaigns = []
+        for camp in campaigns[: max(0, 25 - len(opts))]:
+            opts.append(discord.SelectOption(
+                label=f"📖 {camp['title']}"[:100],
+                value=f"campaign:{camp['chapter_id']}",
+                description=(camp.get("description") or "Visual Story Campaign")[:100],
+                emoji="🎬",
+            ))
+        super().__init__(placeholder="Where are you fighting?", options=opts[:25])
         self.cog = cog
         self.user = user
 
@@ -136,6 +149,38 @@ class ChapterSelect(discord.ui.Select):
             return await interaction.response.send_message(
                 "That isn't your menu — run `;story` yourself.", ephemeral=True)
         key = self.values[0]
+        if key.startswith("campaign:"):
+            await interaction.response.defer()
+            chapter_id = key[len("campaign:"):]
+            chapter = SS.get_chapter(chapter_id)
+            if chapter is None or not chapter.get("published"):
+                return await interaction.followup.send(
+                    "That story chapter is no longer available.", ephemeral=True)
+            profile = await get_user(self.user.id)
+            ok, why = SS.is_chapter_unlocked(profile, chapter)
+            if not ok:
+                return await interaction.followup.send(why, ephemeral=True)
+            scenes = SS.list_scenes(chapter_id)
+            if not scenes:
+                return await interaction.followup.send(
+                    "This story chapter doesn't have any scenes yet.", ephemeral=True)
+            from .story_reader import StoryReaderView
+            prog = SS.chapter_progress(profile, chapter_id)
+            reader = StoryReaderView(
+                self.cog, self.user, chapter, scenes,
+                start_idx=(0 if prog["cleared"] else prog["scene_idx"]),
+                battles_won=prog["battles_won"],
+                already_cleared=prog["cleared"],
+            )
+            file, embed = await reader.render_payload()
+            if file is not None:
+                await interaction.edit_original_response(
+                    content=None, embed=None, view=reader, attachments=[file])
+            else:
+                await interaction.edit_original_response(
+                    content=None, embed=embed, view=reader, attachments=[])
+            return
+
         chapter = next((c for c in SD.CHAPTERS if c["key"] == key), None)
         if chapter is None or not chapter.get("available"):
             return await interaction.response.send_message(
@@ -541,6 +586,88 @@ class StoryCog(commands.Cog, name="Story Mode"):
                 inline=True)
         await ctx.send(embed=e)
 
+    @commands.command(name="storystudio", aliases=["studio", "storymaker"],
+                      brief="Create & edit visual Story Mode chapters ✍️")
+    async def storystudio(self, ctx: commands.Context) -> None:
+        if not SP.is_storywriter(ctx.author):
+            return await ctx.send(
+                "🔒 Only Bot Admins and **Storywriters** can open the Story Studio.")
+        from .story_studio import StoryStudioView
+        view = StoryStudioView(self, ctx.author)
+        msg = await ctx.send(embed=view.embed(), view=view)
+        view.message = msg
+
+    @commands.command(name="storywriter", aliases=["storywriters"],
+                      brief="[Admin] Manage the Storywriter role & writers ⚙️")
+    async def storywriter(self, ctx: commands.Context, action: str = "list",
+                          target: str = "") -> None:
+        if not SP.is_admin(ctx.author):
+            return await ctx.send("🔒 Bot Admins only.")
+        act = (action or "list").strip().lower()
+        if act == "role":
+            if target.strip().lower() in ("clear", "none", "off"):
+                SP.set_storywriter_role_id(None)
+                return await ctx.send(
+                    "✅ Cleared custom Storywriter role (any role named `Storywriter` still works).")
+            roles = ctx.message.role_mentions
+            if not roles and target.strip().isdigit() and ctx.guild:
+                r = ctx.guild.get_role(int(target.strip()))
+                if r:
+                    roles = [r]
+            if not roles:
+                return await ctx.send("Mention a role: `;storywriter role @Storywriter` (or `clear`).")
+            SP.set_storywriter_role_id(roles[0].id)
+            return await ctx.send(f"✅ Storywriter role set to {roles[0].mention}.")
+
+        if act == "add":
+            members = ctx.message.mentions
+            uid = members[0].id if members else (int(target.strip()) if target.strip().isdigit() else 0)
+            if not uid:
+                return await ctx.send("Mention a user: `;storywriter add @user`.")
+            added = SP.add_storywriter_user(uid)
+            return await ctx.send(
+                f"✅ <@{uid}> added as a Storywriter." if added else f"ℹ️ <@{uid}> is already a Storywriter.")
+
+        if act == "remove":
+            members = ctx.message.mentions
+            uid = members[0].id if members else (int(target.strip()) if target.strip().isdigit() else 0)
+            if not uid:
+                return await ctx.send("Mention a user: `;storywriter remove @user`.")
+            removed = SP.remove_storywriter_user(uid)
+            return await ctx.send(
+                f"✅ <@{uid}> removed from Storywriters." if removed else f"ℹ️ <@{uid}> was not in the list.")
+
+        if act == "rewards":
+            val = target.strip().lower()
+            if val in ("on", "true", "yes", "enable"):
+                SP.set_storywriter_rewards_allowed(True)
+                return await ctx.send("✅ Non-admin Storywriters can now configure chapter completion rewards.")
+            if val in ("off", "false", "no", "disable"):
+                SP.set_storywriter_rewards_allowed(False)
+                return await ctx.send("✅ Chapter completion rewards are now restricted to Bot Admins.")
+            return await ctx.send("Usage: `;storywriter rewards on` or `;storywriter rewards off`.")
+
+        rid = SP.get_storywriter_role_id()
+        uids = SP.get_storywriter_user_ids()
+        e = discord.Embed(title="⚙️ Storywriter Permissions", colour=0x5865F2)
+        e.add_field(
+            name="Role",
+            value=(f"<@&{rid}>" if rid else "Any role named `Storywriter` (default)"),
+            inline=False,
+        )
+        e.add_field(
+            name="Added Users",
+            value=(", ".join(f"<@{u}>" for u in uids) if uids else "*None*"),
+            inline=False,
+        )
+        e.add_field(
+            name="Writer Rewards",
+            value=("Enabled" if SP.storywriter_rewards_allowed() else "Admin-only"),
+            inline=False,
+        )
+        e.set_footer(text=";storywriter role @Role · ;storywriter add/remove @User · ;storywriter rewards on|off")
+        await ctx.send(embed=e)
+
 
 class ChapterPickView(discord.ui.View):
     def __init__(self, cog: StoryCog, user: discord.Member) -> None:
@@ -548,15 +675,52 @@ class ChapterPickView(discord.ui.View):
         self.cog = cog
         self.user = user
         self.add_item(ChapterSelect(cog, user))
+        try:
+            if SP.is_storywriter(user):
+                studio_btn = discord.ui.Button(
+                    label="Story Studio", emoji="✍️",
+                    style=discord.ButtonStyle.secondary, row=1,
+                )
+                studio_btn.callback = self._open_studio
+                self.add_item(studio_btn)
+        except Exception:
+            pass
+
+    async def _open_studio(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.user.id:
+            return await interaction.response.send_message(
+                "That isn't your menu — run `;story` yourself.", ephemeral=True)
+        if not SP.is_storywriter(interaction.user):
+            return await interaction.response.send_message(
+                "🔒 Story Studio is for Admins and Storywriters.", ephemeral=True)
+        from .story_studio import StoryStudioView
+        view = StoryStudioView(self.cog, self.user)
+        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True)
+        try:
+            view.message = await interaction.original_response()
+        except Exception:
+            pass
 
     def embed(self) -> discord.Embed:
         e = discord.Embed(
             title="📖  Story Mode",
-            description="Where are you fighting?",
+            description="Choose a campaign or league below:",
             colour=0xE67E22)
         for ch in SD.CHAPTERS:
             e.add_field(name=f"{ch['emoji']} {ch['name']}",
                         value=ch["blurb"], inline=False)
+        try:
+            campaigns = SS.list_chapters(published_only=True)
+        except Exception:
+            campaigns = []
+        if campaigns:
+            lines = []
+            for camp in campaigns[:10]:
+                scenes_n = len(SS.list_scenes(camp["chapter_id"]))
+                desc = camp.get("description") or f"{scenes_n} scene(s)"
+                lines.append(f"🎬 **{camp['title']}** — {desc}")
+            e.add_field(name="📖 Visual Story Campaigns",
+                        value="\n".join(lines), inline=False)
         return e
 
 

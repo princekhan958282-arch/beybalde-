@@ -44,25 +44,46 @@ class _AddModal(discord.ui.Modal):
         await self.view_ref.refresh(interaction)
 
 
-class _AvatarModal(discord.ui.Modal, title="Add an avatar gift"):
-    def __init__(self, view):
-        super().__init__()
+class _CardModal(discord.ui.Modal):
+    """Shared modal for Avatar and Bit Beast gifts (name/ID, level 1-5, stars 1-15)."""
+
+    def __init__(self, view: "CodeBuilderView", *, kind: str, title: str,
+                 label_prefix: str, placeholder: str) -> None:
+        super().__init__(title=title)
         self.view_ref = view
-        self.name = discord.ui.TextInput(label='Avatar name or ID', placeholder='Tyson', max_length=100)
-        self.level = discord.ui.TextInput(label='Avatar level (1-5)', default='1', max_length=1)
-        self.stars = discord.ui.TextInput(label='Avatar stars (1-15)', default='1', max_length=2)
+        self.kind = kind
+        self.name = discord.ui.TextInput(
+            label=f"{label_prefix} name or ID", placeholder=placeholder, max_length=100)
+        self.level = discord.ui.TextInput(
+            label=f"{label_prefix} level (1-5)", default='1', max_length=1)
+        self.stars = discord.ui.TextInput(
+            label=f"{label_prefix} stars (1-15)", default='1', max_length=2)
         for field in (self.name, self.level, self.stars):
             self.add_item(field)
 
-    async def on_submit(self, interaction):
+    async def on_submit(self, interaction: discord.Interaction) -> None:
         if not await self.view_ref.guard(interaction):
             return
-        rewards, err = R.parse_rewards(f'avatar:{str(self.name.value).strip()}@{str(self.level.value).strip()}#{str(self.stars.value).strip()}')
+        spec = (f"{self.kind}:{str(self.name.value or '').strip()}"
+                f"@{str(self.level.value or '').strip()}#{str(self.stars.value or '').strip()}")
+        rewards, err = R.parse_rewards(spec)
         if err:
             return await interaction.response.send_message(f'❌ {err}', ephemeral=True)
         self.view_ref.rewards.extend(rewards)
         self.view_ref.note_line = f'✅ Added {R.describe(rewards)}.'
         await self.view_ref.refresh(interaction)
+
+
+class _AvatarModal(_CardModal):
+    def __init__(self, view: "CodeBuilderView") -> None:
+        super().__init__(view, kind="avatar", title="Add an avatar gift",
+                         label_prefix="Avatar", placeholder="Tyson")
+
+
+class _BitBeastModal(_CardModal):
+    def __init__(self, view: "CodeBuilderView") -> None:
+        super().__init__(view, kind="bitbeast", title="Add a Bit Beast gift",
+                         label_prefix="Bit Beast", placeholder="Dranzer")
 
 
 class _BeyLevelModal(discord.ui.Modal, title="Set gift Bey level"):
@@ -162,7 +183,8 @@ class RewardKindSelect(discord.ui.Select):
 
     def __init__(self, view: "CodeBuilderView") -> None:
         options = [discord.SelectOption(label=label, value=kind)
-                  for kind, label, _f, _p in self.KINDS]
+                   for kind, label, _f, _p in self.KINDS]
+        options.append(discord.SelectOption(label="🐉 Bit Beast", value="bitbeast"))
         options.append(discord.SelectOption(label="👹 Boss bey copy", value="bossbey"))
         super().__init__(placeholder="➕ Add a reward…", options=options, row=0)
         self.view_ref = view
@@ -175,6 +197,8 @@ class RewardKindSelect(discord.ui.Select):
             return await interaction.response.send_modal(_BossBeyModal(self.view_ref))
         if kind == 'avatar':
             return await interaction.response.send_modal(_AvatarModal(self.view_ref))
+        if kind == "bitbeast":
+            return await interaction.response.send_modal(_BitBeastModal(self.view_ref))
         _kind, label, field_label, placeholder = next(
             row for row in self.KINDS if row[0] == kind)
         modal = _AddModal(self.view_ref, kind, f"Add {label}", field_label, placeholder)

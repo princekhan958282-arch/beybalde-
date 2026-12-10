@@ -233,6 +233,78 @@ CREATE TABLE IF NOT EXISTS community_giveaway_entries (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 """
 
+_SCHEMA_STORY_CONFIG = """
+CREATE TABLE IF NOT EXISTS story_config (
+    `key`      VARCHAR(64) NOT NULL PRIMARY KEY,
+    value      LONGTEXT    NOT NULL,
+    updated_at DOUBLE      NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+"""
+
+_SCHEMA_STORY_ASSETS = """
+CREATE TABLE IF NOT EXISTS story_assets (
+    asset_id   VARCHAR(64)  NOT NULL PRIMARY KEY,
+    kind       VARCHAR(16)  NOT NULL,
+    name       VARCHAR(128) NOT NULL,
+    mime       VARCHAR(64)  NOT NULL,
+    data       LONGBLOB     NOT NULL,
+    created_by VARCHAR(32)  NULL,
+    created_at DOUBLE       NOT NULL,
+    INDEX idx_story_assets_kind (kind, created_at DESC)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+"""
+
+_SCHEMA_STORY_CHARACTERS = """
+CREATE TABLE IF NOT EXISTS story_characters (
+    char_id      VARCHAR(64)  NOT NULL PRIMARY KEY,
+    name         VARCHAR(128) NOT NULL,
+    tagline      VARCHAR(256) NOT NULL DEFAULT '',
+    accent_color VARCHAR(16)  NOT NULL DEFAULT '#3B82F6',
+    asset_id     VARCHAR(64)  NULL,
+    created_by   VARCHAR(32)  NULL,
+    updated_at   DOUBLE       NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+"""
+
+_SCHEMA_STORY_CHAPTERS = """
+CREATE TABLE IF NOT EXISTS story_chapters (
+    chapter_id        VARCHAR(64)  NOT NULL PRIMARY KEY,
+    sort_order        INT          NOT NULL DEFAULT 0,
+    title             VARCHAR(160) NOT NULL,
+    description       LONGTEXT     NOT NULL,
+    cover_asset_id    VARCHAR(64)  NULL,
+    published         TINYINT(1)   NOT NULL DEFAULT 0,
+    unlock_chapter_id VARCHAR(64)  NULL,
+    reward_coins      INT          NOT NULL DEFAULT 0,
+    reward_xp         INT          NOT NULL DEFAULT 0,
+    reward_blade      VARCHAR(128) NULL,
+    reward_avatar_id  VARCHAR(64)  NULL,
+    created_by        VARCHAR(32)  NULL,
+    updated_at        DOUBLE       NOT NULL,
+    INDEX idx_story_chapters_order (sort_order ASC, updated_at ASC)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+"""
+
+_SCHEMA_STORY_SCENES = """
+CREATE TABLE IF NOT EXISTS story_scenes (
+    scene_id         VARCHAR(64)  NOT NULL PRIMARY KEY,
+    chapter_id       VARCHAR(64)  NOT NULL,
+    scene_order      INT          NOT NULL DEFAULT 0,
+    left_type        VARCHAR(16)  NOT NULL DEFAULT 'none',
+    left_ref         VARCHAR(128) NULL,
+    right_type       VARCHAR(16)  NOT NULL DEFAULT 'none',
+    right_ref        VARCHAR(128) NULL,
+    active_side      VARCHAR(16)  NOT NULL DEFAULT 'left',
+    speaker_override VARCHAR(128) NULL,
+    dialogue         LONGTEXT     NOT NULL,
+    bg_asset_id      VARCHAR(64)  NULL,
+    battle_json      LONGTEXT     NULL,
+    choices_json     LONGTEXT     NULL,
+    updated_at       DOUBLE       NOT NULL,
+    INDEX idx_story_scenes_chapter (chapter_id, scene_order ASC, updated_at ASC)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+"""
+
 # The JSON stores worth moving. beyblades.json is deliberately NOT here — it's
 # static game content that ships with the code, not player data.
 KV_FILES = [
@@ -356,6 +428,11 @@ class MySQLStore:
                 cur.execute(_SCHEMA_POLL_VOTES)
                 cur.execute(_SCHEMA_GIVEAWAYS)
                 cur.execute(_SCHEMA_GIVEAWAY_ENTRIES)
+                cur.execute(_SCHEMA_STORY_CONFIG)
+                cur.execute(_SCHEMA_STORY_ASSETS)
+                cur.execute(_SCHEMA_STORY_CHARACTERS)
+                cur.execute(_SCHEMA_STORY_CHAPTERS)
+                cur.execute(_SCHEMA_STORY_SCENES)
             self._ready = True
 
     # ── Row helpers ──────────────────────────────────────────────────────────
@@ -1367,6 +1444,261 @@ class MySQLStore:
                         (str(giveaway_id),))
             row = cur.fetchone()
         return int(row["n"]) if row else 0
+
+    # ── Story Mode Campaigns & Assets ────────────────────────────────────────
+    def story_config_get(self, key: str) -> Optional[str]:
+        self.ensure_ready()
+        with self._conn().cursor() as cur:
+            cur.execute("SELECT value FROM story_config WHERE `key`=%s",
+                        (str(key),))
+            row = cur.fetchone()
+        return row["value"] if row else None
+
+    def story_config_put(self, key: str, value: str) -> None:
+        self.ensure_ready()
+        with self._conn().cursor() as cur:
+            cur.execute(
+                "INSERT INTO story_config (`key`, value, updated_at) "
+                "VALUES (%s,%s,%s) ON DUPLICATE KEY UPDATE "
+                "value=VALUES(value), updated_at=VALUES(updated_at)",
+                (str(key), str(value), time.time()))
+
+    def story_asset_put(self, row: dict) -> None:
+        self.ensure_ready()
+        data = dict(row)
+        data.setdefault("created_at", time.time())
+        with self._conn().cursor() as cur:
+            cur.execute(
+                "INSERT INTO story_assets "
+                "(asset_id, kind, name, mime, data, created_by, created_at) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE "
+                "kind=VALUES(kind), name=VALUES(name), mime=VALUES(mime), "
+                "data=VALUES(data)",
+                (data.get("asset_id"), data.get("kind"), data.get("name"),
+                 data.get("mime"), data.get("data"), data.get("created_by"),
+                 data.get("created_at")))
+
+    def story_asset_get(self, asset_id: str) -> Optional[dict]:
+        self.ensure_ready()
+        with self._conn().cursor() as cur:
+            cur.execute("SELECT * FROM story_assets WHERE asset_id=%s",
+                        (str(asset_id),))
+            row = cur.fetchone()
+        if not row:
+            return None
+        out = dict(row)
+        if out.get("data") is not None:
+            out["data"] = bytes(out["data"])
+        return out
+
+    def story_asset_list(self, kind: Optional[str] = None) -> list[dict]:
+        self.ensure_ready()
+        with self._conn().cursor() as cur:
+            if kind:
+                cur.execute(
+                    "SELECT asset_id, kind, name, mime, created_by, created_at "
+                    "FROM story_assets WHERE kind=%s ORDER BY created_at DESC",
+                    (str(kind),))
+            else:
+                cur.execute(
+                    "SELECT asset_id, kind, name, mime, created_by, created_at "
+                    "FROM story_assets ORDER BY created_at DESC")
+            return [dict(r) for r in (cur.fetchall() or [])]
+
+    def story_asset_delete(self, asset_id: str) -> bool:
+        self.ensure_ready()
+        with self._conn().cursor() as cur:
+            cur.execute("DELETE FROM story_assets WHERE asset_id=%s",
+                        (str(asset_id),))
+            return int(cur.rowcount or 0) > 0
+
+    def story_char_put(self, row: dict) -> None:
+        self.ensure_ready()
+        data = dict(row)
+        data.setdefault("tagline", "")
+        data.setdefault("accent_color", "#3B82F6")
+        data.setdefault("updated_at", time.time())
+        with self._conn().cursor() as cur:
+            cur.execute(
+                "INSERT INTO story_characters "
+                "(char_id, name, tagline, accent_color, asset_id, created_by, updated_at) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE "
+                "name=VALUES(name), tagline=VALUES(tagline), "
+                "accent_color=VALUES(accent_color), asset_id=VALUES(asset_id), "
+                "updated_at=VALUES(updated_at)",
+                (data.get("char_id"), data.get("name"), data.get("tagline"),
+                 data.get("accent_color"), data.get("asset_id"),
+                 data.get("created_by"), data.get("updated_at")))
+
+    def story_char_get(self, char_id: str) -> Optional[dict]:
+        self.ensure_ready()
+        with self._conn().cursor() as cur:
+            cur.execute("SELECT * FROM story_characters WHERE char_id=%s",
+                        (str(char_id),))
+            row = cur.fetchone()
+        return dict(row) if row else None
+
+    def story_char_list(self) -> list[dict]:
+        self.ensure_ready()
+        with self._conn().cursor() as cur:
+            cur.execute("SELECT * FROM story_characters ORDER BY LOWER(name) ASC")
+            return [dict(r) for r in (cur.fetchall() or [])]
+
+    def story_char_delete(self, char_id: str) -> bool:
+        self.ensure_ready()
+        with self._conn().cursor() as cur:
+            cur.execute("DELETE FROM story_characters WHERE char_id=%s",
+                        (str(char_id),))
+            return int(cur.rowcount or 0) > 0
+
+    def story_chapter_put(self, row: dict) -> None:
+        self.ensure_ready()
+        data = dict(row)
+        data.setdefault("sort_order", 0)
+        data.setdefault("description", "")
+        pub = 1 if data.get("published") else 0
+        coins = int(data.get("reward_coins") or 0)
+        xp = int(data.get("reward_xp") or 0)
+        ts = data.get("updated_at") or time.time()
+        with self._conn().cursor() as cur:
+            cur.execute(
+                "INSERT INTO story_chapters "
+                "(chapter_id, sort_order, title, description, cover_asset_id, "
+                "published, unlock_chapter_id, reward_coins, reward_xp, "
+                "reward_blade, reward_avatar_id, created_by, updated_at) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                "ON DUPLICATE KEY UPDATE "
+                "sort_order=VALUES(sort_order), title=VALUES(title), "
+                "description=VALUES(description), cover_asset_id=VALUES(cover_asset_id), "
+                "published=VALUES(published), unlock_chapter_id=VALUES(unlock_chapter_id), "
+                "reward_coins=VALUES(reward_coins), reward_xp=VALUES(reward_xp), "
+                "reward_blade=VALUES(reward_blade), reward_avatar_id=VALUES(reward_avatar_id), "
+                "updated_at=VALUES(updated_at)",
+                (data.get("chapter_id"), data.get("sort_order"), data.get("title"),
+                 data.get("description"), data.get("cover_asset_id"), pub,
+                 data.get("unlock_chapter_id"), coins, xp,
+                 data.get("reward_blade"), data.get("reward_avatar_id"),
+                 data.get("created_by"), ts))
+
+    @staticmethod
+    def _story_chapter_row(row) -> dict:
+        out = dict(row)
+        out["published"] = bool(out.get("published"))
+        return out
+
+    def story_chapter_get(self, chapter_id: str) -> Optional[dict]:
+        self.ensure_ready()
+        with self._conn().cursor() as cur:
+            cur.execute("SELECT * FROM story_chapters WHERE chapter_id=%s",
+                        (str(chapter_id),))
+            row = cur.fetchone()
+        return self._story_chapter_row(row) if row else None
+
+    def story_chapter_list(self, published_only: bool = False) -> list[dict]:
+        self.ensure_ready()
+        with self._conn().cursor() as cur:
+            if published_only:
+                cur.execute(
+                    "SELECT * FROM story_chapters WHERE published=1 "
+                    "ORDER BY sort_order ASC, updated_at ASC")
+            else:
+                cur.execute(
+                    "SELECT * FROM story_chapters "
+                    "ORDER BY sort_order ASC, updated_at ASC")
+            rows = cur.fetchall() or []
+        return [self._story_chapter_row(r) for r in rows]
+
+    def story_chapter_delete(self, chapter_id: str) -> bool:
+        self.ensure_ready()
+        with self._conn().cursor() as cur:
+            cur.execute("DELETE FROM story_scenes WHERE chapter_id=%s",
+                        (str(chapter_id),))
+            cur.execute("DELETE FROM story_chapters WHERE chapter_id=%s",
+                        (str(chapter_id),))
+            return int(cur.rowcount or 0) > 0
+
+    def story_scene_put(self, row: dict) -> None:
+        self.ensure_ready()
+        data = dict(row)
+        for key in ("battle_json", "choices_json"):
+            if isinstance(data.get(key), (dict, list)):
+                data[key] = json.dumps(data[key])
+        data.setdefault("scene_order", 0)
+        data.setdefault("left_type", "none")
+        data.setdefault("right_type", "none")
+        data.setdefault("active_side", "left")
+        data.setdefault("dialogue", "")
+        data.setdefault("updated_at", time.time())
+        with self._conn().cursor() as cur:
+            cur.execute(
+                "INSERT INTO story_scenes "
+                "(scene_id, chapter_id, scene_order, left_type, left_ref, "
+                "right_type, right_ref, active_side, speaker_override, "
+                "dialogue, bg_asset_id, battle_json, choices_json, updated_at) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                "ON DUPLICATE KEY UPDATE "
+                "scene_order=VALUES(scene_order), left_type=VALUES(left_type), "
+                "left_ref=VALUES(left_ref), right_type=VALUES(right_type), "
+                "right_ref=VALUES(right_ref), active_side=VALUES(active_side), "
+                "speaker_override=VALUES(speaker_override), dialogue=VALUES(dialogue), "
+                "bg_asset_id=VALUES(bg_asset_id), battle_json=VALUES(battle_json), "
+                "choices_json=VALUES(choices_json), updated_at=VALUES(updated_at)",
+                (data.get("scene_id"), data.get("chapter_id"),
+                 data.get("scene_order"), data.get("left_type"),
+                 data.get("left_ref"), data.get("right_type"),
+                 data.get("right_ref"), data.get("active_side"),
+                 data.get("speaker_override"), data.get("dialogue"),
+                 data.get("bg_asset_id"), data.get("battle_json"),
+                 data.get("choices_json"), data.get("updated_at")))
+
+    @staticmethod
+    def _story_scene_row(row) -> dict:
+        out = dict(row)
+        for key, default in (("battle_json", None), ("choices_json", [])):
+            raw = out.get(key)
+            if raw is None or raw == "":
+                out[key] = default
+            elif isinstance(raw, str):
+                try:
+                    out[key] = json.loads(raw)
+                except (json.JSONDecodeError, ValueError, TypeError):
+                    out[key] = default
+        return out
+
+    def story_scene_get(self, scene_id: str) -> Optional[dict]:
+        self.ensure_ready()
+        with self._conn().cursor() as cur:
+            cur.execute("SELECT * FROM story_scenes WHERE scene_id=%s",
+                        (str(scene_id),))
+            row = cur.fetchone()
+        return self._story_scene_row(row) if row else None
+
+    def story_scene_list(self, chapter_id: str) -> list[dict]:
+        self.ensure_ready()
+        with self._conn().cursor() as cur:
+            cur.execute(
+                "SELECT * FROM story_scenes WHERE chapter_id=%s "
+                "ORDER BY scene_order ASC, updated_at ASC",
+                (str(chapter_id),))
+            rows = cur.fetchall() or []
+        return [self._story_scene_row(r) for r in rows]
+
+    def story_scene_delete(self, scene_id: str) -> bool:
+        self.ensure_ready()
+        with self._conn().cursor() as cur:
+            cur.execute("DELETE FROM story_scenes WHERE scene_id=%s",
+                        (str(scene_id),))
+            return int(cur.rowcount or 0) > 0
+
+    def story_scene_reorder(self, chapter_id: str, ordered_ids: list[str]) -> None:
+        self.ensure_ready()
+        ts = time.time()
+        with self._conn().cursor() as cur:
+            for idx, sid in enumerate(ordered_ids):
+                cur.execute(
+                    "UPDATE story_scenes SET scene_order=%s, updated_at=%s "
+                    "WHERE scene_id=%s AND chapter_id=%s",
+                    (idx, ts, str(sid), str(chapter_id)))
 
     def kv_get(self, name: str) -> Optional[dict]:
         self.ensure_ready()

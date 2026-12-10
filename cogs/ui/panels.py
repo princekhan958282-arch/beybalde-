@@ -259,6 +259,8 @@ class StorySpec(K.PrefixSpec):
           invoke="storyinfo", needs=("text",), binds={"n": "text"}),
         A("stats", "Your record", "your School League record", "📊",
           invoke="storystats", needs=("user",), binds={"member": "user"}),
+        A("studio", "Story Studio", "create & edit visual stories (Storywriters)",
+          "✍️", invoke="storystudio"),
     )
 
 
@@ -323,7 +325,7 @@ class PanelCommands(commands.Cog, name="Panels"):
 
     @app_commands.command(
         name="story",
-        description="Story Mode — the School League, Normal or Nightmare")
+        description="Story Mode — School League & Visual Story Campaigns")
     async def story(self, interaction: discord.Interaction) -> None:
         # The one panel that is not a select-and-Run: the League picker is a
         # chapter select, a battle select and a difficulty toggle, and it reads
@@ -334,6 +336,29 @@ class PanelCommands(commands.Cog, name="Panels"):
             return await self._open(interaction, "story")
         view = cog.picker(interaction.user)
         await interaction.response.send_message(embed=view.embed(), view=view)
+
+    @app_commands.command(
+        name="storystudio",
+        description="[Storywriter] Build visual story chapters, upload photos & publish")
+    async def storystudio(self, interaction: discord.Interaction) -> None:
+        from cogs.story import story_permissions as SP
+        if not SP.is_storywriter(interaction.user):
+            return await interaction.response.send_message(
+                "🔒 Only Bot Admins and **Storywriters** can open the Story Studio.",
+                ephemeral=True,
+            )
+        cog = self.bot.get_cog("Story Mode")
+        if cog is None:
+            return await interaction.response.send_message(
+                "Story Mode cog isn't loaded right now.", ephemeral=True,
+            )
+        from cogs.story.story_studio import StoryStudioView
+        view = StoryStudioView(cog, interaction.user)
+        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True)
+        try:
+            view.message = await interaction.original_response()
+        except Exception:
+            pass
 
     @app_commands.command(name="leaderboard",
                           description="Every leaderboard — rank, level, money and more")

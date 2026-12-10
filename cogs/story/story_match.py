@@ -202,3 +202,172 @@ class LeagueMatch:
             if card.get("image"):
                 e.set_thumbnail(url=card["image"])
         return e
+
+
+def build_opponent_blade(blade_name: str, level: int = 100) -> Optional[tuple[dict, int]]:
+    """Build any roster blade levelled to `level` for a story checkpoint."""
+    from utils import bey_levels as BL
+    from utils.database import get_beyblade
+
+    base = get_beyblade(blade_name)
+    if not base:
+        return None
+    blade = dict(base)
+    printed = dict(base.get("stats") or {})
+    lvl = max(1, min(250, int(level or 100)))
+    blade["stats"] = BL.stats_at(base, lvl, {})
+    gain = int(blade["stats"].get("hp", 0)) - int(printed.get("hp", 0))
+    return blade, max(0, gain)
+
+
+class StoryBattleMatch:
+    """A custom Story Campaign battle checkpoint running on `BattleSession`."""
+
+    def __init__(
+        self,
+        bot,
+        channel,
+        player,
+        blade: dict,
+        *,
+        title: str,
+        opponent_name: str,
+        opponent_blade_name: str,
+        level: int = 100,
+        difficulty: str = "elite",
+        avatar_id: Optional[str] = None,
+        victory_target: int = 3,
+        max_rounds: int = 9,
+        npc_id: int = 9001,
+    ) -> None:
+        self.bot = bot
+        self.channel = channel
+        self.player = player
+        self.blade = blade
+        self.title = str(title or "Story Battle")
+        self.opponent_name = str(opponent_name or opponent_blade_name or "Opponent")
+        self.opponent_blade_name = str(opponent_blade_name or "Opponent")
+        self.level = max(1, min(250, int(level or 100)))
+        self.difficulty = str(difficulty or "elite")
+        self.avatar_id = avatar_id or None
+        self.victory_target = max(1, min(5, int(victory_target or 3)))
+        self.max_rounds = max(3, int(max_rounds or 9))
+        self.npc_id = int(npc_id or 9001)
+        self.points = {"player": 0, "npc": 0}
+        self.history: list[str] = []
+        self.rounds = 0
+        self.won: Optional[bool] = None
+        self.forfeited = False
+
+    @property
+    def player_points(self) -> int:
+        return self.points["player"]
+
+    @property
+    def npc_points(self) -> int:
+        return self.points["npc"]
+
+    def decided(self) -> bool:
+        return max(self.points.values()) >= self.victory_target
+
+    def scoreline(self) -> str:
+        return (
+            f"**{self.player.display_name}** {self.player_points} — "
+            f"{self.npc_points} **{self.opponent_name}**"
+        )
+
+    async def run(self, opponent_blade: dict, hp_gain: int = 0) -> bool:
+        from cogs.avatar import avatar_skills as AS
+        from cogs.battle.boss import boss_ai as ai
+
+        rung = self.difficulty if self.difficulty in ai.DIFFICULTY else "elite"
+        npc_member = NPCFighter(self.npc_id, self.opponent_name)
+        controller = LeagueOpponent(
+            npc_member,
+            opponent_blade,
+            difficulty=rung,
+            level=self.level,
+            hp_gain=hp_gain,
+            avatar_id=self.avatar_id,
+        )
+
+        try:
+            await self._rounds(npc_member, controller, opponent_blade)
+        finally:
+            try:
+                await AS.end_match_for(int(self.player.id))
+            except Exception:                            # noqa: BLE001
+                pass
+
+        self.won = not self.forfeited and self.player_points > self.npc_points
+        return bool(self.won)
+
+    async def _rounds(self, npc_member, controller, opponent_blade) -> None:
+        pkey = str(self.player.id)
+        nkey = str(npc_member.id)
+
+        while not self.decided() and self.rounds < self.max_rounds:
+            self.rounds += 1
+            await self.channel.send(embed=discord.Embed(
+                title=f"📖 {self.title} — Round {self.rounds}",
+                description=(
+                    f"{self.scoreline()}\n"
+                    f"Opponent Blade: **{self.opponent_blade_name}** (Lv. {self.level})\n"
+                    f"First to **{self.victory_target}** Victory Points wins."
+                ),
+                colour=0xE67E22,
+            ))
+
+            session = await BattleSession.create(
+                bot=self.bot,
+                channel=self.channel,
+                p1=self.player,
+                p2=npc_member,
+                blade1=self.blade,
+                blade2=opponent_blade,
+                ranked=False,
+                npc_controller=controller,
+                payout=False,
+                spend_energy=True,
+                victory_points={
+                    pkey: self.points["player"],
+                    nkey: self.points["npc"],
+                },
+            )
+            session.story_match = self
+            await session.run()
+
+            if self.forfeited:
+                self.history.append(
+                    f"R{self.rounds}: 🏳️ **{self.player.display_name}** forfeited the match"
+                )
+                break
+
+            winner_id = getattr(session, "winner_id", None)
+            if not winner_id:
+                self.history.append(f"R{self.rounds}: 🤝 draw — no points")
+                continue
+
+            loser_key = nkey if str(winner_id) == pkey else pkey
+            kind = session.finish_for(loser_key)
+            gained = RK.finish_points(kind)
+            side = "player" if str(winner_id) == pkey else "npc"
+            self.points[side] += gained
+
+            label = RK.finish_label(kind)
+            who = self.player.display_name if side == "player" else self.opponent_name
+            self.history.append(f"R{self.rounds}: {label} — **{who}** +{gained}")
+
+    def result_embed(self) -> discord.Embed:
+        won = bool(self.won)
+        e = discord.Embed(
+            title=("🏆 STORY BATTLE VICTORY" if won else "💀 STORY BATTLE DEFEAT"),
+            description=(self.scoreline() + "\n\n" + "\n".join(self.history)),
+            colour=(0x2ECC71 if won else 0xED4245),
+        )
+        e.add_field(
+            name="Opponent",
+            value=f"{self.opponent_name} · **{self.opponent_blade_name}** (Lv. {self.level})",
+            inline=False,
+        )
+        return e
