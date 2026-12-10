@@ -1,0 +1,292 @@
+"""Automated tests for the revamped Visual Story Mode & Story Studio."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import os
+import sys
+from types import SimpleNamespace
+
+from PIL import Image
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+
+def _make_png_bytes(size=(800, 600), color=(220, 60, 80, 255)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGBA", size, color).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _install_temp_store(tmp_path):
+    from utils import database as DB
+    from utils.userstore import UserStore
+
+    store = UserStore(str(tmp_path / "story_test.db"))
+    store.ensure_ready()
+    old_store = DB.USER_STORE
+    DB.USER_STORE = store
+    return old_store, store
+
+
+def _restore_store(old_store, temp_store) -> None:
+    from utils import database as DB
+    temp_store.close()
+    DB.USER_STORE = old_store
+
+
+def test_userstore_and_mysql_parity():
+    from utils.userstore import UserStore
+    from utils.mysql_store import MySQLStore
+
+    required = (
+        "story_config_get",
+        "story_config_put",
+        "story_asset_put",
+        "story_asset_get",
+        "story_asset_list",
+        "story_asset_delete",
+        "story_char_put",
+        "story_char_get",
+        "story_char_list",
+        "story_char_delete",
+        "story_chapter_put",
+        "story_chapter_get",
+        "story_chapter_list",
+        "story_chapter_delete",
+        "story_scene_put",
+        "story_scene_get",
+        "story_scene_list",
+        "story_scene_delete",
+        "story_scene_reorder",
+    )
+    for name in required:
+        assert callable(getattr(UserStore, name, None)), f"UserStore missing {name}"
+        assert callable(getattr(MySQLStore, name, None)), f"MySQLStore missing {name}"
+
+
+def test_story_store_crud_and_image_ingest(tmp_path):
+    old, store = _install_temp_store(tmp_path)
+    try:
+        from cogs.story import story_store as SS
+
+        # Invalid image rejections
+        for bad in (b"", b"not-an-image"):
+            try:
+                SS.ingest_image_bytes(bad, "avatar")
+                assert False, "Expected ImageIngestError"
+            except SS.ImageIngestError:
+                pass
+
+        # Valid avatar & bg ingestion
+        av_asset = SS.save_asset("avatar", "Valt Portrait", _make_png_bytes((1200, 900)), created_by=123)
+        assert av_asset["mime"] == "image/webp"
+        loaded_av = SS.get_asset(av_asset["asset_id"])
+        assert loaded_av is not None
+        with Image.open(io.BytesIO(loaded_av["data"])) as im:
+            assert max(im.size) <= 640
+
+        bg_asset = SS.save_asset("bg", "Rooftop", _make_png_bytes((1600, 1000)), created_by=123)
+        loaded_bg = SS.get_asset(bg_asset["asset_id"])
+        with Image.open(io.BytesIO(loaded_bg["data"])) as im:
+            assert im.size == (1280, 720)
+
+        # Characters
+        ch = SS.save_character("Valt Aoi", tagline="School Ace", accent_color="red",
+                               asset_id=av_asset["asset_id"], created_by=123)
+        assert ch["accent_color"] == "#EF4444"
+        assert len(SS.list_characters()) == 1
+
+        # Chapters (draft vs published) + prerequisite
+        ch1 = SS.save_chapter("Ep 1: Bell", "Meet Valt", published=True,
+                              reward_coins=500, reward_xp=120, created_by=123)
+        ch2 = SS.save_chapter("Ep 2: Rival", "Secret match", published=False,
+                              unlock_chapter_id=ch1["chapter_id"], created_by=123)
+        assert [c["chapter_id"] for c in SS.list_chapters(published_only=True)] == [ch1["chapter_id"]]
+        assert len(SS.list_chapters(published_only=False)) == 2
+
+        # Scenes + reorder + cascade delete
+        s1 = SS.save_scene(
+            ch1["chapter_id"],
+            left_type="player",
+            right_type="npc",
+            right_ref=ch["char_id"],
+            active_side="right",
+            dialogue="Hey! Ready for a Beyblade battle?",
+            bg_asset_id=bg_asset["asset_id"],
+        )
+        s2 = SS.save_scene(
+            ch1["chapter_id"],
+            left_type="player",
+            right_type="bey",
+            right_ref="Victory Valkyrie",
+            active_side="left",
+            dialogue="Let's rip!",
+            battle_json={"blade": "Victory Valkyrie", "avatar_id": "avatar_s107",
+                         "level": 80, "difficulty": "elite", "victory_target": 3},
+        )
+        assert [s["scene_id"] for s in SS.list_scenes(ch1["chapter_id"])] == [s1["scene_id"], s2["scene_id"]]
+        SS.reorder_scenes(ch1["chapter_id"], [s2["scene_id"], s1["scene_id"]])
+        assert [s["scene_id"] for s in SS.list_scenes(ch1["chapter_id"])] == [s2["scene_id"], s1["scene_id"]]
+
+        assert SS.delete_chapter(ch1["chapter_id"]) is True
+        assert SS.list_scenes(ch1["chapter_id"]) == []
+        assert ch2["chapter_id"] in [c["chapter_id"] for c in SS.list_chapters()]
+    finally:
+        _restore_store(old, store)
+
+
+def test_catalog_search_any_blade_and_avatar():
+    from cogs.story import story_store as SS
+
+    beys = SS.search_beys("Valkyrie", limit=10)
+    assert any("Valkyrie" in b["name"] for b in beys)
+
+    avatars = SS.search_avatars("Valt", limit=10)
+    assert any("Valt" in str(a.get("name", "")) for a in avatars)
+
+
+def test_story_scene_card_renderer(tmp_path):
+    from utils.story_card import render_story_scene_card
+
+    npc_bytes = _make_png_bytes((400, 400), (59, 130, 246, 255))
+    bg_bytes = _make_png_bytes((1280, 720), (30, 40, 70, 255))
+
+    # 1. NPC vs Player ("You") with background + battle badge
+    buf1 = render_story_scene_card(
+        chapter_title="Chapter 1: School Rooftop",
+        scene_index=0,
+        total_scenes=4,
+        dialogue="Hey! Think you can keep up with Victory Valkyrie's speed?",
+        active_side="right",
+        left_speaker={"name": "BladerZero", "accent": "#3B82F6", "avatar_url": None},
+        right_speaker={"name": "Valt Aoi", "accent": "#EF4444", "image_bytes": npc_bytes},
+        bg_bytes=bg_bytes,
+        battle_label="Valt (Victory Valkyrie)",
+    )
+    assert buf1 is not None
+    with Image.open(buf1) as im:
+        assert im.size == (1280, 720)
+
+    # 2. Beyblade spirit vs Avatar + Narrator long text wrap
+    buf2 = render_story_scene_card(
+        chapter_title="Chapter 2: Spirit Resonance",
+        scene_index=2,
+        total_scenes=5,
+        dialogue=("The stadium shook as both Beyblades collided in the center ring. " * 6),
+        active_side="narrator",
+        left_speaker={"name": "Victory Valkyrie", "accent": "#F59E0B", "blade_name": "Victory Valkyrie"},
+        right_speaker=None,
+    )
+    assert buf2 is not None
+    with Image.open(buf2) as im:
+        assert im.size == (1280, 720)
+
+
+def test_storywriter_permissions(tmp_path):
+    old, store = _install_temp_store(tmp_path)
+    try:
+        from cogs.story import story_permissions as SP
+        from cogs.admin.actions import MASTER_ID
+
+        admin = SimpleNamespace(id=MASTER_ID, roles=[])
+        writer_by_name = SimpleNamespace(id=501, roles=[SimpleNamespace(id=10, name="Storywriter")])
+        writer_by_cfg_role = SimpleNamespace(id=502, roles=[SimpleNamespace(id=999, name="Lore Master")])
+        writer_by_uid = SimpleNamespace(id=503, roles=[])
+        plain_user = SimpleNamespace(id=504, roles=[SimpleNamespace(id=20, name="Member")])
+
+        assert SP.is_storywriter(admin) is True
+        assert SP.is_storywriter(writer_by_name) is True
+        assert SP.is_storywriter(writer_by_cfg_role) is False
+        assert SP.is_storywriter(writer_by_uid) is False
+        assert SP.is_storywriter(plain_user) is False
+
+        SP.set_storywriter_role_id(999)
+        assert SP.add_storywriter_user(503) is True
+        assert SP.add_storywriter_user(503) is False
+
+        assert SP.is_storywriter(writer_by_cfg_role) is True
+        assert SP.is_storywriter(writer_by_uid) is True
+        assert SP.is_storywriter(plain_user) is False
+
+        assert SP.can_edit_rewards(writer_by_uid) is True
+        SP.set_storywriter_rewards_allowed(False)
+        assert SP.can_edit_rewards(writer_by_uid) is False
+        assert SP.can_edit_rewards(admin) is True
+
+        assert SP.remove_storywriter_user(503) is True
+        assert SP.is_storywriter(writer_by_uid) is False
+    finally:
+        _restore_store(old, store)
+
+
+def test_story_reader_resolution_rewards_and_battle(tmp_path):
+    old, store = _install_temp_store(tmp_path)
+    try:
+        from utils import database as DB
+        from cogs.story import story_store as SS
+        from cogs.story import story_reader as SR
+        from cogs.story import story_match as SM
+
+        av = SS.save_asset("avatar", "Shu", _make_png_bytes((300, 300)))
+        npc = SS.save_character("Shu Kurenai", asset_id=av["asset_id"])
+        ch1 = SS.save_chapter(
+            "Intro", "First chapter", published=True,
+            reward_coins=750, reward_xp=100,
+            reward_blade="Victory Valkyrie", reward_avatar_id="avatar_s107",
+        )
+        ch2 = SS.save_chapter("Locked", "Next", published=True, unlock_chapter_id=ch1["chapter_id"])
+
+        player = SimpleNamespace(id=777001, display_name="HeroBlader", display_avatar=None)
+        profile = DB._get_user_sync(player.id)
+        unlocked, _ = SS.is_chapter_unlocked(profile, ch2)
+        assert unlocked is False
+
+        # Speaker resolution across all types
+        p_pay = asyncio.run(SR.resolve_speaker_payload(None, "player", None, player))
+        n_pay = asyncio.run(SR.resolve_speaker_payload(None, "npc", npc["char_id"], player))
+        a_pay = asyncio.run(SR.resolve_speaker_payload(None, "avatar", "avatar_s107", player))
+        b_pay = asyncio.run(SR.resolve_speaker_payload(None, "bey", "Victory Valkyrie", player))
+        assert p_pay["name"] == "HeroBlader"
+        assert n_pay["name"] == "Shu Kurenai" and n_pay["image_bytes"] is not None
+        assert a_pay["name"] == "Valt Aoi"
+        assert b_pay["blade_name"] == "Victory Valkyrie"
+
+        # First-clear rewards are atomic and one-time
+        r1 = SR.claim_chapter_rewards(player.id, ch1)
+        assert r1["first_clear"] is True
+        assert r1["coins"] == 750
+        assert r1["xp"] == 100
+        assert r1["blade"] == "Victory Valkyrie"
+        assert r1["avatar_name"] == "Valt Aoi"
+
+        coins_after_first = DB._get_user_sync(player.id)["coins"]
+        assert coins_after_first >= 750  # 750 reward + any trainer level-up coins
+
+        r2 = SR.claim_chapter_rewards(player.id, ch1)
+        assert r2["first_clear"] is False
+        assert r2["coins"] == 0
+        assert r2["blade"] is None
+
+        prof_after = DB._get_user_sync(player.id)
+        assert prof_after["coins"] == coins_after_first
+        assert "Victory Valkyrie" in prof_after["inventory"]
+        assert "story_campaign:" + ch1["chapter_id"] in prof_after.get("avatar_rewards", {})
+        unlocked_after, _ = SS.is_chapter_unlocked(prof_after, ch2)
+        assert unlocked_after is True
+
+        # Battle checkpoint builder
+        built = SM.build_opponent_blade("Victory Valkyrie", level=90)
+        assert built is not None
+        blade, _gain = built
+        match = SM.StoryBattleMatch(
+            None, None, player, blade,
+            title="Intro", opponent_name="Valt", opponent_blade_name="Victory Valkyrie",
+            level=90, difficulty="elite", avatar_id="avatar_s107", victory_target=3,
+        )
+        assert match.decided() is False
+    finally:
+        _restore_store(old, store)

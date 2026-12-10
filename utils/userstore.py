@@ -228,6 +228,69 @@ CREATE TABLE IF NOT EXISTS community_giveaway_entries (
     entered_at  REAL NOT NULL,
     PRIMARY KEY (giveaway_id, user_id)
 );
+
+-- ── Story Mode Campaigns & Assets ────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS story_config (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS story_assets (
+    asset_id   TEXT PRIMARY KEY,
+    kind       TEXT NOT NULL,          -- 'avatar' | 'bg'
+    name       TEXT NOT NULL,
+    mime       TEXT NOT NULL,
+    data       BLOB NOT NULL,
+    created_by TEXT,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_story_assets_kind ON story_assets(kind, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS story_characters (
+    char_id      TEXT PRIMARY KEY,
+    name         TEXT NOT NULL,
+    tagline      TEXT NOT NULL DEFAULT '',
+    accent_color TEXT NOT NULL DEFAULT '#3B82F6',
+    asset_id     TEXT,
+    created_by   TEXT,
+    updated_at   REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS story_chapters (
+    chapter_id        TEXT PRIMARY KEY,
+    sort_order        INTEGER NOT NULL DEFAULT 0,
+    title             TEXT NOT NULL,
+    description       TEXT NOT NULL DEFAULT '',
+    cover_asset_id    TEXT,
+    published         INTEGER NOT NULL DEFAULT 0,
+    unlock_chapter_id TEXT,
+    reward_coins      INTEGER NOT NULL DEFAULT 0,
+    reward_xp         INTEGER NOT NULL DEFAULT 0,
+    reward_blade      TEXT,
+    reward_avatar_id  TEXT,
+    created_by        TEXT,
+    updated_at        REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_story_chapters_order ON story_chapters(sort_order ASC, updated_at ASC);
+
+CREATE TABLE IF NOT EXISTS story_scenes (
+    scene_id         TEXT PRIMARY KEY,
+    chapter_id       TEXT NOT NULL,
+    scene_order      INTEGER NOT NULL DEFAULT 0,
+    left_type        TEXT NOT NULL DEFAULT 'none',
+    left_ref         TEXT,
+    right_type       TEXT NOT NULL DEFAULT 'none',
+    right_ref        TEXT,
+    active_side      TEXT NOT NULL DEFAULT 'left',
+    speaker_override TEXT,
+    dialogue         TEXT NOT NULL DEFAULT '',
+    bg_asset_id      TEXT,
+    battle_json      TEXT,
+    choices_json     TEXT,
+    updated_at       REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_story_scenes_chapter ON story_scenes(chapter_id, scene_order ASC, updated_at ASC);
 """
 
 
@@ -1305,3 +1368,231 @@ class UserStore:
             "SELECT COUNT(*) AS n FROM community_giveaway_entries "
             "WHERE giveaway_id = ?", (str(giveaway_id),)).fetchone()
         return int(row["n"]) if row else 0
+
+    # ── Story Mode Campaigns & Assets ────────────────────────────────────────
+    def story_config_get(self, key: str) -> Optional[str]:
+        self.ensure_ready()
+        row = self._conn().execute(
+            "SELECT value FROM story_config WHERE key = ?",
+            (str(key),)).fetchone()
+        return row["value"] if row else None
+
+    def story_config_put(self, key: str, value: str) -> None:
+        self.ensure_ready()
+        self._conn().execute(
+            "INSERT OR REPLACE INTO story_config (key, value, updated_at) "
+            "VALUES (?, ?, ?)", (str(key), str(value), time.time()))
+
+    _STORY_ASSET_COLS = ("asset_id", "kind", "name", "mime", "data",
+                         "created_by", "created_at")
+
+    def story_asset_put(self, row: dict) -> None:
+        self.ensure_ready()
+        data = dict(row)
+        data.setdefault("created_at", time.time())
+        vals = tuple(data.get(c) for c in self._STORY_ASSET_COLS)
+        marks = ",".join("?" for _ in self._STORY_ASSET_COLS)
+        self._conn().execute(
+            f"INSERT OR REPLACE INTO story_assets "
+            f"({','.join(self._STORY_ASSET_COLS)}) VALUES ({marks})", vals)
+
+    def story_asset_get(self, asset_id: str) -> Optional[dict]:
+        self.ensure_ready()
+        row = self._conn().execute(
+            "SELECT * FROM story_assets WHERE asset_id = ?",
+            (str(asset_id),)).fetchone()
+        if not row:
+            return None
+        out = dict(row)
+        if out.get("data") is not None:
+            out["data"] = bytes(out["data"])
+        return out
+
+    def story_asset_list(self, kind: Optional[str] = None) -> list[dict]:
+        self.ensure_ready()
+        if kind:
+            rows = self._conn().execute(
+                "SELECT asset_id, kind, name, mime, created_by, created_at "
+                "FROM story_assets WHERE kind = ? ORDER BY created_at DESC",
+                (str(kind),))
+        else:
+            rows = self._conn().execute(
+                "SELECT asset_id, kind, name, mime, created_by, created_at "
+                "FROM story_assets ORDER BY created_at DESC")
+        return [dict(r) for r in rows]
+
+    def story_asset_delete(self, asset_id: str) -> bool:
+        self.ensure_ready()
+        conn = self._conn()
+        before = conn.total_changes
+        conn.execute("DELETE FROM story_assets WHERE asset_id = ?",
+                     (str(asset_id),))
+        return conn.total_changes > before
+
+    _STORY_CHAR_COLS = ("char_id", "name", "tagline", "accent_color",
+                        "asset_id", "created_by", "updated_at")
+
+    def story_char_put(self, row: dict) -> None:
+        self.ensure_ready()
+        data = dict(row)
+        data.setdefault("tagline", "")
+        data.setdefault("accent_color", "#3B82F6")
+        data.setdefault("updated_at", time.time())
+        vals = tuple(data.get(c) for c in self._STORY_CHAR_COLS)
+        marks = ",".join("?" for _ in self._STORY_CHAR_COLS)
+        self._conn().execute(
+            f"INSERT OR REPLACE INTO story_characters "
+            f"({','.join(self._STORY_CHAR_COLS)}) VALUES ({marks})", vals)
+
+    def story_char_get(self, char_id: str) -> Optional[dict]:
+        self.ensure_ready()
+        row = self._conn().execute(
+            "SELECT * FROM story_characters WHERE char_id = ?",
+            (str(char_id),)).fetchone()
+        return dict(row) if row else None
+
+    def story_char_list(self) -> list[dict]:
+        self.ensure_ready()
+        rows = self._conn().execute(
+            "SELECT * FROM story_characters ORDER BY name COLLATE NOCASE ASC")
+        return [dict(r) for r in rows]
+
+    def story_char_delete(self, char_id: str) -> bool:
+        self.ensure_ready()
+        conn = self._conn()
+        before = conn.total_changes
+        conn.execute("DELETE FROM story_characters WHERE char_id = ?",
+                     (str(char_id),))
+        return conn.total_changes > before
+
+    _STORY_CHAPTER_COLS = (
+        "chapter_id", "sort_order", "title", "description", "cover_asset_id",
+        "published", "unlock_chapter_id", "reward_coins", "reward_xp",
+        "reward_blade", "reward_avatar_id", "created_by", "updated_at",
+    )
+
+    def story_chapter_put(self, row: dict) -> None:
+        self.ensure_ready()
+        data = dict(row)
+        data.setdefault("sort_order", 0)
+        data.setdefault("description", "")
+        data["published"] = 1 if data.get("published") else 0
+        data["reward_coins"] = int(data.get("reward_coins") or 0)
+        data["reward_xp"] = int(data.get("reward_xp") or 0)
+        data.setdefault("updated_at", time.time())
+        vals = tuple(data.get(c) for c in self._STORY_CHAPTER_COLS)
+        marks = ",".join("?" for _ in self._STORY_CHAPTER_COLS)
+        self._conn().execute(
+            f"INSERT OR REPLACE INTO story_chapters "
+            f"({','.join(self._STORY_CHAPTER_COLS)}) VALUES ({marks})", vals)
+
+    @staticmethod
+    def _story_chapter_row(row) -> dict:
+        out = dict(row)
+        out["published"] = bool(out.get("published"))
+        return out
+
+    def story_chapter_get(self, chapter_id: str) -> Optional[dict]:
+        self.ensure_ready()
+        row = self._conn().execute(
+            "SELECT * FROM story_chapters WHERE chapter_id = ?",
+            (str(chapter_id),)).fetchone()
+        return self._story_chapter_row(row) if row else None
+
+    def story_chapter_list(self, published_only: bool = False) -> list[dict]:
+        self.ensure_ready()
+        if published_only:
+            rows = self._conn().execute(
+                "SELECT * FROM story_chapters WHERE published = 1 "
+                "ORDER BY sort_order ASC, updated_at ASC")
+        else:
+            rows = self._conn().execute(
+                "SELECT * FROM story_chapters "
+                "ORDER BY sort_order ASC, updated_at ASC")
+        return [self._story_chapter_row(r) for r in rows]
+
+    def story_chapter_delete(self, chapter_id: str) -> bool:
+        self.ensure_ready()
+        conn = self._conn()
+        before = conn.total_changes
+        conn.execute("DELETE FROM story_scenes WHERE chapter_id = ?",
+                     (str(chapter_id),))
+        conn.execute("DELETE FROM story_chapters WHERE chapter_id = ?",
+                     (str(chapter_id),))
+        return conn.total_changes > before
+
+    _STORY_SCENE_COLS = (
+        "scene_id", "chapter_id", "scene_order", "left_type", "left_ref",
+        "right_type", "right_ref", "active_side", "speaker_override",
+        "dialogue", "bg_asset_id", "battle_json", "choices_json", "updated_at",
+    )
+
+    def story_scene_put(self, row: dict) -> None:
+        self.ensure_ready()
+        data = dict(row)
+        for key in ("battle_json", "choices_json"):
+            if isinstance(data.get(key), (dict, list)):
+                data[key] = json.dumps(data[key])
+        data.setdefault("scene_order", 0)
+        data.setdefault("left_type", "none")
+        data.setdefault("right_type", "none")
+        data.setdefault("active_side", "left")
+        data.setdefault("dialogue", "")
+        data.setdefault("updated_at", time.time())
+        vals = tuple(data.get(c) for c in self._STORY_SCENE_COLS)
+        marks = ",".join("?" for _ in self._STORY_SCENE_COLS)
+        self._conn().execute(
+            f"INSERT OR REPLACE INTO story_scenes "
+            f"({','.join(self._STORY_SCENE_COLS)}) VALUES ({marks})", vals)
+
+    @staticmethod
+    def _story_scene_row(row) -> dict:
+        out = dict(row)
+        for key, default in (("battle_json", None), ("choices_json", [])):
+            raw = out.get(key)
+            if raw is None or raw == "":
+                out[key] = default
+            elif isinstance(raw, str):
+                try:
+                    out[key] = json.loads(raw)
+                except (json.JSONDecodeError, ValueError, TypeError):
+                    out[key] = default
+        return out
+
+    def story_scene_get(self, scene_id: str) -> Optional[dict]:
+        self.ensure_ready()
+        row = self._conn().execute(
+            "SELECT * FROM story_scenes WHERE scene_id = ?",
+            (str(scene_id),)).fetchone()
+        return self._story_scene_row(row) if row else None
+
+    def story_scene_list(self, chapter_id: str) -> list[dict]:
+        self.ensure_ready()
+        rows = self._conn().execute(
+            "SELECT * FROM story_scenes WHERE chapter_id = ? "
+            "ORDER BY scene_order ASC, updated_at ASC", (str(chapter_id),))
+        return [self._story_scene_row(r) for r in rows]
+
+    def story_scene_delete(self, scene_id: str) -> bool:
+        self.ensure_ready()
+        conn = self._conn()
+        before = conn.total_changes
+        conn.execute("DELETE FROM story_scenes WHERE scene_id = ?",
+                     (str(scene_id),))
+        return conn.total_changes > before
+
+    def story_scene_reorder(self, chapter_id: str, ordered_ids: list[str]) -> None:
+        self.ensure_ready()
+        conn = self._conn()
+        ts = time.time()
+        conn.execute("BEGIN")
+        try:
+            for idx, sid in enumerate(ordered_ids):
+                conn.execute(
+                    "UPDATE story_scenes SET scene_order = ?, updated_at = ? "
+                    "WHERE scene_id = ? AND chapter_id = ?",
+                    (idx, ts, str(sid), str(chapter_id)))
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise

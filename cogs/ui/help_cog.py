@@ -178,12 +178,14 @@ COMMAND_DATA = {
         (";reportchannel",  "📥 [Staff] Where /bugs and /suggest land"),
     ],
     "story": [
-        (";story",             "🏫 Open the School League and pick a battle"),
+        (";story",             "📖 Open Story Mode (School League & Visual Story Campaigns)"),
         (";story <n>",         "Jump straight in, e.g. `;story 3` or `;story 3 nightmare`"),
-        (";storymap",          "All eight battles, your progress and the difficulty toggle"),
+        (";storymap",          "All eight School League battles, your progress and difficulty"),
         (";storyinfo <n>",     "Opponent stats, reward and whether it's unlocked"),
         (";storystats",        "Your School League record on both difficulties"),
-        ("/story",             "The same picker as a menu — chapter, battle, difficulty"),
+        ("/story",             "Open the Story Mode hub menu"),
+        (";storystudio",       "✍️ [Storywriter] Build image stories, upload photos & publish"),
+        (";storywriter",       "⚙️ [Admin] Assign the Storywriter role or manage writers"),
     ],
     "battle": [
         ("/battle player [bey_level] [avatars] [format]", "Challenge 1v1 or 3v3 Burst Rival, with optional fixed levels & avatars"),
