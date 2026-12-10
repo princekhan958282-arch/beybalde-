@@ -327,13 +327,21 @@ class AttackManager:
             if hit0_crit is not None:
                 self._active_crit_hits[mkey] = hit0_crit
                 ostats = self._apply_def_ignore_to_ostats(okey, ostats, hit0_crit[1])
+        from . import corruption
+        calc_mblade = mblade
+        if mmove == MOVE_ATTACK and corruption.is_corrupted(self.session, mkey):
+            _bp = dict(mblade.get("button_profile") or {})
+            _atk_bp = dict(_bp.get("attack") or {})
+            _atk_bp["move_power"] = float(_atk_bp.get("move_power", 100.0)) * corruption.CORRUPTED_MOVE_MULT
+            _bp["attack"] = _atk_bp
+            calc_mblade = dict(mblade, button_profile=_bp)
         dmg_dealt, dmg_taken, matchup, is_crit = calc_damage(
-            mmove, mstats, ostats, mblade, omove
+            mmove, mstats, ostats, calc_mblade, omove
         )
         if mmove == MOVE_ATTACK and omove == MOVE_DEFENSE and requiem.unguarded(self.session, okey):
             # Requiem Whip removes Defense's Attack guard reduction and counter.
             dmg_dealt, _, _, _ = calc_damage(
-                MOVE_ATTACK, mstats, ostats, mblade, MOVE_ATTACK)
+                MOVE_ATTACK, mstats, ostats, calc_mblade, MOVE_ATTACK)
             dmg_taken = 0
             matchup = "win"
         guard_broken = getattr(self.session, "_guard_broken_this_round", set())
@@ -346,7 +354,7 @@ class AttackManager:
                 else ostats.get("defense", 50)
             )
             raw = base_damage(mstats.get("level", mblade.get("level", 1)),
-                              move_power(mblade, mmove),
+                              move_power(calc_mblade, mmove),
                               mstats.get("attack", 50), effective_defense)
             dmg_dealt = raw
             dmg_taken = 0
@@ -409,6 +417,19 @@ class AttackManager:
             elif dmg_taken > 0:
                 # A bypassed counter must never survive this pairing.
                 dmg_taken = 0
+
+        # ── Storm Spriggan CS: Shadow Crux Overdrive (2x Defense guard/counter) ─
+        if (
+            omove == MOVE_DEFENSE
+            and corruption.is_corrupted(self.session, okey)
+            and not piercing_defense
+            and okey not in guard_broken
+            and not requiem.unguarded(self.session, okey)
+        ):
+            if mmove == MOVE_ATTACK and dmg_dealt > 0:
+                dmg_dealt *= 0.5
+            if dmg_taken > 0:
+                dmg_taken *= corruption.CORRUPTED_MOVE_MULT
 
         # ── Defender's counter bonus ─────────────────────────────────────────
         # `dmg_taken` is the counter the DEFENDER lands on us, so the bonus is
@@ -778,6 +799,8 @@ class AttackManager:
         matchup_p1: str,
         matchup_p2: str,
         extra_logs: list[str],
+        round_names: Optional[dict[str, str]] = None,
+        round_moves: Optional[dict[str, Optional[str]]] = None,
     ) -> list[str]:
         """Build the compact two-column round results block for Discord embeds.
 
@@ -818,8 +841,14 @@ class AttackManager:
             return _EMOJI.sub("", line).strip(" —-·")
 
         def _move_block(member, key: str, move: str, dmg: int, matchup: str) -> list[str]:
-            blade = self.session.blades[key].get("name", member.display_name)
-            out = [f"**{blade} used {MOVE_SHORT.get(move, move)}!**"]
+            from . import corruption
+            blade = (round_names or {}).get(key) or self.session.blades[key].get("name", member.display_name)
+            move_name = (
+                (round_moves or {}).get(key)
+                or corruption.move_display_name(self.session, key, move)
+                or MOVE_SHORT.get(move, move)
+            )
+            out = [f"**{blade} used {move_name}!**"]
             if move in (MOVE_CHARGE,):
                 out.append("Special gauge charged up!")
             elif move == MOVE_STAMINA:
@@ -843,8 +872,8 @@ class AttackManager:
             return out
 
         lines: list[str] = []
-        b1n = self.session.blades[k1].get("name", p1.display_name)
-        b2n = self.session.blades[k2].get("name", p2.display_name)
+        b1n = (round_names or {}).get(k1) or self.session.blades[k1].get("name", p1.display_name)
+        b2n = (round_names or {}).get(k2) or self.session.blades[k2].get("name", p2.display_name)
 
         # ── Classify extra logs per blade, extract cost lines ─────────────────
         _STA_RE  = _re.compile(r"stamina cost: (-[\d.]+)\s*→\s*`?([\d.]+)`?")
@@ -986,6 +1015,7 @@ class AttackManager:
         if (mblade.get("special_requires") or {}).get("cooldown_name") == "burst_finisher":
             ab_eng.cooldowns[(mkey, "burst_finisher")] = 4
         _min_hit_dmg = int(_sm_block.get("min_hit_damage", 0) or 0)
+        from . import corruption
         _spc = getattr(self.session, "special_stats", {}).get(mkey)
         from .purification import effective_stats
         og = getattr(self.session, "original_generation", None)
@@ -1090,6 +1120,10 @@ class AttackManager:
         if _mh_mult != 1.0:
             for _i in range(min(_authored, len(hit_table))):
                 hit_table[_i] = int(round(hit_table[_i] * _mh_mult))
+        _cs_mult = corruption.special_damage_multiplier(self.session, mkey)
+        if _cs_mult != 1.0:
+            per_hit = int(round(per_hit * _cs_mult))
+            hit_table = [int(round(v * _cs_mult)) for v in hit_table]
 
         # Optional per-hit rider that reads live battle state. Authored as
         # `special_move.per_hit_bonus`, one entry per hit, null where a hit has

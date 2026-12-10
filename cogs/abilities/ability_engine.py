@@ -56,7 +56,7 @@ from cogs.battle.constants import (
     SPECIAL_GAUGE_MAX,
 )
 from cogs.battle.damage_filter import DamageFilter
-from cogs.battle import purification
+from cogs.battle import corruption, purification
 from .legacy_convert import legacy_convert
 from .extended_effects import ExtendedEffects, OPS as EXTENDED_OPS
 from .genetic_engine import GeneticEngine
@@ -412,6 +412,8 @@ class AbilityEngine:
                     rule['_cooldown_name'] = f'rule:{name}:{rid}'
             self._compiled[name] = list(enumerate(rules))
         out = self._compiled[name]
+        if key and corruption.is_corrupted(self.session, key):
+            out = [(i, r) for i, r in out if r.get("_name") != "Spriggan Layer"]
         # honour ability_2 disable for rule sets too (rules tagged with _ab_index)
         if key and self.ability_2_disabled.get(key):
             # These opt-in on_special operations author the Special itself;
@@ -1272,22 +1274,34 @@ class AbilityEngine:
                     logs.append(f"💨 **{ab_name}** — attack EVADED!")
                 dmg_dealt = 0
             elif kind == "reflect_pct":
+                eff_val = float(val) * corruption.special_effect_multiplier(self.session, key)
+                eff_label = (
+                    corruption.CORRUPTED_MOVES[MOVE_SPECIAL]
+                    if corruption.is_corrupted(self.session, key) and ab_name == "Counter Break"
+                    else ab_name
+                )
                 if (getattr(self.session, 'defer_landed_hit_effects', False)
                         and rule.get('when') == 'on_take_damage'):
-                    self.staged_reflections.setdefault(okey, []).append((kind, float(val), ab_name))
+                    self.staged_reflections.setdefault(okey, []).append((kind, eff_val, eff_label))
                     continue
-                ref = math.ceil(dmg_dealt * float(val) / 100)
+                ref = math.ceil(dmg_dealt * eff_val / 100)
                 if ref > 0:
                     dmg_taken += ref
-                    logs.append(f"🪞 **{ab_name}** — reflected {ref} damage!")
+                    logs.append(f"🪞 **{eff_label}** — reflected {ref} damage!")
             elif kind == "reflect_flat":
+                eff_val = int(round(float(val) * corruption.special_effect_multiplier(self.session, key)))
+                eff_label = (
+                    corruption.CORRUPTED_MOVES[MOVE_SPECIAL]
+                    if corruption.is_corrupted(self.session, key) and ab_name == "Counter Break"
+                    else ab_name
+                )
                 if (getattr(self.session, 'defer_landed_hit_effects', False)
                         and rule.get('when') == 'on_take_damage'):
-                    self.staged_reflections.setdefault(okey, []).append((kind, float(val), ab_name))
+                    self.staged_reflections.setdefault(okey, []).append((kind, float(eff_val), eff_label))
                     continue
-                if dmg_dealt > 0 and int(val) > 0:
-                    dmg_taken += int(val)
-                    logs.append(f"🪞 **{ab_name}** — reflected {int(val)} damage!")
+                if dmg_dealt > 0 and eff_val > 0:
+                    dmg_taken += eff_val
+                    logs.append(f"🪞 **{eff_label}** — reflected {eff_val} damage!")
             elif kind == "shield":
                 amount = self._bounded_shield(key, int(val), op)
                 self.st.add_shield(key, amount)
@@ -2207,7 +2221,10 @@ class AbilityEngine:
                 self.ability_2_disabled[okey] = True
                 logs.append(f"🚫 **{ab_name}** — enemy's 2nd ability disabled!")
             elif kind == "log":
-                logs.append(str(op.get("text", "")))
+                txt = str(op.get("text", ""))
+                if corruption.is_corrupted(self.session, key) and "Counter Break" in txt:
+                    txt = txt.replace("Counter Break", corruption.CORRUPTED_MOVES[MOVE_SPECIAL])
+                logs.append(txt)
             # unknown op: skip silently (forward-compat for new ops)
 
         return dmg_dealt, dmg_taken
