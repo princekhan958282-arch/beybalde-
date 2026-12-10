@@ -281,6 +281,8 @@ def resolve_special_hits(blade: dict,
     # which is the exact floor the flag exists to opt out of.
     if sm.get("non_damage"):
         return [0] * max(1, hits)
+    if sm.get("damage_formula"):
+        return [per_hit] * max(1, hits)
     raw = sm.get("damage_per_hit")
     if not isinstance(raw, list) or not raw:
         return [per_hit] * max(1, hits)

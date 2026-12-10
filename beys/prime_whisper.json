@@ -25,7 +25,7 @@
   "ability": {
     "name": "Hex Plating",
     "trigger": "on_take_damage",
-    "description": "The heavy gold and purple hexagonal armor on its chassis provides superior bulk. Reduces incoming physical Attack damage by 15% and grants a 20% chance to drain 15 Stamina from the opponent upon contact.",
+    "description": "The heavy gold and purple hexagonal armor on its chassis provides superior bulk. Reduces incoming physical Attack damage by 15% and grants a 20% chance to drain 1.5 Stamina from the opponent upon contact.",
     "rules": [
       {
         "when": "on_take_damage",
@@ -56,7 +56,7 @@
     {
       "name": "Hex Plating",
       "trigger": "on_take_damage",
-      "description": "The heavy gold and purple hexagonal armor on its chassis provides superior bulk. Reduces incoming physical Attack damage by 15% and grants a 20% chance to drain 15 Stamina from the opponent upon contact.",
+      "description": "The heavy gold and purple hexagonal armor on its chassis provides superior bulk. Reduces incoming physical Attack damage by 15% and grants a 20% chance to drain 1.5 Stamina from the opponent upon contact.",
       "rules": [
         {
           "when": "on_take_damage",
@@ -185,9 +185,7 @@
     "name": "Gilded Purge",
     "description": "Channels energy into the six outer hexagonal nodes to unleash a heavy, concentrated shockwave. Deals Special damage equal to 120% of its current Defense stat and lowers the opponent's Attack by 10% for two turns.",
     "hits": 1,
-    "damage_per_hit": [
-      100
-    ],
+    "damage_per_hit": 100,
     "total_damage": 100,
     "damage_formula": {
       "defense": 1.2
