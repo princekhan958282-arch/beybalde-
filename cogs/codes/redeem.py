@@ -52,6 +52,39 @@ def _load() -> dict:
 
 # ── Reward spec parsing ───────────────────────────────────────────────────────
 
+def _parse_card_reward(value: str, *, kind: str, cards: list[dict],
+                       item_label: str, hint: str) -> tuple[Optional[dict], Optional[str]]:
+    """Parse `<name_or_id>[@level][#stars]` for avatar and bitbeast rewards."""
+    from cogs.avatar import avatar_config as C
+    stars, level = 1, 1
+    if "#" in value:
+        value, raw = value.rsplit("#", 1)
+        if not raw.isdigit() or not 1 <= int(raw) <= C.MAX_STARS:
+            return None, f"{item_label} stars must be from 1 to {C.MAX_STARS}."
+        stars = int(raw)
+    if "@" in value:
+        value, raw = value.rsplit("@", 1)
+        if not raw.isdigit() or not 1 <= int(raw) <= C.MAX_CARD_LEVEL:
+            return None, f"{item_label} level must be from 1 to {C.MAX_CARD_LEVEL}."
+        level = int(raw)
+    value = value.strip()
+    if not value:
+        return None, f"Enter a {item_label.lower()} name or ID. {hint}"
+    vl = value.lower()
+    exact = [a for a in cards if a["id"].lower() == vl or a["name"].lower() == vl]
+    hits = exact or [a for a in cards if vl in a["name"].lower()]
+    if not hits:
+        return None, f"No {item_label.lower()} matching **{value}**. {hint}"
+    if len(hits) > 1:
+        shown = ", ".join(f"**{a['name']}**" for a in hits[:8])
+        more = f" …and {len(hits) - 8} more" if len(hits) > 8 else ""
+        return None, (f"**{value}** matches {len(hits)} {item_label.lower()}s: {shown}{more}. "
+                      f"Use the full name or the id.")
+    av = hits[0]
+    return {"kind": kind, "value": av["id"], "label": av["name"],
+            "level": level, "stars": stars}, None
+
+
 def parse_rewards(spec: str) -> tuple[Optional[list[dict]], Optional[str]]:
     """'coins:5000,blade:Dranzer' -> [{'kind':..,'value':..}] or (None, error)."""
     rewards = []
@@ -96,34 +129,28 @@ def parse_rewards(spec: str) -> tuple[Optional[list[dict]], Optional[str]]:
         elif kind in ("avatar", "avatarcard", "card"):
             # avatar:Tyson@5#8 means card level 5, 8 stars. Legacy names
             # without suffixes still grant level 1, 1 star.
-            from cogs.avatar import avatar_config as C
-            stars, level = 1, 1
-            if '#' in value:
-                value, raw = value.rsplit('#', 1)
-                if not raw.isdigit() or not 1 <= int(raw) <= C.MAX_STARS:
-                    return None, f'Avatar stars must be from 1 to {C.MAX_STARS}.'
-                stars = int(raw)
-            if '@' in value:
-                value, raw = value.rsplit('@', 1)
-                if not raw.isdigit() or not 1 <= int(raw) <= C.MAX_CARD_LEVEL:
-                    return None, f'Avatar level must be from 1 to {C.MAX_CARD_LEVEL}.'
-                level = int(raw)
-            value = value.strip()
             from cogs.avatar import avatar_engine
             cards = avatar_engine.get_all_avatars()
-            vl = value.lower()
-            exact = [a for a in cards if a["id"].lower() == vl or a["name"].lower() == vl]
-            hits = exact or [a for a in cards if vl in a["name"].lower()]
-            if not hits:
-                return None, f"No avatar matching **{value}**. `;avatars` lists them."
-            if len(hits) > 1:
-                shown = ", ".join(f"**{a['name']}**" for a in hits[:8])
-                more = f" …and {len(hits) - 8} more" if len(hits) > 8 else ""
-                return None, (f"**{value}** matches {len(hits)} avatars: {shown}{more}. "
-                              f"Use the full name or the id.")
-            av = hits[0]
-            rewards.append({"kind": "avatar", "value": av["id"], "label": av["name"],
-                            "level": level, "stars": stars})
+            reward, err = _parse_card_reward(
+                value, kind="avatar", cards=cards,
+                item_label="Avatar", hint="`;avatars` lists them.",
+            )
+            if err:
+                return None, err
+            rewards.append(reward)
+        elif kind in ("bitbeast", "bit_beast", "bb"):
+            from cogs.avatar import avatar_engine
+            from cogs.avatar.avatar_utils import is_bit_beast
+            cards = [a for a in avatar_engine.get_all_avatars() if is_bit_beast(a)]
+            names = ", ".join(a["name"] for a in cards[:8])
+            hint = f"Try: {names}." if cards else "No Bit Beasts are loaded."
+            reward, err = _parse_card_reward(
+                value, kind="bitbeast", cards=cards,
+                item_label="Bit Beast", hint=hint,
+            )
+            if err:
+                return None, err
+            rewards.append(reward)
         elif kind in ("bossbey", "bosscopy", "bossblade", "boss"):
             # boss beys are deliberately absent from beyblades.json (see
             # boss_info.py), so they can't go through the `blade:` path above
@@ -177,6 +204,8 @@ def describe(rewards: list[dict]) -> str:
             bits.append(f"👑 {casino_premium.PACKS[r['value']]['display']} pass")
         elif r["kind"] == "avatar":
             bits.append(f"🖼️ **{r.get('label', r['value'])}** (Lv.{r.get('level', 1)} · {r.get('stars', 1)}★)")
+        elif r["kind"] == "bitbeast":
+            bits.append(f"🐉 **{r.get('label', r['value'])}** (Bit Beast · Lv.{r.get('level', 1)} · {r.get('stars', 1)}★)")
         elif r["kind"] == "bossbey":
             grade = f" ({r['grade']})" if r.get("grade") else ""
             bits.append(f"👹 **{r['value'].title()}** boss copy{grade}")
@@ -243,13 +272,14 @@ async def grant(user_id: int, rewards: list[dict], *, source=None, channel_id=No
                 got.append(f"👑 {casino_premium.PACKS[r['value']]['display']} pass activated")
             except Exception:
                 got.append("👑 premium pass could not be applied — tell an admin")
-        elif r["kind"] == "avatar":
+        elif r["kind"] in ("avatar", "bitbeast"):
             label = r.get("label", r["value"])
+            emoji = "🐉" if r["kind"] == "bitbeast" else "🖼️"
             from cogs.avatar.avatar_rewards import enqueue
             await mutate_user(user_id, lambda p: enqueue(p, r['value'],
                 reward_id=f'code:{source}:{reward_index}' if source else None, channel_id=channel_id,
                 level=r.get('level', 1), stars=r.get('stars', 1)))
-            got.append(f"🖼️ **{label}** (Lv.{r.get('level', 1)} · {r.get('stars', 1)}★) — Keep/Sell decision pending (`;avatarrewards`)")
+            got.append(f"{emoji} **{label}** (Lv.{r.get('level', 1)} · {r.get('stars', 1)}★) — Keep/Sell decision pending (`;avatarrewards`)")
         elif r["kind"] == "bossbey":
             from cogs.battle.boss import boss_copy as bcopy
             from cogs.battle.boss import boss_info as binfo

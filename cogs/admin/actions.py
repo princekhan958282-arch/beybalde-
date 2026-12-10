@@ -912,7 +912,7 @@ async def _t_ban(ctx: ActionCtx) -> Result:
 # ══════════════════════════════════════════════════════════════════════════════
 
 @register("code_create", "Create a redeem code",
-          "type a spec: coins:5000 blade:Name@LEVEL avatar:Name bossbey:Name uses:100 days:7",
+          "type a spec: coins:5000 blade:Name@LEVEL avatar:Name bitbeast:Name bossbey:Name uses:100 days:7",
           "codes", needs=("text",))
 async def _code_create(ctx: ActionCtx) -> Result:
     from cogs.codes.redeem import _pretty, create_code, describe, parse_rewards
@@ -933,6 +933,8 @@ async def _code_create(ctx: ActionCtx) -> Result:
             uses = int(token[5:]) if token[5:].isdigit() else 0
         elif low.startswith("days:"):
             days = int(token[5:]) if token[5:].isdigit() else 0
+        elif ":" not in token and spec_parts:
+            spec_parts[-1] += " " + token
         else:
             spec_parts.append(token)
 
