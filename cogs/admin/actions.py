@@ -120,7 +120,7 @@ _state_cache: Optional[dict] = None
 
 
 def _blank_state() -> dict:
-    return {"maintenance": {}, "bans": {}, "battle_ui": "new"}
+    return {"maintenance": {}, "bans": {}, "battle_ui": "new", "corruption_users": []}
 
 
 def _state() -> dict:
@@ -136,6 +136,7 @@ def _state() -> dict:
                 data.setdefault("maintenance", {})
                 data.setdefault("bans", {})
                 data.setdefault("battle_ui", "new")
+                data.setdefault("corruption_users", [])
                 _state_cache = data
     return _state_cache
 
@@ -219,6 +220,69 @@ def ban_list() -> list[tuple[str, dict]]:
     """Newest ban first."""
     bans = (_state().get("bans") or {}).items()
     return sorted(bans, key=lambda kv: -float(kv[1].get("at") or 0))
+
+
+# ── Corruption Mode access list ──────────────────────────────────────────────
+
+def _coerce_uid(user_or_id) -> Optional[int]:
+    raw = getattr(user_or_id, "id", user_or_id)
+    try:
+        return int(raw) if raw is not None and not isinstance(raw, bool) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def corruption_users() -> list[int]:
+    """Sorted list of explicitly granted Corruption Mode user IDs."""
+    raw = _state().get("corruption_users") or []
+    out: set[int] = set()
+    for item in raw:
+        uid = _coerce_uid(item)
+        if uid is not None:
+            out.add(uid)
+    return sorted(out)
+
+
+def has_corruption_access(user_or_id) -> bool:
+    """True for bot owner(s) and granted user IDs. Never raises."""
+    try:
+        uid = _coerce_uid(user_or_id)
+        if uid is None:
+            return False
+        if uid in _get_admin_ids() or uid == MASTER_ID:
+            return True
+        return uid in set(corruption_users())
+    except Exception:                                    # noqa: BLE001
+        return False
+
+
+def grant_corruption_access(user_or_id) -> bool:
+    """Grant Corruption Mode access. Returns True if newly added."""
+    uid = _coerce_uid(user_or_id)
+    if uid is None:
+        raise ValueError("invalid user ID")
+    st = _state()
+    cur = corruption_users()
+    if uid in cur:
+        return False
+    cur.append(uid)
+    st["corruption_users"] = sorted(set(cur))
+    _save_state()
+    return True
+
+
+def revoke_corruption_access(user_or_id) -> bool:
+    """Revoke Corruption Mode access. Returns True if removed."""
+    uid = _coerce_uid(user_or_id)
+    if uid is None:
+        return False
+    st = _state()
+    cur = corruption_users()
+    if uid not in cur:
+        return False
+    st["corruption_users"] = [u for u in cur if u != uid]
+    _save_state()
+    return True
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -2106,6 +2170,34 @@ async def _maintenance_off(ctx: ActionCtx) -> Result:
         return Result(message="ℹ️ Maintenance mode is already off.")
     set_maintenance(False, "", ctx.invoker_id)
     return Result(message="✅ Maintenance mode **OFF** — the bot is open again.")
+
+
+@register("corruption_grant", "Grant Corruption Mode", "allow a player to use Storm Spriggan CS",
+          "system", needs=("user",))
+async def _corruption_grant(ctx: ActionCtx) -> Result:
+    added = grant_corruption_access(ctx.target_id)
+    if not added:
+        return Result(message=f"ℹ️ {ctx.target_mention()} already has **Corruption Mode** access.")
+    return Result(message=f"🌑 Granted **Corruption Mode** access to {ctx.target_mention()}.")
+
+
+@register("corruption_revoke", "Revoke Corruption Mode", "remove a player's Storm Spriggan CS access",
+          "system", needs=("user",))
+async def _corruption_revoke(ctx: ActionCtx) -> Result:
+    removed = revoke_corruption_access(ctx.target_id)
+    if not removed:
+        return Result(message=f"ℹ️ {ctx.target_mention()} does not have **Corruption Mode** access.")
+    return Result(message=f"✅ Revoked **Corruption Mode** access from {ctx.target_mention()}.")
+
+
+@register("corruption_list", "List Corruption Users", "show players granted Corruption Mode access",
+          "system")
+async def _corruption_list(ctx: ActionCtx) -> Result:
+    users = corruption_users()
+    lines = [f"• <@{uid}> (`{uid}`)" for uid in users]
+    desc = "\n".join(lines) if lines else "*No non-owner players granted yet.*"
+    e = _embed("🌑 Corruption Mode Access", 0x6A0DAD, desc)
+    return Result(embed=e)
 
 
 # `_rank_locked` and the control-server lock went with verification in v1.18.

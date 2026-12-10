@@ -156,6 +156,16 @@ class _InChannelControlPanel(discord.ui.View):
         if not getattr(session, "avatars_enabled", True) or not og or not og.states:
             self.remove_item(self.btn_blader_skill)
             self.remove_item(self.btn_bit_beast_skill)
+        from . import corruption
+        btn_state = corruption.active_button_for(session)
+        if btn_state is None:
+            self.remove_item(self.btn_corruption)
+        elif btn_state[1] == "mixed":
+            self.btn_corruption.label = "⚡ Corruption"
+        elif btn_state[1] == "stage2":
+            self.btn_corruption.label = "🌑 Corruption Boost"
+        else:
+            self.btn_corruption.label = "⚡ Storm Spriggan CS"
 
     @discord.ui.button(label="Blader Skill", emoji="👤", style=discord.ButtonStyle.primary, row=1)
     async def btn_blader_skill(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
@@ -276,6 +286,54 @@ class _InChannelControlPanel(discord.ui.View):
             await interaction.response.send_message(block, ephemeral=True)
             return
         await self._handle(interaction, MOVE_SPECIAL)
+
+    @discord.ui.button(label="⚡ Storm Spriggan CS", style=discord.ButtonStyle.danger, row=2)
+    async def btn_corruption(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        from . import corruption
+        uid = str(interaction.user.id)
+        if (
+            not self.session.is_player(interaction.user)
+            or self.session.finished
+            or self.session._current_view is not self
+            or not corruption.has_corruption_access(interaction.user.id)
+        ):
+            # Zero-response stealth gating: silently acknowledge without leaking anything.
+            await interaction.response.defer()
+            return
+        await interaction.response.defer(ephemeral=True)
+        async with self.session._resolve_lock:
+            if self.session.finished or self.session._current_view is not self:
+                return
+            if corruption.can_activate_stage1(self.session, uid):
+                ok, log_line, embed = corruption.activate_stage1(self.session, uid)
+            elif corruption.can_activate_stage2(self.session, uid):
+                ok, log_line, embed = corruption.activate_stage2(self.session, uid)
+            else:
+                return
+            if not ok:
+                return
+            await interaction.followup.send(log_line, ephemeral=True)
+            if embed is not None and getattr(self.session, "channel", None):
+                try:
+                    await self.session.channel.send(embed=embed)
+                except Exception:
+                    pass
+            try:
+                refreshed = _InChannelControlPanel(self.session)
+                self.session._current_view = refreshed
+                self.stop()
+                card = await self.session._battle_card_file()
+                if card and self.session.panel_msg is not None:
+                    p_embed = discord.Embed(
+                        title=f"⚔️ ROUND {self.session.round} — Choose your move!",
+                        color=discord.Color.dark_embed(),
+                    )
+                    p_embed.set_image(url="attachment://battle.jpg")
+                    await self.session.panel_msg.edit(embed=p_embed, attachments=[card], view=refreshed)
+                elif self.session.panel_msg is not None:
+                    await self.session.panel_msg.edit(embed=self.session._status_embed(), view=refreshed)
+            except Exception:
+                pass
 
     async def on_timeout(self) -> None:
         """Called by discord.py when the view timer expires (BATTLE_TIMEOUT seconds).
@@ -762,6 +820,8 @@ class BattleSession:
         self.winner_id: int | None = None
         self.loser_id:  int | None = None
         self._resolve_lock = asyncio.Lock()
+        from . import corruption
+        corruption.init_session(self)
 
     # ── Convenience property so legacy code can read self.stamina[key] ────────
     def _commit_skill(self, player_id) -> dict:
@@ -1024,6 +1084,8 @@ class BattleSession:
             form_tag = requiem.tag(self, key)
             if form_tag:
                 tags.append(form_tag)
+            from . import corruption
+            tags.extend(corruption.tags(self, key))
 
             atk_buff  = sum(b["amount"] for b in st.active_buffs.get(key, []) if b["stat"] == "attack")
             def_buff  = sum(b["amount"] for b in st.active_buffs.get(key, []) if b["stat"] == "defense")
@@ -1396,6 +1458,7 @@ class BattleSession:
         sm     = self.stamina_manager
 
         round_log: list[str] = []
+        self._round_corruption_embeds: list[discord.Embed] = []
         self._guard_broken_this_round.clear()
         self.ability.stamina_regen_applied_this_round = {k1: 0.0, k2: 0.0}
         self.ability.stamina_gained_by_op_this_round = {k1: [], k2: []}
@@ -1419,6 +1482,8 @@ class BattleSession:
 
         # ── Death check after DoT ─────────────────────────────────────────────
         if self.hp[k1] <= 0 or self.hp[k2] <= 0:
+            for c_embed in self._round_corruption_embeds:
+                await self.channel.send(embed=c_embed)
             await self._end_battle()
             return
 
@@ -1428,6 +1493,8 @@ class BattleSession:
                 self._mark_finish(key, "ringout")
                 self.hp[key] = 0
         if self.hp[k1] <= 0 or self.hp[k2] <= 0:
+            for c_embed in self._round_corruption_embeds:
+                await self.channel.send(embed=c_embed)
             await self._end_battle()
             return
 
@@ -1547,6 +1614,19 @@ class BattleSession:
             dmg_p2, counter_p2, matchup_p2,
         )
         round_log.extend(hp_logs)
+
+        from . import corruption
+        round_names = {k1: b1.get("name", "?"), k2: b2.get("name", "?")}
+        round_moves = {k: corruption.move_display_name(self, k, m) for k, m in ((k1, m1), (k2, m2))}
+        corruption.record_round_hits(
+            self, k1, k2, m1, m2,
+            am.committed_damage, counter_p1, counter_p2, round_log,
+        )
+        for key, move in ((k1, m1), (k2, m2)):
+            if move == MOVE_SPECIAL:
+                c_logs, c_embeds = corruption.on_special_executed(self, key)
+                round_log.extend(c_logs)
+                self._round_corruption_embeds.extend(c_embeds)
 
         # ── Passive stamina cancel on hit for Garuda & Trypio ─────────────────
         for key, other_key, blade in ((k1, k2, b1), (k2, k1, b2)):
@@ -1734,12 +1814,18 @@ class BattleSession:
             if self.hp[key] > 0 and self._ring_out_guard(key, round_log):
                 self._mark_finish(key, "ringout")
                 self.hp[key] = 0
+        for key in (k1, k2):
+            e_logs, e_embeds = corruption.end_of_turn(self, key)
+            round_log.extend(e_logs)
+            self._round_corruption_embeds.extend(e_embeds)
 
         # ── Build round summary (via AttackManager) ───────────────────────────
         lines = am.build_round_summary(
             p1, p2, k1, k2, m1, m2,
             dmg_p1, dmg_p2, matchup_p1, matchup_p2,
             round_log,
+            round_names=round_names,
+            round_moves=round_moves,
         )
 
         result_embed = discord.Embed(
@@ -1747,7 +1833,7 @@ class BattleSession:
             color=discord.Color.dark_embed(),
         )
         result_embed.set_author(
-            name=f"{b1.get('name','?')}  Vs.  {b2.get('name','?')}"
+            name=f"{round_names[k1]}  Vs.  {round_names[k2]}"
         )
         result_embed.set_footer(
             text=(f"Round {self.round}  •  "
@@ -1769,6 +1855,8 @@ class BattleSession:
         # ── Win condition check ───────────────────────────────────────────────
         if self.hp[k1] <= 0 or self.hp[k2] <= 0:
             await self.channel.send(embed=result_embed)
+            for c_embed in self._round_corruption_embeds:
+                await self.channel.send(embed=c_embed)
             await self._end_battle()
             return
 
@@ -1781,6 +1869,8 @@ class BattleSession:
         card_task = asyncio.create_task(self._battle_card_file())
         try:
             await self.channel.send(embed=result_embed)
+            for c_embed in self._round_corruption_embeds:
+                await self.channel.send(embed=c_embed)
             sm = getattr(self, "skills_manager", None) or getattr(self, "original_generation", None)
             if sm and hasattr(sm, "on_turn_start"):
                 sm.on_turn_start(self.round)
@@ -1865,6 +1955,8 @@ class BattleSession:
                 # engine state: mode + biggest stack counter
                 eng = self.ability
                 out.extend(eng.dranzer.tags(k))
+                from . import corruption
+                safe(lambda: out.extend(corruption.tags(self, k)))
                 safe(lambda: out.append(f"MODE {eng.modes[k]}") if eng.modes.get(k) else None)
                 def _stacks():
                     best = max(((n, v) for (kk, n), v in eng.counters.items()
@@ -1929,7 +2021,14 @@ class BattleSession:
             # of its own and one debug line does not justify adding one.
             pass
         # Re-read: a rule may have just restored the bar.
-        return stab.check_ring_out(key)
+        is_out = stab.check_ring_out(key)
+        if is_out:
+            from . import corruption
+            c_logs, c_embeds = corruption.cleanup_on_ringout(self, key)
+            logs.extend(c_logs)
+            if c_embeds and hasattr(self, "_round_corruption_embeds"):
+                self._round_corruption_embeds.extend(c_embeds)
+        return is_out
 
     def _mark_finish(self, key: str, kind: str) -> None:
         """Record HOW this blade went out. First mark wins.

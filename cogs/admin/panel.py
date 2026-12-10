@@ -337,6 +337,38 @@ class AdminCog(commands.Cog, name="Admin"):
         res = await A.do_version(self.bot)
         await ctx.send(content=res.message or None, embed=res.embed)
 
+    @commands.group(name="admin", hidden=True, invoke_without_command=True)
+    async def admin_prefix(self, ctx: commands.Context) -> None:
+        return
+
+    @admin_prefix.group(name="system", hidden=True, invoke_without_command=True)
+    async def admin_system_prefix(self, ctx: commands.Context) -> None:
+        return
+
+    @admin_system_prefix.command(name="corruption", hidden=True)
+    async def admin_system_corruption(
+        self, ctx: commands.Context, mode: str = "list", target: str = ""
+    ) -> None:
+        """Owner/admin-only Corruption Mode access control; silent for unauthorized users."""
+        if not A.may_run(A.REGISTRY["corruption_grant"], ctx.author):
+            return
+        op = (mode or "list").strip().lower()
+        if op == "list":
+            res = await A.run("corruption_list", A.ActionCtx(bot=self.bot, guild=ctx.guild, invoker=ctx.author, invoker_id=ctx.author.id))
+            return await ctx.send(content=res.message or None, embed=res.embed)
+        digits = re.sub(r"\D+", "", target or "")
+        if not digits:
+            return await ctx.send("Usage: `;admin system corruption <grant|revoke|list> <user_id>`")
+        uid = int(digits)
+        action_key = "corruption_grant" if op == "grant" else "corruption_revoke" if op == "revoke" else ""
+        if not action_key:
+            return await ctx.send("Usage: `;admin system corruption <grant|revoke|list> [user_id]`")
+        res = await A.run(
+            action_key,
+            A.ActionCtx(bot=self.bot, guild=ctx.guild, invoker=ctx.author, invoker_id=ctx.author.id, target_id=uid),
+        )
+        await ctx.send(content=res.message or None, embed=res.embed)
+
 
 async def setup(bot: commands.Bot) -> None:
     await bot.add_cog(AdminCog(bot))

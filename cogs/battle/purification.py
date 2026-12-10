@@ -71,6 +71,8 @@ def effective_stats(session, key, include_dranzer=True):
         burst.apply_stats(key, result)
     from . import requiem
     requiem.apply_stats(session, key, result)
+    from . import corruption
+    corruption.apply_stats(session, key, result)
     return result
 
 

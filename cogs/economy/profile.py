@@ -1369,6 +1369,13 @@ class ProfileCog(commands.Cog, name="Profile"):
                     "Catch one during a spawn then use `;equip <name>`."
                 )
         else:
+            from cogs.battle import corruption as _corruption
+            if _corruption.is_corrupted_query(name):
+                if not _corruption.has_corruption_access(ctx.author.id):
+                    return
+                cs_blade = _corruption.build_corrupted_info_blade(get_beyblade("Storm Spriggan"))
+                return await self._send_bey_card(ctx, cs_blade)
+
             # Boss blades get a STRICT check first. The fuzzy matcher below is
             # lenient enough that ";info drakos org" matched "DranSword" and
             # answered with the wrong blade entirely — a confident boss match
