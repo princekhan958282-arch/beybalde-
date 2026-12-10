@@ -242,6 +242,7 @@ CREATE TABLE IF NOT EXISTS story_assets (
     name       TEXT NOT NULL,
     mime       TEXT NOT NULL,
     data       BLOB NOT NULL,
+    image_url  TEXT,
     created_by TEXT,
     created_at REAL NOT NULL
 );
@@ -345,6 +346,9 @@ class UserStore:
                 return
             conn = self._conn()
             conn.executescript(_SCHEMA)
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(story_assets)")}
+            if "image_url" not in cols:
+                conn.execute("ALTER TABLE story_assets ADD COLUMN image_url TEXT")
             self._maybe_import_json(conn)
             self._ready = True
 
@@ -1384,11 +1388,13 @@ class UserStore:
             "VALUES (?, ?, ?)", (str(key), str(value), time.time()))
 
     _STORY_ASSET_COLS = ("asset_id", "kind", "name", "mime", "data",
-                         "created_by", "created_at")
+                         "image_url", "created_by", "created_at")
 
     def story_asset_put(self, row: dict) -> None:
         self.ensure_ready()
         data = dict(row)
+        if data.get("data") is None:
+            data["data"] = b""
         data.setdefault("created_at", time.time())
         vals = tuple(data.get(c) for c in self._STORY_ASSET_COLS)
         marks = ",".join("?" for _ in self._STORY_ASSET_COLS)
@@ -1412,12 +1418,12 @@ class UserStore:
         self.ensure_ready()
         if kind:
             rows = self._conn().execute(
-                "SELECT asset_id, kind, name, mime, created_by, created_at "
+                "SELECT asset_id, kind, name, mime, image_url, created_by, created_at "
                 "FROM story_assets WHERE kind = ? ORDER BY created_at DESC",
                 (str(kind),))
         else:
             rows = self._conn().execute(
-                "SELECT asset_id, kind, name, mime, created_by, created_at "
+                "SELECT asset_id, kind, name, mime, image_url, created_by, created_at "
                 "FROM story_assets ORDER BY created_at DESC")
         return [dict(r) for r in rows]
 

@@ -8,10 +8,12 @@ Reads `DB.USER_STORE` dynamically on every call so runtime MySQL rebinding in
 from __future__ import annotations
 
 import io
+import ipaddress
 import json
 import logging
 import secrets
 import time
+import urllib.parse
 from typing import Any, Optional
 
 from PIL import Image, ImageOps
@@ -19,6 +21,7 @@ from PIL import Image, ImageOps
 log = logging.getLogger("beyblade_bot.story.store")
 
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024
+MAX_URL_LENGTH = 512
 ALLOWED_KINDS = ("avatar", "bg")
 SPEAKER_TYPES = ("none", "player", "npc", "avatar", "bey")
 ACTIVE_SIDES = ("left", "right", "narrator")
@@ -91,6 +94,39 @@ def config_put(key: str, value: Any) -> None:
     _store().story_config_put(key, json.dumps(value))
 
 
+def is_disallowed_ip(ip_obj) -> bool:
+    return bool(
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    )
+
+
+def validate_image_url_syntax(url_str: str) -> str:
+    """Validate an HTTP(S) image URL and reject obvious local/private hosts."""
+    clean = str(url_str or "").strip()
+    if not clean or len(clean) > MAX_URL_LENGTH:
+        raise ImageIngestError("Enter an http:// or https:// image URL (max 512 chars).")
+    parsed = urllib.parse.urlparse(clean)
+    host = (parsed.hostname or "").strip().lower()
+    if parsed.scheme not in ("http", "https") or not parsed.netloc or not host:
+        raise ImageIngestError("Enter a valid http:// or https:// image URL.")
+    if "discord.com/channels/" in clean:
+        raise ImageIngestError("Paste a direct image URL (not a Discord message link).")
+    if host in ("localhost",) or host.endswith((".localhost", ".local", ".internal")):
+        raise ImageIngestError("Private or local network image URLs are not allowed.")
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        ip_obj = None
+    if ip_obj is not None and is_disallowed_ip(ip_obj):
+        raise ImageIngestError("Private or local network image URLs are not allowed.")
+    return clean
+
+
 # ── Assets ───────────────────────────────────────────────────────────────────
 def save_asset(kind: str, name: str, raw_bytes: bytes,
                created_by: Optional[int] = None,
@@ -103,6 +139,30 @@ def save_asset(kind: str, name: str, raw_bytes: bytes,
         "name": (str(name or "").strip() or "Asset")[:120],
         "mime": mime,
         "data": webp_bytes,
+        "image_url": None,
+        "created_by": str(created_by) if created_by is not None else None,
+        "created_at": time.time(),
+    }
+    _store().story_asset_put(row)
+    _invalidate_card_cache(aid)
+    return row
+
+
+def save_url_asset(kind: str, name: str, image_url: str,
+                   created_by: Optional[int] = None,
+                   asset_id: Optional[str] = None) -> dict:
+    """Store a URL-backed image asset with zero image blob bytes in the DB."""
+    if kind not in ALLOWED_KINDS:
+        raise ImageIngestError("Image kind must be 'avatar' or 'bg'.")
+    clean_url = validate_image_url_syntax(image_url)
+    aid = asset_id or new_id("ast")
+    row = {
+        "asset_id": aid,
+        "kind": kind,
+        "name": (str(name or "").strip() or "Asset")[:120],
+        "mime": "image/url",
+        "data": b"",
+        "image_url": clean_url,
         "created_by": str(created_by) if created_by is not None else None,
         "created_at": time.time(),
     }

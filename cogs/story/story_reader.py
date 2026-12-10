@@ -54,10 +54,14 @@ async def resolve_speaker_payload(bot, speaker_type: str, ref: Optional[str],
         if not char:
             return {"name": "NPC", "accent": "#64748B"}
         asset = SS.get_asset(char.get("asset_id") or "")
+        img_url = (asset.get("image_url") or None) if asset else None
+        if img_url:
+            img_url = await _resolve_avatar_url(bot, img_url)
         return {
             "name": char.get("name") or "NPC",
             "accent": char.get("accent_color") or "#3B82F6",
-            "image_bytes": asset.get("data") if asset else None,
+            "image_bytes": (asset.get("data") or None) if asset else None,
+            "avatar_url": img_url,
         }
     if stype == "avatar":
         from cogs.avatar.avatar_engine import avatar_engine
@@ -95,7 +99,10 @@ async def render_scene_file(bot, user, chapter: dict, scene: dict,
         bot, scene.get("right_type", "none"), scene.get("right_ref"), user
     )
     bg_asset = SS.get_asset(scene.get("bg_asset_id") or "")
-    bg_bytes = bg_asset.get("data") if bg_asset else None
+    bg_bytes = (bg_asset.get("data") or None) if bg_asset else None
+    bg_url = (bg_asset.get("image_url") or None) if bg_asset else None
+    if bg_url:
+        bg_url = await _resolve_avatar_url(bot, bg_url)
     battle = scene.get("battle_json") if isinstance(scene.get("battle_json"), dict) else None
     battle_label = ""
     if battle and battle.get("blade"):
@@ -113,6 +120,7 @@ async def render_scene_file(bot, user, chapter: dict, scene: dict,
         right_speaker=right,
         speaker_override=scene.get("speaker_override") or "",
         bg_bytes=bg_bytes,
+        bg_url=bg_url,
         battle_label=battle_label,
     )
     if buf is None:
