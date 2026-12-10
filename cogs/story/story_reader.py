@@ -378,32 +378,34 @@ class StoryReaderView(discord.ui.View):
             kwargs["content"] = None
         await interaction.edit_original_response(**kwargs)
 
+    async def _navigate(self, interaction: discord.Interaction, new_idx: int) -> None:
+        self._busy = True
+        try:
+            await interaction.response.defer()
+            self.idx = max(0, min(len(self.scenes) - 1, new_idx))
+            await self._update_message(interaction)
+        finally:
+            self._busy = False
+
     async def _on_back(self, interaction: discord.Interaction) -> None:
         if not await self._guard(interaction):
             return
-        await interaction.response.defer()
-        self.idx = max(0, self.idx - 1)
-        await self._update_message(interaction)
+        await self._navigate(interaction, self.idx - 1)
 
     async def _on_next(self, interaction: discord.Interaction) -> None:
         if not await self._guard(interaction):
             return
-        await interaction.response.defer()
-        self.idx = min(len(self.scenes) - 1, self.idx + 1)
-        await self._update_message(interaction)
+        await self._navigate(interaction, self.idx + 1)
 
     async def _on_replay(self, interaction: discord.Interaction) -> None:
         if not await self._guard(interaction):
             return
-        await interaction.response.defer()
-        self.idx = 0
-        await self._update_message(interaction)
+        await self._navigate(interaction, 0)
 
     def _make_choice_cb(self, target_order, choice_idx: int):
         async def _cb(interaction: discord.Interaction) -> None:
             if not await self._guard(interaction):
                 return
-            await interaction.response.defer()
             next_idx = self.idx + 1
             if target_order is not None:
                 try:
@@ -414,25 +416,32 @@ class StoryReaderView(discord.ui.View):
                             break
                 except (TypeError, ValueError):
                     pass
-            self.idx = max(0, min(len(self.scenes) - 1, next_idx))
-            await self._update_message(interaction)
+            await self._navigate(interaction, next_idx)
         return _cb
 
     async def _on_chapters(self, interaction: discord.Interaction) -> None:
         if not await self._guard(interaction):
             return
-        await interaction.response.defer()
-        view = self.cog.picker(self.user)
-        await interaction.edit_original_response(
-            content=None, embed=view.embed(), view=view, attachments=[]
-        )
+        self._busy = True
+        try:
+            await interaction.response.defer()
+            view = self.cog.picker(self.user)
+            await interaction.edit_original_response(
+                content=None, embed=view.embed(), view=view, attachments=[]
+            )
+        finally:
+            self._busy = False
 
     async def _on_finish(self, interaction: discord.Interaction) -> None:
         if not await self._guard(interaction):
             return
-        await interaction.response.defer()
-        res = claim_chapter_rewards(self.user.id, self.chapter)
-        self.already_cleared = True
+        self._busy = True
+        try:
+            await interaction.response.defer()
+            res = await asyncio.to_thread(claim_chapter_rewards, self.user.id, self.chapter)
+            self.already_cleared = True
+        finally:
+            self._busy = False
 
         lines = [f"You completed **{self.chapter.get('title', 'Chapter')}**!"]
         if res["first_clear"]:
@@ -462,52 +471,62 @@ class StoryReaderView(discord.ui.View):
     async def _on_battle(self, interaction: discord.Interaction) -> None:
         if not await self._guard(interaction):
             return
-        battle = self._battle_cfg()
-        if not battle:
-            return await interaction.response.send_message(
-                "No battle configured for this scene.", ephemeral=True
-            )
-        if int(self.user.id) in self.cog._active:
-            return await interaction.response.send_message(
-                "You're already in a Story Mode battle.", ephemeral=True
-            )
-        from cogs.battle.boss.boss_copy import has_equipped_blade
-        if not await has_equipped_blade(self.user.id):
-            return await interaction.response.send_message(
-                "You need a Beyblade equipped — `;equip <name>`.", ephemeral=True
-            )
+        self._busy = True
+        battle_started = False
+        try:
+            battle = self._battle_cfg()
+            if not battle:
+                return await interaction.response.send_message(
+                    "No battle configured for this scene.", ephemeral=True
+                )
+            if int(self.user.id) in self.cog._active:
+                return await interaction.response.send_message(
+                    "You're already in a Story Mode battle.", ephemeral=True
+                )
+            from cogs.battle.boss.boss_copy import has_equipped_blade
+            if not await has_equipped_blade(self.user.id):
+                return await interaction.response.send_message(
+                    "You need a Beyblade equipped — `;equip <name>`.", ephemeral=True
+                )
 
-        await interaction.response.defer()
-        asyncio.get_running_loop().create_task(
-            self._run_battle_task(interaction, battle)
-        )
+            self.cog._active.add(int(self.user.id))
+            battle_started = True
+            await interaction.response.defer()
+            asyncio.get_running_loop().create_task(
+                self._run_battle_task(interaction, battle)
+            )
+        except Exception:
+            if battle_started:
+                self.cog.release(self.user.id)
+            raise
+        finally:
+            self._busy = False
 
     async def _run_battle_task(self, interaction: discord.Interaction,
                                battle: dict) -> None:
         from cogs.story.story_cog import player_blade
         channel = interaction.channel
-        blade_name = str(battle.get("blade"))
-        level = int(battle.get("level") or 100)
-        built_opp = SM.build_opponent_blade(blade_name, level=level)
-        if built_opp is None:
-            await channel.send(f"⚠️ **{blade_name}** isn't in the Beyblade roster.")
-            return
-        opponent_blade, hp_gain = built_opp
-
-        built_player = await player_blade(self.user.id)
-        if built_player is None:
-            await channel.send("❌ You need a Beyblade equipped.")
-            return
-        p_blade, _copy = built_player
-
-        scene = self.current_scene()
-        opp_name = battle.get("opponent_name") or blade_name
-        diff = str(battle.get("difficulty") or "elite")
-        vp_target = int(battle.get("victory_target") or 3)
-        avatar_id = battle.get("avatar_id") or None
-
-        self.cog._active.add(int(self.user.id))
         try:
+            blade_name = str(battle.get("blade"))
+            level = int(battle.get("level") or 100)
+            built_opp = SM.build_opponent_blade(blade_name, level=level)
+            if built_opp is None:
+                await channel.send(f"⚠️ **{blade_name}** isn't in the Beyblade roster.")
+                return
+            opponent_blade, hp_gain = built_opp
+
+            built_player = await player_blade(self.user.id)
+            if built_player is None:
+                await channel.send("❌ You need a Beyblade equipped.")
+                return
+            p_blade, _copy = built_player
+
+            scene = self.current_scene()
+            opp_name = battle.get("opponent_name") or blade_name
+            diff = str(battle.get("difficulty") or "elite")
+            vp_target = int(battle.get("victory_target") or 3)
+            avatar_id = battle.get("avatar_id") or None
+
             await channel.send(embed=discord.Embed(
                 title=f"⚔️ Story Battle — {opp_name}",
                 description=(

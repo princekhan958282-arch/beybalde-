@@ -11,9 +11,12 @@ Allows Bot Admins and Storywriters to:
 
 from __future__ import annotations
 
+import asyncio
 import io
+import ipaddress
 import json
 import logging
+import socket
 import urllib.parse
 from typing import Optional
 
@@ -28,6 +31,52 @@ log = logging.getLogger("beyblade_bot.story.studio")
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 MAX_BYTES = SS.MAX_UPLOAD_BYTES
+
+
+async def _validate_public_image_url(url_str: str) -> None:
+    """Reject malformed, local, or private-network URLs before fetching."""
+    parsed = urllib.parse.urlparse(url_str)
+    host = (parsed.hostname or "").strip().lower()
+    if parsed.scheme not in ("http", "https") or not parsed.netloc or not host:
+        raise SS.ImageIngestError("Enter a valid http:// or https:// image URL.")
+    if host in ("localhost",) or host.endswith((".localhost", ".local", ".internal")):
+        raise SS.ImageIngestError("Private or local network image URLs are not allowed.")
+
+    def _is_disallowed(ip_obj) -> bool:
+        return (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        )
+
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        ip_obj = None
+
+    if ip_obj is not None:
+        if _is_disallowed(ip_obj):
+            raise SS.ImageIngestError("Private or local network image URLs are not allowed.")
+        return
+
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(
+            host, parsed.port or (443 if parsed.scheme == "https" else 80),
+            type=socket.SOCK_STREAM,
+        )
+    except OSError:
+        return
+
+    for _fam, _type, _proto, _canon, sockaddr in infos:
+        try:
+            resolved = ipaddress.ip_address(sockaddr[0])
+        except ValueError:
+            continue
+        if _is_disallowed(resolved):
+            raise SS.ImageIngestError("Private or local network image URLs are not allowed.")
 
 
 async def _read_modal_image(attachment_field, url_field) -> bytes:
@@ -45,18 +94,29 @@ async def _read_modal_image(attachment_field, url_field) -> bytes:
         return await att.read()
 
     url_str = str(getattr(url_field, "value", "") or "").strip()
-    parsed = urllib.parse.urlparse(url_str)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise SS.ImageIngestError("Enter a valid http:// or https:// image URL.")
     timeout = aiohttp.ClientTimeout(total=20)
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.get(url_str) as resp:
-            if resp.status != 200:
-                raise SS.ImageIngestError(f"Could not download image (HTTP {resp.status}).")
-            data = await resp.read()
-            if len(data) > MAX_BYTES:
-                raise SS.ImageIngestError("Image is too large (max 8 MB).")
-            return data
+        cur_url = url_str
+        for _ in range(4):
+            await _validate_public_image_url(cur_url)
+            async with session.get(cur_url, allow_redirects=False) as resp:
+                if resp.status in (301, 302, 303, 307, 308):
+                    loc = resp.headers.get("Location")
+                    if not loc:
+                        raise SS.ImageIngestError("Invalid redirect when downloading image.")
+                    cur_url = urllib.parse.urljoin(cur_url, loc)
+                    continue
+                if resp.status != 200:
+                    raise SS.ImageIngestError(f"Could not download image (HTTP {resp.status}).")
+                if resp.content_length and resp.content_length > MAX_BYTES:
+                    raise SS.ImageIngestError("Image is too large (max 8 MB).")
+                buf = bytearray()
+                async for chunk in resp.content.iter_chunked(65536):
+                    buf.extend(chunk)
+                    if len(buf) > MAX_BYTES:
+                        raise SS.ImageIngestError("Image is too large (max 8 MB).")
+                return bytes(buf)
+    raise SS.ImageIngestError("Too many redirects while downloading image.")
 
 
 def _build_upload_item(label: str):
@@ -445,12 +505,41 @@ class BattleTuneModal(discord.ui.Modal, title="Tune Battle Checkpoint"):
 #  Ephemeral Sub-Pickers (Slots, Backgrounds, Battles, Rewards)
 # ══════════════════════════════════════════════════════════════════════════════
 
-class SlotPickerView(discord.ui.View):
+class _StudioSubView(discord.ui.View):
+    """Shared authorization check for Story Studio sub-picker views."""
+
+    requires_reward_perm: bool = False
+
+    def __init__(self, studio: "StoryStudioView", *, timeout: float = 180) -> None:
+        super().__init__(timeout=timeout)
+        self.studio = studio
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.studio.user.id:
+            await interaction.response.send_message(
+                "Open your own Studio with `;storystudio`.", ephemeral=True
+            )
+            return False
+        if not SP.is_storywriter(interaction.user):
+            await interaction.response.send_message(
+                "🔒 Only Admins and Storywriters can use the Story Studio.",
+                ephemeral=True,
+            )
+            return False
+        if self.requires_reward_perm and not SP.can_edit_rewards(interaction.user):
+            await interaction.response.send_message(
+                "🔒 Chapter completion rewards are currently restricted to Bot Admins.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+
+class SlotPickerView(_StudioSubView):
     """Assign Left or Right slot to None, Player, NPC photo, any Avatar, or any Bey."""
 
     def __init__(self, studio: "StoryStudioView", scene: dict, side: str) -> None:
-        super().__init__(timeout=180)
-        self.studio = studio
+        super().__init__(studio, timeout=180)
         self.scene = scene
         self.side = side  # "left" | "right"
         self.mode: Optional[str] = None
@@ -582,10 +671,9 @@ class SlotPickerView(discord.ui.View):
         return _cb
 
 
-class BgPickerView(discord.ui.View):
+class BgPickerView(_StudioSubView):
     def __init__(self, studio: "StoryStudioView", scene: dict) -> None:
-        super().__init__(timeout=180)
-        self.studio = studio
+        super().__init__(studio, timeout=180)
         self.scene = scene
         opts = [discord.SelectOption(label="Default Arena Gradient", value="__none__")]
         for bg in SS.list_assets("bg")[:24]:
@@ -617,12 +705,11 @@ class BgPickerView(discord.ui.View):
         await interaction.response.edit_message(content="✅ Background updated.", view=None)
 
 
-class BattleSetupView(discord.ui.View):
+class BattleSetupView(_StudioSubView):
     """Configure a scene's Battle Checkpoint using any Blade & any Avatar."""
 
     def __init__(self, studio: "StoryStudioView", scene: dict) -> None:
-        super().__init__(timeout=240)
-        self.studio = studio
+        super().__init__(studio, timeout=240)
         self.scene = scene
         existing = scene.get("battle_json")
         self.cfg: dict = dict(existing) if isinstance(existing, dict) else {
@@ -748,12 +835,13 @@ class BattleSetupView(discord.ui.View):
         await self.save_and_refresh(interaction)
 
 
-class ChapterRewardPickerView(discord.ui.View):
+class ChapterRewardPickerView(_StudioSubView):
     """Pick an optional Blade or Avatar completion reward for a chapter."""
 
+    requires_reward_perm = True
+
     def __init__(self, studio: "StoryStudioView", chapter: dict) -> None:
-        super().__init__(timeout=180)
-        self.studio = studio
+        super().__init__(studio, timeout=180)
         self.chapter = chapter
         self.mode: Optional[str] = None
         self.query = ""

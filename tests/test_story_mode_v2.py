@@ -290,3 +290,129 @@ def test_story_reader_resolution_rewards_and_battle(tmp_path):
         assert match.decided() is False
     finally:
         _restore_store(old, store)
+
+
+def test_story_reader_busy_guard_and_battle_reservation(tmp_path):
+    old, store = _install_temp_store(tmp_path)
+    try:
+        from unittest.mock import AsyncMock, patch
+        from cogs.story import story_reader as SR
+
+        ch = {"chapter_id": "ch_test", "title": "Test"}
+        scenes = [
+            {"scene_id": "s1", "scene_order": 0, "dialogue": "One"},
+            {"scene_id": "s2", "scene_order": 1, "dialogue": "Two",
+             "battle_json": {"blade": "Victory Valkyrie", "level": 50}},
+        ]
+        user = SimpleNamespace(id=777002, display_name="Reader", display_avatar=None)
+        active = set()
+        cog = SimpleNamespace(bot=None, _active=active, release=lambda uid: active.discard(int(uid)))
+
+        async def scenario():
+            view = SR.StoryReaderView(cog, user, ch, scenes)
+            gate = asyncio.Event()
+            started = asyncio.Event()
+
+            async def slow_update(_inter):
+                started.set()
+                await gate.wait()
+
+            view._update_message = slow_update
+            inter1 = SimpleNamespace(
+                user=user,
+                response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()),
+            )
+            inter2 = SimpleNamespace(
+                user=user,
+                response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()),
+            )
+
+            t1 = asyncio.create_task(view._on_next(inter1))
+            await started.wait()
+            assert view._busy is True
+            await view._on_next(inter2)
+            inter2.response.send_message.assert_awaited_once()
+            gate.set()
+            await t1
+            assert view._busy is False
+            assert view.idx == 1
+
+            # Double-clicking Battle reserves cog._active before background task awaits
+            battle_gate = asyncio.Event()
+            async def slow_battle_task(*_a, **_kw):
+                try:
+                    await battle_gate.wait()
+                finally:
+                    cog.release(user.id)
+
+            view._run_battle_task = slow_battle_task
+            b_inter1 = SimpleNamespace(
+                user=user, channel=SimpleNamespace(),
+                response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()),
+            )
+            b_inter2 = SimpleNamespace(
+                user=user, channel=SimpleNamespace(),
+                response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()),
+            )
+            with patch("cogs.battle.boss.boss_copy.has_equipped_blade", AsyncMock(return_value=True)):
+                await view._on_battle(b_inter1)
+                assert user.id in active
+                await view._on_battle(b_inter2)
+                b_inter2.response.send_message.assert_awaited_once()
+                battle_gate.set()
+                await asyncio.sleep(0)
+            assert user.id not in active
+
+        asyncio.run(scenario())
+    finally:
+        _restore_store(old, store)
+
+
+def test_story_studio_url_validation_and_subview_permissions(tmp_path):
+    old, store = _install_temp_store(tmp_path)
+    try:
+        from unittest.mock import AsyncMock
+        from cogs.story import story_permissions as SP
+        from cogs.story import story_store as SS
+        from cogs.story import story_studio as ST
+
+        async def scenario():
+            for bad_url in (
+                "ftp://example.com/a.png",
+                "http://localhost/secret.png",
+                "http://127.0.0.1:8080/x.png",
+                "http://169.254.169.254/latest/meta-data",
+                "http://10.0.0.1/internal.png",
+            ):
+                try:
+                    await ST._validate_public_image_url(bad_url)
+                    assert False, f"Expected rejection for {bad_url}"
+                except SS.ImageIngestError:
+                    pass
+
+            owner = SimpleNamespace(id=601, roles=[SimpleNamespace(id=1, name="Storywriter")])
+            stranger = SimpleNamespace(id=602, roles=[SimpleNamespace(id=1, name="Storywriter")])
+            studio = SimpleNamespace(user=owner)
+            scene = {"scene_id": "s1", "chapter_id": "c1", "scene_order": 0}
+            ch = {"chapter_id": "c1", "title": "Ch"}
+
+            slot_view = ST.SlotPickerView(studio, scene, "left")
+            other_inter = SimpleNamespace(
+                user=stranger,
+                response=SimpleNamespace(send_message=AsyncMock()),
+            )
+            assert await slot_view.interaction_check(other_inter) is False
+            other_inter.response.send_message.assert_awaited_once()
+
+            SP.set_storywriter_rewards_allowed(False)
+            reward_view = ST.ChapterRewardPickerView(studio, ch)
+            owner_inter = SimpleNamespace(
+                user=owner,
+                response=SimpleNamespace(send_message=AsyncMock()),
+            )
+            assert await reward_view.interaction_check(owner_inter) is False
+            owner_inter.response.send_message.assert_awaited_once()
+
+        asyncio.run(scenario())
+    finally:
+        _restore_store(old, store)
