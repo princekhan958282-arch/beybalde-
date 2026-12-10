@@ -126,10 +126,13 @@ def _fetch_url_bytes(url: str) -> Optional[bytes]:
             _URL_CACHE.move_to_end(url)
             return hit
     try:
+        from cogs.story.story_store import validate_image_url_syntax
+        validate_image_url_syntax(str(url))
         req = urllib.request.Request(url, headers={"User-Agent": "Beycord/1.0"})
+        max_bytes = 8 * 1024 * 1024
         with urllib.request.urlopen(req, timeout=5) as resp:
-            raw = resp.read(5 * 1024 * 1024)
-        if not raw:
+            raw = resp.read(max_bytes + 1)
+        if not raw or len(raw) > max_bytes:
             return None
         with _LOCK:
             _URL_CACHE[url] = raw
@@ -222,7 +225,10 @@ def _default_backdrop(left_col: tuple[int, int, int],
 
 
 def _backdrop(bg_bytes: Optional[bytes], left_col: tuple[int, int, int],
-              right_col: tuple[int, int, int]) -> Image.Image:
+              right_col: tuple[int, int, int],
+              bg_url: Optional[str] = None) -> Image.Image:
+    if not bg_bytes and bg_url:
+        bg_bytes = _fetch_url_bytes(bg_url)
     if bg_bytes:
         try:
             with Image.open(io.BytesIO(bg_bytes)) as src:
@@ -360,6 +366,7 @@ def render_story_scene_card(
     right_speaker: Optional[dict] = None,
     speaker_override: str = "",
     bg_bytes: Optional[bytes] = None,
+    bg_url: Optional[str] = None,
     battle_label: str = "",
 ) -> Optional[io.BytesIO]:
     """Render a 1280x720 visual story dialogue card into a JPEG BytesIO."""
@@ -367,7 +374,7 @@ def render_story_scene_card(
         left_col = _parse_color((left_speaker or {}).get("accent"), (59, 130, 246))
         right_col = _parse_color((right_speaker or {}).get("accent"), (239, 68, 68))
 
-        canvas = _backdrop(bg_bytes, left_col, right_col)
+        canvas = _backdrop(bg_bytes, left_col, right_col, bg_url=bg_url)
         draw = ImageDraw.Draw(canvas)
 
         # ── Top header bar ────────────────────────────────────────────────────

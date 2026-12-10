@@ -33,34 +33,16 @@ IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 MAX_BYTES = SS.MAX_UPLOAD_BYTES
 
 
-async def _validate_public_image_url(url_str: str) -> None:
-    """Reject malformed, local, or private-network URLs before fetching."""
-    parsed = urllib.parse.urlparse(url_str)
+async def _validate_public_image_url(url_str: str) -> str:
+    """Validate URL syntax and reject localhost, private, or link-local hosts."""
+    clean = SS.validate_image_url_syntax(url_str)
+    parsed = urllib.parse.urlparse(clean)
     host = (parsed.hostname or "").strip().lower()
-    if parsed.scheme not in ("http", "https") or not parsed.netloc or not host:
-        raise SS.ImageIngestError("Enter a valid http:// or https:// image URL.")
-    if host in ("localhost",) or host.endswith((".localhost", ".local", ".internal")):
-        raise SS.ImageIngestError("Private or local network image URLs are not allowed.")
-
-    def _is_disallowed(ip_obj) -> bool:
-        return (
-            ip_obj.is_private
-            or ip_obj.is_loopback
-            or ip_obj.is_link_local
-            or ip_obj.is_multicast
-            or ip_obj.is_reserved
-            or ip_obj.is_unspecified
-        )
-
     try:
-        ip_obj = ipaddress.ip_address(host)
+        ipaddress.ip_address(host)
+        return clean
     except ValueError:
-        ip_obj = None
-
-    if ip_obj is not None:
-        if _is_disallowed(ip_obj):
-            raise SS.ImageIngestError("Private or local network image URLs are not allowed.")
-        return
+        pass
 
     try:
         infos = await asyncio.get_running_loop().getaddrinfo(
@@ -68,46 +50,35 @@ async def _validate_public_image_url(url_str: str) -> None:
             type=socket.SOCK_STREAM,
         )
     except OSError:
-        return
+        return clean
 
     for _fam, _type, _proto, _canon, sockaddr in infos:
         try:
             resolved = ipaddress.ip_address(sockaddr[0])
         except ValueError:
             continue
-        if _is_disallowed(resolved):
+        if SS.is_disallowed_ip(resolved):
             raise SS.ImageIngestError("Private or local network image URLs are not allowed.")
+    return clean
 
 
-async def _read_modal_image(attachment_field, url_field) -> bytes:
-    """Extract raw image bytes from either FileUpload or an HTTP(S) URL input."""
-    if attachment_field is not None:
-        vals = getattr(attachment_field, "values", None) or []
-        if not vals:
-            raise SS.ImageIngestError("Please attach an image file.")
-        att = vals[0]
-        if getattr(att, "size", 0) and att.size > MAX_BYTES:
-            raise SS.ImageIngestError("Image is too large (max 8 MB).")
-        ctype = str(getattr(att, "content_type", "") or "").lower()
-        if ctype and not ctype.startswith("image/"):
-            raise SS.ImageIngestError("Uploaded file must be an image (PNG/JPG/WEBP).")
-        return await att.read()
-
-    url_str = str(getattr(url_field, "value", "") or "").strip()
+async def _verify_image_url(url_str: str) -> str:
+    """Confirm an external URL serves a readable image without storing its bytes."""
+    from PIL import Image
     timeout = aiohttp.ClientTimeout(total=20)
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        cur_url = url_str
+        cur_url = str(url_str or "").strip()
         for _ in range(4):
-            await _validate_public_image_url(cur_url)
+            cur_url = await _validate_public_image_url(cur_url)
             async with session.get(cur_url, allow_redirects=False) as resp:
                 if resp.status in (301, 302, 303, 307, 308):
                     loc = resp.headers.get("Location")
                     if not loc:
-                        raise SS.ImageIngestError("Invalid redirect when downloading image.")
+                        raise SS.ImageIngestError("Invalid redirect when checking image URL.")
                     cur_url = urllib.parse.urljoin(cur_url, loc)
                     continue
                 if resp.status != 200:
-                    raise SS.ImageIngestError(f"Could not download image (HTTP {resp.status}).")
+                    raise SS.ImageIngestError(f"Could not reach image URL (HTTP {resp.status}).")
                 if resp.content_length and resp.content_length > MAX_BYTES:
                     raise SS.ImageIngestError("Image is too large (max 8 MB).")
                 buf = bytearray()
@@ -115,21 +86,89 @@ async def _read_modal_image(attachment_field, url_field) -> bytes:
                     buf.extend(chunk)
                     if len(buf) > MAX_BYTES:
                         raise SS.ImageIngestError("Image is too large (max 8 MB).")
-                return bytes(buf)
-    raise SS.ImageIngestError("Too many redirects while downloading image.")
+                try:
+                    with Image.open(io.BytesIO(bytes(buf))) as img:
+                        img.verify()
+                except Exception as exc:
+                    raise SS.ImageIngestError(
+                        "URL did not return a valid image (PNG, JPG, WEBP, or GIF)."
+                    ) from exc
+                return cur_url
+    raise SS.ImageIngestError("Too many redirects while checking image URL.")
 
 
-def _build_upload_item(label: str):
+async def _read_attachment_bytes(att) -> bytes:
+    if getattr(att, "size", 0) and att.size > MAX_BYTES:
+        raise SS.ImageIngestError("Image is too large (max 8 MB).")
+    ctype = str(getattr(att, "content_type", "") or "").lower()
+    if ctype and not ctype.startswith("image/"):
+        raise SS.ImageIngestError("Uploaded file must be an image (PNG/JPG/WEBP).")
+    try:
+        return await att.read()
+    except Exception as exc:
+        raise SS.ImageIngestError("Could not read uploaded attachment from Discord.") from exc
+
+
+def _modal_field(label_text: str, component, *, description: Optional[str] = None):
+    """Wrap modal components in `discord.ui.Label` when available (discord.py >= 2.6)."""
+    label_cls = getattr(discord.ui, "Label", None)
+    if label_cls is not None:
+        return label_cls(
+            text=label_text[:45],
+            description=(description[:100] if description else None),
+            component=component,
+        )
+    if isinstance(component, discord.ui.TextInput):
+        component.label = label_text[:45]
+    return component
+
+
+def _build_image_inputs(upload_label: str, url_label: str, *, default_url: str = ""):
+    """Build optional FileUpload + optional Image URL fields for a modal."""
     file_upload_cls = getattr(discord.ui, "FileUpload", None)
-    if file_upload_cls is not None:
-        return file_upload_cls(label=label, required=True, min_values=1, max_values=1), None
+    label_cls = getattr(discord.ui, "Label", None)
     url_input = discord.ui.TextInput(
-        label="Image URL (PNG/JPG/WEBP)",
-        placeholder="https://...",
-        required=True,
-        max_length=400,
+        placeholder="https://... (stores URL only — saves DB space)",
+        default=default_url,
+        required=False,
+        max_length=500,
     )
-    return None, url_input
+    url_item = _modal_field(url_label, url_input)
+    if file_upload_cls is not None and label_cls is not None:
+        upload = file_upload_cls(required=False, min_values=0, max_values=1)
+        upload_item = label_cls(
+            text=upload_label[:45],
+            description="Upload PNG/JPG/WEBP, or leave empty & paste URL below",
+            component=upload,
+        )
+        return upload, upload_item, url_input, url_item
+    return None, None, url_input, url_item
+
+
+async def _save_modal_asset(kind: str, name: str, upload_field, url_field, *,
+                            created_by: int, existing_asset: Optional[dict] = None) -> str:
+    """Persist either an uploaded file (compressed WebP) or a lightweight URL asset."""
+    vals = getattr(upload_field, "values", None) or []
+    url_str = str(getattr(url_field, "value", "") or "").strip()
+    existing_id = existing_asset["asset_id"] if existing_asset else None
+
+    if vals:
+        raw = await _read_attachment_bytes(vals[0])
+        asset = SS.save_asset(kind, name, raw, created_by=created_by, asset_id=existing_id)
+        return asset["asset_id"]
+
+    if url_str:
+        if existing_asset and existing_asset.get("image_url") == url_str:
+            return existing_asset["asset_id"]
+        verified_url = await _verify_image_url(url_str)
+        asset = SS.save_url_asset(
+            kind, name, verified_url, created_by=created_by, asset_id=existing_id
+        )
+        return asset["asset_id"]
+
+    if existing_id:
+        return existing_id
+    raise SS.ImageIngestError("Please upload an image file OR paste an Image URL.")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -144,37 +183,47 @@ class CharacterModal(discord.ui.Modal):
         self.studio = studio
         self.char = char
         self.require_photo = require_photo
+        self.existing_asset = (
+            SS.get_asset(char.get("asset_id") or "") if char and char.get("asset_id") else None
+        )
 
         self.name_input = discord.ui.TextInput(
-            label="Character Name",
             placeholder="e.g. Valt Aoi, Mystery Blader",
             default=(char.get("name", "") if char else ""),
             max_length=80,
             required=True,
         )
         self.tagline_input = discord.ui.TextInput(
-            label="Short Note / Role (optional)",
             placeholder="e.g. Rival from Xender Dojo",
             default=(char.get("tagline", "") if char else ""),
             max_length=160,
             required=False,
         )
         self.color_input = discord.ui.TextInput(
-            label="Accent Color (hex or name)",
             placeholder="#3B82F6, red, gold, purple, cyan",
             default=(char.get("accent_color", "#3B82F6") if char else "#3B82F6"),
             max_length=20,
             required=False,
         )
-        self.add_item(self.name_input)
-        self.add_item(self.tagline_input)
-        self.add_item(self.color_input)
+        self.add_item(_modal_field("Character Name", self.name_input))
+        self.add_item(_modal_field("Short Note / Role (optional)", self.tagline_input))
+        self.add_item(_modal_field("Accent Color (hex or name)", self.color_input))
 
         self.photo_upload = None
         self.photo_url = None
         if require_photo:
-            self.photo_upload, self.photo_url = _build_upload_item("Character Photo")
-            self.add_item(self.photo_upload or self.photo_url)
+            default_url = (
+                str(self.existing_asset.get("image_url") or "")
+                if self.existing_asset else ""
+            )
+            self.photo_upload, upload_item, self.photo_url, url_item = _build_image_inputs(
+                "Character Photo (Upload)",
+                "OR Image URL (saves DB space)",
+                default_url=default_url,
+            )
+            if upload_item is not None:
+                self.add_item(upload_item)
+            self.add_item(url_item)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         if not SP.is_storywriter(interaction.user):
@@ -184,15 +233,17 @@ class CharacterModal(discord.ui.Modal):
         asset_id = self.char.get("asset_id") if self.char else None
         if self.require_photo:
             try:
-                raw = await _read_modal_image(self.photo_upload, self.photo_url)
-                asset = SS.save_asset(
-                    "avatar", self.name_input.value, raw,
-                    created_by=interaction.user.id,
-                    asset_id=asset_id,
+                asset_id = await _save_modal_asset(
+                    "avatar", self.name_input.value, self.photo_upload, self.photo_url,
+                    created_by=interaction.user.id, existing_asset=self.existing_asset,
                 )
-                asset_id = asset["asset_id"]
             except SS.ImageIngestError as exc:
                 return await interaction.followup.send(f"❌ {exc}", ephemeral=True)
+            except Exception:
+                log.exception("[story.studio] character image save failed")
+                return await interaction.followup.send(
+                    "❌ Failed to process that character image.", ephemeral=True
+                )
 
         saved = SS.save_character(
             name=self.name_input.value,
@@ -209,35 +260,47 @@ class CharacterModal(discord.ui.Modal):
         )
 
 
-class BackgroundModal(discord.ui.Modal, title="Upload Scene Background"):
+class BackgroundModal(discord.ui.Modal, title="Add Scene Background"):
     def __init__(self, studio: "StoryStudioView") -> None:
         super().__init__(timeout=300)
         self.studio = studio
         self.name_input = discord.ui.TextInput(
-            label="Background Name",
             placeholder="e.g. School Rooftop, Dark Stadium",
             max_length=80,
             required=True,
         )
-        self.add_item(self.name_input)
-        self.bg_upload, self.bg_url = _build_upload_item("Background Image")
-        self.add_item(self.bg_upload or self.bg_url)
+        self.add_item(_modal_field("Background Name", self.name_input))
+        self.bg_upload, upload_item, self.bg_url, url_item = _build_image_inputs(
+            "Upload Background Image",
+            "OR Background Image URL (saves space)",
+        )
+        if upload_item is not None:
+            self.add_item(upload_item)
+        self.add_item(url_item)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         if not SP.is_storywriter(interaction.user):
             return await interaction.response.send_message("Not authorized.", ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            raw = await _read_modal_image(self.bg_upload, self.bg_url)
-            asset = SS.save_asset("bg", self.name_input.value, raw,
-                                  created_by=interaction.user.id)
+            asset_id = await _save_modal_asset(
+                "bg", self.name_input.value, self.bg_upload, self.bg_url,
+                created_by=interaction.user.id,
+            )
+            asset = SS.get_asset(asset_id) or {"asset_id": asset_id, "name": self.name_input.value}
         except SS.ImageIngestError as exc:
             return await interaction.followup.send(f"❌ {exc}", ephemeral=True)
+        except Exception:
+            log.exception("[story.studio] background image save failed")
+            return await interaction.followup.send(
+                "❌ Failed to process that background image.", ephemeral=True
+            )
 
         self.studio.selected_bg_id = asset["asset_id"]
         await self.studio.refresh_host_message()
+        kind_note = " (linked by URL)" if asset.get("image_url") else ""
         await interaction.followup.send(
-            f"✅ Uploaded background **{asset['name']}**.", ephemeral=True
+            f"✅ Saved background **{asset['name']}**{kind_note}.", ephemeral=True
         )
 
 
@@ -1269,12 +1332,19 @@ class StoryStudioView(discord.ui.View):
             )
             ch = next((c for c in chars if c["char_id"] == self.selected_char_id), None)
             if ch:
+                asset = SS.get_asset(ch.get("asset_id") or "") if ch.get("asset_id") else None
+                if asset and asset.get("image_url"):
+                    photo_txt = "🔗 Linked URL"
+                elif asset and asset.get("data"):
+                    photo_txt = "✅ Uploaded"
+                else:
+                    photo_txt = "❌ None"
                 e.add_field(
                     name=f"Selected: {ch['name']}",
                     value=(
                         f"Tagline: {ch.get('tagline') or '*None*'}\n"
                         f"Accent: `{ch.get('accent_color', '#3B82F6')}` · "
-                        f"Photo: {'✅ Uploaded' if ch.get('asset_id') else '❌ None'}"
+                        f"Photo: {photo_txt}"
                     ),
                     inline=False,
                 )
@@ -1286,13 +1356,16 @@ class StoryStudioView(discord.ui.View):
             bgs = SS.list_assets("bg")
             e = discord.Embed(
                 title="🖼️ Story Studio — Scene Backgrounds",
-                description="Upload arena, school, or street backgrounds to reuse across any scene.",
+                description="Upload arena, school, or street backgrounds (or link by URL) to reuse across any scene.",
                 colour=0x1ABC9C,
             )
             if bgs:
                 e.add_field(
-                    name=f"Uploaded Backgrounds ({len(bgs)})",
-                    value="\n".join(f"• **{b['name']}**" for b in bgs[:15]),
+                    name=f"Scene Backgrounds ({len(bgs)})",
+                    value="\n".join(
+                        f"• {'🔗' if b.get('image_url') else '💾'} **{b['name']}**"
+                        for b in bgs[:15]
+                    ),
                     inline=False,
                 )
             else:
@@ -1405,13 +1478,31 @@ class StoryStudioView(discord.ui.View):
             return await interaction.response.send_message("Character not found.", ephemeral=True)
         await interaction.response.send_modal(CharacterModal(self, ch, require_photo=True))
 
+    async def _send_asset_preview(self, interaction: discord.Interaction, title: str,
+                                    asset: Optional[dict], *, empty_msg: str,
+                                    filename: str, colour: int) -> None:
+        if not asset:
+            return await interaction.response.send_message(empty_msg, ephemeral=True)
+        if asset.get("data"):
+            f = discord.File(io.BytesIO(asset["data"]), filename=filename)
+            return await interaction.response.send_message(content=title, file=f, ephemeral=True)
+        if asset.get("image_url"):
+            e = discord.Embed(title=title, colour=colour)
+            e.set_image(url=asset["image_url"])
+            return await interaction.response.send_message(embed=e, ephemeral=True)
+        return await interaction.response.send_message(empty_msg, ephemeral=True)
+
     async def _on_preview_char(self, interaction: discord.Interaction) -> None:
         ch = SS.get_character(self.selected_char_id or "")
         asset = SS.get_asset(ch.get("asset_id") or "") if ch else None
-        if not asset or not asset.get("data"):
-            return await interaction.response.send_message("No photo stored for this character.", ephemeral=True)
-        f = discord.File(io.BytesIO(asset["data"]), filename="character.webp")
-        await interaction.response.send_message(content=f"🎭 **{ch['name']}**", file=f, ephemeral=True)
+        await self._send_asset_preview(
+            interaction,
+            f"🎭 **{ch['name']}**" if ch else "Character",
+            asset,
+            empty_msg="No photo stored for this character.",
+            filename="character.webp",
+            colour=0x9B59B6,
+        )
 
     async def _on_delete_char(self, interaction: discord.Interaction) -> None:
         if self.selected_char_id:
@@ -1433,10 +1524,14 @@ class StoryStudioView(discord.ui.View):
 
     async def _on_preview_bg(self, interaction: discord.Interaction) -> None:
         asset = SS.get_asset(self.selected_bg_id or "")
-        if not asset or not asset.get("data"):
-            return await interaction.response.send_message("Background not found.", ephemeral=True)
-        f = discord.File(io.BytesIO(asset["data"]), filename="background.webp")
-        await interaction.response.send_message(content=f"🖼️ **{asset['name']}**", file=f, ephemeral=True)
+        await self._send_asset_preview(
+            interaction,
+            f"🖼️ **{asset['name']}**" if asset else "Background",
+            asset,
+            empty_msg="Background not found.",
+            filename="background.webp",
+            colour=0x1ABC9C,
+        )
 
     async def _on_delete_bg(self, interaction: discord.Interaction) -> None:
         if self.selected_bg_id:
