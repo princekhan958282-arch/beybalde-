@@ -248,6 +248,7 @@ CREATE TABLE IF NOT EXISTS story_assets (
     name       VARCHAR(128) NOT NULL,
     mime       VARCHAR(64)  NOT NULL,
     data       LONGBLOB     NOT NULL,
+    image_url  VARCHAR(512) NULL,
     created_by VARCHAR(32)  NULL,
     created_at DOUBLE       NOT NULL,
     INDEX idx_story_assets_kind (kind, created_at DESC)
@@ -430,6 +431,9 @@ class MySQLStore:
                 cur.execute(_SCHEMA_GIVEAWAY_ENTRIES)
                 cur.execute(_SCHEMA_STORY_CONFIG)
                 cur.execute(_SCHEMA_STORY_ASSETS)
+                cur.execute("SHOW COLUMNS FROM story_assets LIKE 'image_url'")
+                if not cur.fetchone():
+                    cur.execute("ALTER TABLE story_assets ADD COLUMN image_url VARCHAR(512) NULL AFTER data")
                 cur.execute(_SCHEMA_STORY_CHARACTERS)
                 cur.execute(_SCHEMA_STORY_CHAPTERS)
                 cur.execute(_SCHEMA_STORY_SCENES)
@@ -1466,17 +1470,19 @@ class MySQLStore:
     def story_asset_put(self, row: dict) -> None:
         self.ensure_ready()
         data = dict(row)
+        if data.get("data") is None:
+            data["data"] = b""
         data.setdefault("created_at", time.time())
         with self._conn().cursor() as cur:
             cur.execute(
                 "INSERT INTO story_assets "
-                "(asset_id, kind, name, mime, data, created_by, created_at) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE "
+                "(asset_id, kind, name, mime, data, image_url, created_by, created_at) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE "
                 "kind=VALUES(kind), name=VALUES(name), mime=VALUES(mime), "
-                "data=VALUES(data)",
+                "data=VALUES(data), image_url=VALUES(image_url)",
                 (data.get("asset_id"), data.get("kind"), data.get("name"),
-                 data.get("mime"), data.get("data"), data.get("created_by"),
-                 data.get("created_at")))
+                 data.get("mime"), data.get("data"), data.get("image_url"),
+                 data.get("created_by"), data.get("created_at")))
 
     def story_asset_get(self, asset_id: str) -> Optional[dict]:
         self.ensure_ready()
@@ -1496,12 +1502,12 @@ class MySQLStore:
         with self._conn().cursor() as cur:
             if kind:
                 cur.execute(
-                    "SELECT asset_id, kind, name, mime, created_by, created_at "
+                    "SELECT asset_id, kind, name, mime, image_url, created_by, created_at "
                     "FROM story_assets WHERE kind=%s ORDER BY created_at DESC",
                     (str(kind),))
             else:
                 cur.execute(
-                    "SELECT asset_id, kind, name, mime, created_by, created_at "
+                    "SELECT asset_id, kind, name, mime, image_url, created_by, created_at "
                     "FROM story_assets ORDER BY created_at DESC")
             return [dict(r) for r in (cur.fetchall() or [])]
 

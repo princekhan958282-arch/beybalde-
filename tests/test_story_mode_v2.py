@@ -416,3 +416,103 @@ def test_story_studio_url_validation_and_subview_permissions(tmp_path):
         asyncio.run(scenario())
     finally:
         _restore_store(old, store)
+
+
+def test_story_studio_upload_modal_and_url_assets(tmp_path):
+    old, store = _install_temp_store(tmp_path)
+    try:
+        from unittest.mock import AsyncMock, patch
+        import discord
+        from cogs.story import story_reader as SR
+        from cogs.story import story_store as SS
+        from cogs.story import story_studio as ST
+
+        async def scenario():
+            owner = SimpleNamespace(id=601, roles=[SimpleNamespace(id=1, name="Storywriter")])
+            studio = SimpleNamespace(user=owner)
+
+            # 1. Both modals instantiate cleanly in discord.py >= 2.6/2.7 (Label + FileUpload)
+            char_modal = ST.CharacterModal(studio, None, require_photo=True)
+            bg_modal = ST.BackgroundModal(studio)
+            char_payload = char_modal.to_dict()
+            bg_payload = bg_modal.to_dict()
+            assert len(char_payload["components"]) <= 5
+            assert len(bg_payload["components"]) <= 5
+            if getattr(discord.ui, "FileUpload", None) is not None:
+                assert any(
+                    c.get("type") == 18 and c.get("component", {}).get("type") == 19
+                    for c in char_payload["components"]
+                )
+                assert any(
+                    c.get("type") == 18 and c.get("component", {}).get("type") == 19
+                    for c in bg_payload["components"]
+                )
+
+            # 2. URL asset stores 0 blob bytes and resolves in story_reader + preview
+            url_asset = SS.save_url_asset(
+                "avatar", "Free De La Hoya", "https://cdn.example.com/free.png",
+                created_by=601,
+            )
+            loaded = SS.get_asset(url_asset["asset_id"])
+            assert loaded["data"] == b""
+            assert loaded["image_url"] == "https://cdn.example.com/free.png"
+            assert loaded["mime"] == "image/url"
+
+            listed = SS.list_assets("avatar")
+            assert listed[0]["image_url"] == "https://cdn.example.com/free.png"
+
+            npc = SS.save_character("Free", asset_id=url_asset["asset_id"], created_by=601)
+            payload = await SR.resolve_speaker_payload(None, "npc", npc["char_id"], owner)
+            assert payload["image_bytes"] is None
+            assert payload["avatar_url"] == "https://cdn.example.com/free.png"
+
+            # 3. _save_modal_asset handles upload bytes, URL-only, and edit preservation
+            fake_att = SimpleNamespace(
+                size=128,
+                content_type="image/png",
+                read=AsyncMock(return_value=_make_png_bytes((200, 200))),
+            )
+            aid_upload = await ST._save_modal_asset(
+                "bg", "Uploaded BG",
+                SimpleNamespace(values=[fake_att]),
+                SimpleNamespace(value=""),
+                created_by=601,
+            )
+            assert len(SS.get_asset(aid_upload)["data"]) > 0
+            assert SS.get_asset(aid_upload)["image_url"] is None
+
+            with patch.object(ST, "_verify_image_url", AsyncMock(return_value="https://cdn.example.com/arena.webp")):
+                aid_url = await ST._save_modal_asset(
+                    "bg", "Linked BG",
+                    SimpleNamespace(values=[]),
+                    SimpleNamespace(value="https://cdn.example.com/arena.webp"),
+                    created_by=601,
+                )
+            assert SS.get_asset(aid_url)["data"] == b""
+            assert SS.get_asset(aid_url)["image_url"] == "https://cdn.example.com/arena.webp"
+
+            # Editing without re-uploading preserves existing asset
+            preserved = await ST._save_modal_asset(
+                "bg", "Linked BG",
+                SimpleNamespace(values=[]),
+                SimpleNamespace(value=""),
+                created_by=601,
+                existing_asset=SS.get_asset(aid_url),
+            )
+            assert preserved == aid_url
+
+            # New asset with neither file nor URL raises ImageIngestError
+            try:
+                await ST._save_modal_asset(
+                    "bg", "Empty",
+                    SimpleNamespace(values=[]),
+                    SimpleNamespace(value=""),
+                    created_by=601,
+                )
+                assert False, "Expected ImageIngestError"
+            except SS.ImageIngestError:
+                pass
+
+        asyncio.run(scenario())
+    finally:
+        _restore_store(old, store)
