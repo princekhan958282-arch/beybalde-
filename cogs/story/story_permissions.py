@@ -19,6 +19,11 @@ def is_admin(user) -> bool:
     return bool(_admin_check(user))
 
 
+def is_developer(user) -> bool:
+    from cogs.admin.actions import is_developer as _dev_check
+    return bool(_dev_check(user))
+
+
 def is_admin_id(user_id) -> bool:
     """True when ``user_id`` belongs to a configured Bot Admin ID."""
     try:
@@ -86,13 +91,19 @@ def set_storywriter_rewards_allowed(allowed: bool) -> None:
 
 
 def can_edit_rewards(user) -> bool:
-    return is_admin(user) or (is_storywriter(user) and storywriter_rewards_allowed())
+    return (
+        is_admin(user)
+        or is_developer(user)
+        or (is_storywriter(user) and storywriter_rewards_allowed())
+    )
 
 
 def excluded_reward_rarities(user) -> frozenset[str]:
     """Reward blade rarities hidden from ``user`` in Story Studio."""
     if is_admin(user):
         return frozenset()
+    if is_developer(user):
+        return SS.ADMIN_ONLY_REWARD_RARITIES
     return SS.RESTRICTED_REWARD_RARITIES
 
 
@@ -100,14 +111,16 @@ def can_set_reward_blade(user, blade_name: Optional[str]) -> bool:
     """True if ``user`` is allowed to assign ``blade_name`` as a chapter reward."""
     if not blade_name or is_admin(user):
         return True
+    if is_developer(user):
+        return not SS.is_admin_only_reward_blade(blade_name)
     return not SS.is_restricted_reward_blade(blade_name)
 
 
 def is_storywriter(user) -> bool:
-    """True for Bot Admins, configured Storywriter role/users, or @Storywriter."""
+    """True for Bot Admins, Developers, configured Storywriter role/users, or @Storywriter."""
     if user is None:
         return False
-    if is_admin(user):
+    if is_admin(user) or is_developer(user):
         return True
     try:
         uid = int(getattr(user, "id", 0) or 0)

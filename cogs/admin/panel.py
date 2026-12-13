@@ -75,23 +75,20 @@ async def _send(interaction: discord.Interaction, result: A.Result) -> None:
         await interaction.followup.send(embeds=chunk, ephemeral=True)
 
 
-class AdminSpec(K.PanelSpec):
-    title = "🛠️  Admin"
+class _StaffPanelSpec(K.PanelSpec):
     colour = COLOUR
     timeout = PANEL_TIMEOUT
     placeholder = "Pick an action…"
-
-    def may_open(self, user) -> bool:
-        return A.is_admin(user)
+    scope = "admin"
 
     def categories(self, user):
-        return A.categories_for(user)
+        return A.categories_for(user, scope=self.scope)
 
     def actions(self, category: str, user):
-        return [_as_panel_action(a) for a in A.actions_in(category, user)]
+        return [_as_panel_action(a) for a in A.actions_in(category, user, scope=self.scope)]
 
     def intro(self, panel) -> str:
-        n = sum(len(A.actions_in(k, panel.invoker)) for k in A.CATEGORY_ORDER)
+        n = sum(len(A.actions_in(k, panel.invoker, scope=self.scope)) for k in A.CATEGORY_ORDER)
         return f"-# {n} action(s) available to you"
 
     async def execute(self, action, panel, interaction) -> None:
@@ -101,10 +98,32 @@ class AdminSpec(K.PanelSpec):
                           invoker_id=getattr(panel.invoker, "id", 0), target=panel.target,
                           target_id=panel.target_id, amount=panel.amount, text=panel.text,
                           channel=panel.channel, guild_choice=panel.guild_choice)
-        result = await A.run(action.key, ctx)
-        log.info("[admin] %s ran %s → %s", getattr(panel.invoker, "id", "?"), action.key,
+        result = await A.run(action.key, ctx, scope=self.scope)
+        log.info("[%s] %s ran %s → %s", self.scope, getattr(panel.invoker, "id", "?"), action.key,
                  "ok" if result.ok else "refused")
         await _send(interaction, result)
+
+
+class AdminSpec(_StaffPanelSpec):
+    title = "🛠️  Admin"
+    scope = "admin"
+
+    def may_open(self, user) -> bool:
+        return A.is_admin(user)
+
+
+class DeveloperSpec(_StaffPanelSpec):
+    title = "🛠️  Developer"
+    scope = "developer"
+
+    def may_open(self, user) -> bool:
+        return A.is_developer(user)
+
+    def intro(self, panel) -> str:
+        base = super().intro(panel)
+        if not A.is_owner(panel.invoker):
+            return f"{base} · up to Ultimate tier"
+        return base
 
 
 def _as_panel_action(a: A.Action) -> K.PanelAction:
@@ -117,6 +136,11 @@ def _as_panel_action(a: A.Action) -> K.PanelAction:
 class AdminPanel(K.PanelView):
     def __init__(self, bot, invoker, guild, channel):
         super().__init__(AdminSpec(), bot, invoker, guild, channel)
+
+
+class DeveloperPanel(K.PanelView):
+    def __init__(self, bot, invoker, guild, channel):
+        super().__init__(DeveloperSpec(), bot, invoker, guild, channel)
 
 
 class MissingBeySelect(discord.ui.Select):
@@ -306,6 +330,13 @@ class AdminCog(commands.Cog, name="Admin"):
         panel = AdminPanel(self.bot, interaction.user, interaction.guild, interaction.channel)
         await interaction.response.send_message(embed=panel.embed(), view=panel, ephemeral=True)
 
+    @app_commands.command(name="developer", description="[Developer] Server tools & redeem codes (up to Ultimate)")
+    async def developer(self, interaction: discord.Interaction) -> None:
+        if not A.is_developer(interaction.user):
+            return await interaction.response.send_message("Not authorized.", ephemeral=True)
+        panel = DeveloperPanel(self.bot, interaction.user, interaction.guild, interaction.channel)
+        await interaction.response.send_message(embed=panel.embed(), view=panel, ephemeral=True)
+
     @app_commands.command(name="checkbeyassets", description="[Admin] Find and upload missing Bey artwork")
     async def check_bey_assets(self, interaction: discord.Interaction) -> None:
         if not A.is_admin(interaction.user):
@@ -345,29 +376,67 @@ class AdminCog(commands.Cog, name="Admin"):
     async def admin_system_prefix(self, ctx: commands.Context) -> None:
         return
 
-    @admin_system_prefix.command(name="corruption", hidden=True)
-    async def admin_system_corruption(
-        self, ctx: commands.Context, mode: str = "list", target: str = ""
+    async def _dispatch_uid_access(
+        self,
+        ctx: commands.Context,
+        mode: str,
+        target: str,
+        *,
+        grant_key: str,
+        revoke_key: str,
+        list_key: str,
+        usage: str,
     ) -> None:
-        """Owner/admin-only Corruption Mode access control; silent for unauthorized users."""
-        if not A.may_run(A.REGISTRY["corruption_grant"], ctx.author):
+        if not A.may_run(A.REGISTRY[grant_key], ctx.author):
             return
         op = (mode or "list").strip().lower()
         if op == "list":
-            res = await A.run("corruption_list", A.ActionCtx(bot=self.bot, guild=ctx.guild, invoker=ctx.author, invoker_id=ctx.author.id))
+            res = await A.run(
+                list_key,
+                A.ActionCtx(bot=self.bot, guild=ctx.guild, invoker=ctx.author, invoker_id=ctx.author.id),
+            )
             return await ctx.send(content=res.message or None, embed=res.embed)
         digits = re.sub(r"\D+", "", target or "")
         if not digits:
-            return await ctx.send("Usage: `;admin system corruption <grant|revoke|list> <user_id>`")
+            return await ctx.send(usage)
         uid = int(digits)
-        action_key = "corruption_grant" if op == "grant" else "corruption_revoke" if op == "revoke" else ""
-        if not action_key:
-            return await ctx.send("Usage: `;admin system corruption <grant|revoke|list> [user_id]`")
+        if op in ("grant", "add"):
+            action_key = grant_key
+        elif op in ("revoke", "remove"):
+            action_key = revoke_key
+        else:
+            return await ctx.send(usage)
         res = await A.run(
             action_key,
             A.ActionCtx(bot=self.bot, guild=ctx.guild, invoker=ctx.author, invoker_id=ctx.author.id, target_id=uid),
         )
         await ctx.send(content=res.message or None, embed=res.embed)
+
+    @admin_system_prefix.command(name="corruption", hidden=True)
+    async def admin_system_corruption(
+        self, ctx: commands.Context, mode: str = "list", target: str = ""
+    ) -> None:
+        """Owner/admin-only Corruption Mode access control; silent for unauthorized users."""
+        await self._dispatch_uid_access(
+            ctx, mode, target,
+            grant_key="corruption_grant",
+            revoke_key="corruption_revoke",
+            list_key="corruption_list",
+            usage="Usage: `;admin system corruption <grant|revoke|list> <user_id>`",
+        )
+
+    @commands.command(name="devrole", aliases=["devaccess"], hidden=True)
+    async def devrole(self, ctx: commands.Context, mode: str = "list", target: str = "") -> None:
+        """Owner-only Developer access control; silent for unauthorized users."""
+        if not A.is_owner(ctx.author):
+            return
+        await self._dispatch_uid_access(
+            ctx, mode, target,
+            grant_key="dev_grant",
+            revoke_key="dev_revoke",
+            list_key="dev_list",
+            usage="Usage: `;devrole <add|remove|list> <@user|user_id>`",
+        )
 
 
 async def setup(bot: commands.Bot) -> None:

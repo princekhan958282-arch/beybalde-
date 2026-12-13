@@ -55,6 +55,10 @@ RARITY_ORDER: list[str] = [
     "Exclusive", "MLBB",
 ]
 
+AVATARS_UP_TO_ULTIMATE: frozenset[str] = frozenset(
+    r.strip().lower() for r in RARITY_ORDER[:RARITY_ORDER.index("Ultimate") + 1]
+)
+
 
 # ── Type config ──────────────────────────────────────────────────────────────
 # The same four types as Beyblades, deliberately — one vocabulary for the whole

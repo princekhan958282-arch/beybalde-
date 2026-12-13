@@ -84,22 +84,32 @@ def _get_admin_ids() -> set[int]:
 ADMIN_IDS = _get_admin_ids()
 
 
-def is_admin(user) -> bool:
-    """Owner, or anyone holding the admin role.
-
-    Checked per invocation rather than once at registration, because roles
-    change while the bot is running.
-    """
+def is_owner(user) -> bool:
+    """True for Bot Owner / configured ADMIN_IDS only (not Discord roles)."""
     uid = getattr(user, "id", None)
     try:
         uid_int = int(uid) if uid is not None else None
     except (ValueError, TypeError):
         uid_int = None
     admin_ids = _get_admin_ids()
-    if uid in admin_ids or uid_int in admin_ids or uid == MASTER_ID or uid_int == MASTER_ID:
+    return uid in admin_ids or uid_int in admin_ids or uid == MASTER_ID or uid_int == MASTER_ID
+
+
+def is_admin(user) -> bool:
+    """Owner, or anyone holding the admin role.
+
+    Checked per invocation rather than once at registration, because roles
+    change while the bot is running.
+    """
+    if is_owner(user):
         return True
     roles = getattr(user, "roles", None) or []
     return any(getattr(r, "name", "") == ADMIN_ROLE for r in roles)
+
+
+def is_developer(user) -> bool:
+    """True for Bot Owners or players explicitly granted Developer access by the Owner."""
+    return _has_uid("developer_users", user)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -120,7 +130,13 @@ _state_cache: Optional[dict] = None
 
 
 def _blank_state() -> dict:
-    return {"maintenance": {}, "bans": {}, "battle_ui": "new", "corruption_users": []}
+    return {
+        "maintenance": {},
+        "bans": {},
+        "battle_ui": "new",
+        "corruption_users": [],
+        "developer_users": [],
+    }
 
 
 def _state() -> dict:
@@ -137,6 +153,7 @@ def _state() -> dict:
                 data.setdefault("bans", {})
                 data.setdefault("battle_ui", "new")
                 data.setdefault("corruption_users", [])
+                data.setdefault("developer_users", [])
                 _state_cache = data
     return _state_cache
 
@@ -222,7 +239,7 @@ def ban_list() -> list[tuple[str, dict]]:
     return sorted(bans, key=lambda kv: -float(kv[1].get("at") or 0))
 
 
-# ── Corruption Mode access list ──────────────────────────────────────────────
+# ── Owner-granted access lists (Corruption Mode & Developer) ──────────────────
 
 def _coerce_uid(user_or_id) -> Optional[int]:
     raw = getattr(user_or_id, "id", user_or_id)
@@ -232,9 +249,8 @@ def _coerce_uid(user_or_id) -> Optional[int]:
         return None
 
 
-def corruption_users() -> list[int]:
-    """Sorted list of explicitly granted Corruption Mode user IDs."""
-    raw = _state().get("corruption_users") or []
+def _uid_list(key: str) -> list[int]:
+    raw = _state().get(key) or []
     out: set[int] = set()
     for item in raw:
         uid = _coerce_uid(item)
@@ -243,46 +259,78 @@ def corruption_users() -> list[int]:
     return sorted(out)
 
 
-def has_corruption_access(user_or_id) -> bool:
-    """True for bot owner(s) and granted user IDs. Never raises."""
+def _has_uid(key: str, user_or_id) -> bool:
     try:
         uid = _coerce_uid(user_or_id)
         if uid is None:
             return False
         if uid in _get_admin_ids() or uid == MASTER_ID:
             return True
-        return uid in set(corruption_users())
+        return uid in set(_uid_list(key))
     except Exception:                                    # noqa: BLE001
         return False
 
 
-def grant_corruption_access(user_or_id) -> bool:
-    """Grant Corruption Mode access. Returns True if newly added."""
+def _grant_uid(key: str, user_or_id) -> bool:
     uid = _coerce_uid(user_or_id)
     if uid is None:
         raise ValueError("invalid user ID")
     st = _state()
-    cur = corruption_users()
+    cur = _uid_list(key)
     if uid in cur:
         return False
     cur.append(uid)
-    st["corruption_users"] = sorted(set(cur))
+    st[key] = sorted(set(cur))
     _save_state()
     return True
 
 
-def revoke_corruption_access(user_or_id) -> bool:
-    """Revoke Corruption Mode access. Returns True if removed."""
+def _revoke_uid(key: str, user_or_id) -> bool:
     uid = _coerce_uid(user_or_id)
     if uid is None:
         return False
     st = _state()
-    cur = corruption_users()
+    cur = _uid_list(key)
     if uid not in cur:
         return False
-    st["corruption_users"] = [u for u in cur if u != uid]
+    st[key] = [u for u in cur if u != uid]
     _save_state()
     return True
+
+
+def corruption_users() -> list[int]:
+    """Sorted list of explicitly granted Corruption Mode user IDs."""
+    return _uid_list("corruption_users")
+
+
+def has_corruption_access(user_or_id) -> bool:
+    """True for bot owner(s) and granted user IDs. Never raises."""
+    return _has_uid("corruption_users", user_or_id)
+
+
+def grant_corruption_access(user_or_id) -> bool:
+    """Grant Corruption Mode access. Returns True if newly added."""
+    return _grant_uid("corruption_users", user_or_id)
+
+
+def revoke_corruption_access(user_or_id) -> bool:
+    """Revoke Corruption Mode access. Returns True if removed."""
+    return _revoke_uid("corruption_users", user_or_id)
+
+
+def developer_users() -> list[int]:
+    """Sorted list of explicitly granted Developer user IDs."""
+    return _uid_list("developer_users")
+
+
+def grant_developer_access(user_or_id) -> bool:
+    """Grant Developer access. Returns True if newly added."""
+    return _grant_uid("developer_users", user_or_id)
+
+
+def revoke_developer_access(user_or_id) -> bool:
+    """Revoke Developer access. Returns True if removed."""
+    return _revoke_uid("developer_users", user_or_id)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -310,6 +358,7 @@ class ActionCtx:
     # Which server a report is filtered to. None means all of them — the
     # default, and the reason `server` never appears in `missing_params`.
     guild_choice: Optional[int] = None
+    max_rarity: Optional[str] = None
 
     def target_name(self) -> str:
         return (getattr(self.target, "display_name", None)
@@ -352,6 +401,7 @@ class Action:
     needs: tuple[str, ...] = ()
     confirm: str = ""            # non-empty => a second press, with this warning
     owner_only: bool = True      # see below — the default is the safe answer
+    dev_allowed: bool = False    # exposed in /developer (up to Ultimate tier)
 
 
 # `is_admin` accepts the ADMIN_ROLE, and a role called "Tournament Admin" can
@@ -367,15 +417,16 @@ class Action:
 
 
 def may_run(action: "Action", user) -> bool:
-    uid = getattr(user, "id", None)
-    try:
-        uid_int = int(uid) if uid is not None else None
-    except (ValueError, TypeError):
-        uid_int = None
-    admin_ids = _get_admin_ids()
-    if uid in admin_ids or uid_int in admin_ids or uid == MASTER_ID or uid_int == MASTER_ID:
+    if is_owner(user):
         return True
     return (not action.owner_only) and is_admin(user)
+
+
+def may_run_developer(action: "Action", user) -> bool:
+    """True when *user* may invoke *action* inside `/developer`."""
+    if is_owner(user):
+        return True
+    return bool(action.dev_allowed) and is_developer(user)
 
 
 # Category keys are ASCII and non-empty because they become select option
@@ -410,7 +461,7 @@ REGISTRY: dict[str, Action] = {}
 
 def register(key: str, label: str, description: str, category: str,
              needs: tuple[str, ...] = (), confirm: str = "",
-             owner_only: bool = True):
+             owner_only: bool = True, dev_allowed: bool = False):
     """Decorator form, so an action and its handler cannot drift apart."""
     def deco(fn: Handler) -> Handler:
         if key in REGISTRY:
@@ -419,22 +470,24 @@ def register(key: str, label: str, description: str, category: str,
             raise ValueError(f"unknown category {category!r} for {key}")
         REGISTRY[key] = Action(key=key, label=label, description=description,
                                category=category, handler=fn, needs=needs,
-                               confirm=confirm, owner_only=owner_only)
+                               confirm=confirm, owner_only=owner_only,
+                               dev_allowed=dev_allowed)
         return fn
     return deco
 
 
-def actions_in(category: str, user=None) -> list[Action]:
+def actions_in(category: str, user=None, *, scope: str = "admin") -> list[Action]:
     """Actions on this page — filtered to what `user` may actually run."""
     out = [a for a in REGISTRY.values() if a.category == category]
     if user is not None:
-        out = [a for a in out if may_run(a, user)]
+        gate = may_run_developer if scope == "developer" else may_run
+        out = [a for a in out if gate(a, user)]
     return out
 
 
-def categories_for(user=None) -> list[tuple[str, str, str]]:
+def categories_for(user=None, *, scope: str = "admin") -> list[tuple[str, str, str]]:
     """Category rows that still have something on them for this user."""
-    return [c for c in CATEGORIES if actions_in(c[0], user)]
+    return [c for c in CATEGORIES if actions_in(c[0], user, scope=scope)]
 
 
 def missing_params(action: Action, ctx: ActionCtx) -> list[str]:
@@ -447,13 +500,18 @@ def missing_params(action: Action, ctx: ActionCtx) -> list[str]:
     return [p for p in action.needs if got.get(p) in (None, "")]
 
 
-async def run(key: str, ctx: ActionCtx) -> Result:
+async def run(key: str, ctx: ActionCtx, *, scope: str = "admin") -> Result:
     """Dispatch, with the parameter check in front of the handler."""
     action = REGISTRY.get((key or "").strip().lower())
     if action is None:
         return Result.fail(f"Unknown action `{key}`.")
-    if not may_run(action, ctx.invoker or types.SimpleNamespace(
-            id=ctx.invoker_id, roles=[])):
+    invoker = ctx.invoker or types.SimpleNamespace(id=ctx.invoker_id, roles=[])
+    if scope == "developer":
+        if not may_run_developer(action, invoker):
+            return Result.fail(f"**{action.label}** is owner-only.")
+        if ctx.max_rarity is None and not is_owner(invoker):
+            ctx.max_rarity = "Ultimate"
+    elif not may_run(action, invoker):
         return Result.fail(f"**{action.label}** is owner-only.")
     missing = missing_params(action, ctx)
     if missing:
@@ -582,13 +640,17 @@ async def _casino_take(ctx: ActionCtx) -> Result:
 # ══════════════════════════════════════════════════════════════════════════════
 
 @register("givebey", "Give a Beyblade", "grant a blade by name",
-          "content", needs=("user", "text"))
+          "content", needs=("user", "text"), dev_allowed=True)
 async def _givebey(ctx: ActionCtx) -> Result:
+    from cogs.codes.redeem import check_reward_rarity_cap
     from utils.database import add_beyblade_to_inventory
     name = (ctx.text or "").strip().strip('"').strip("'")
     blade = get_beyblade(name)
     if not blade:
         return Result.fail(f"❌ **{name}** is not in the database.")
+    cap_err = check_reward_rarity_cap("blade", blade, getattr(ctx, "max_rarity", None))
+    if cap_err:
+        return Result.fail(cap_err)
     canonical = blade["name"]
     # Through the helper, which writes the profile itself. A snapshot written
     # back on top of it is what erased blades in `redeem.grant`.
@@ -600,7 +662,7 @@ async def _givebey(ctx: ActionCtx) -> Result:
 
 
 @register("removebey", "Remove a Beyblade", "take a blade out of an inventory",
-          "content", needs=("user", "text"))
+          "content", needs=("user", "text"), dev_allowed=True)
 async def _removebey(ctx: ActionCtx) -> Result:
     name = (ctx.text or "").strip().strip('"').strip("'")
 
@@ -620,7 +682,7 @@ async def _removebey(ctx: ActionCtx) -> Result:
 
 
 @register("giveavatar", "Give an avatar card", "the only route for Exclusives",
-          "content", needs=("user", "text"))
+          "content", needs=("user", "text"), dev_allowed=True)
 async def _giveavatar(ctx: ActionCtx) -> Result:
     """Grant an avatar card by name or id.
 
@@ -630,6 +692,7 @@ async def _giveavatar(ctx: ActionCtx) -> Result:
     than guessing — handing the wrong Exclusive to somebody has no undo.
     """
     from cogs.avatar import avatar_engine
+    from cogs.codes.redeem import check_reward_rarity_cap
     from utils.database import mutate_user
 
     q = (ctx.text or "").strip().strip('"').strip("'")
@@ -646,6 +709,9 @@ async def _giveavatar(ctx: ActionCtx) -> Result:
         return Result.fail(f"❌ **{q}** matches {len(hits)} avatars: {shown}{more}\n"
                            f"Use the full name or the id.")
     av = hits[0]
+    cap_err = check_reward_rarity_cap("avatar", av, getattr(ctx, "max_rarity", None))
+    if cap_err:
+        return Result.fail(cap_err)
     from cogs.avatar.avatar_rewards import enqueue
     await mutate_user(ctx.target_id, lambda p: enqueue(p, av['id'],
         channel_id=getattr(ctx.channel, 'id', None)))
@@ -657,7 +723,7 @@ async def _giveavatar(ctx: ActionCtx) -> Result:
 
 
 @register("addpart", "Give a part", "add a part to a player's collection",
-          "content", needs=("user", "text"))
+          "content", needs=("user", "text"), dev_allowed=True)
 async def _addpart(ctx: ActionCtx) -> Result:
     part = (ctx.text or "").strip().strip('"').strip("'")
 
@@ -675,7 +741,7 @@ async def _addpart(ctx: ActionCtx) -> Result:
 
 
 @register("spawn", "Force a spawn", "spawn a blade in this channel now",
-          "content")
+          "content", dev_allowed=True)
 async def _spawn(ctx: ActionCtx) -> Result:
     cog = ctx.bot.get_cog("SpawnCog") if ctx.bot else None
     if not cog:
@@ -684,13 +750,15 @@ async def _spawn(ctx: ActionCtx) -> Result:
     if target is None:
         return Result.fail("❌ No channel to spawn in.")
     exclusive = (ctx.text or "").strip().title() == "Exclusive"
+    if exclusive and getattr(ctx, "max_rarity", None):
+        return Result.fail("🔒 Exclusive spawns exceed the **Ultimate** tier limit and are Owner-only.")
     await cog._do_spawn(target, exclusive_only=exclusive)
     return Result(message=f"✅ Spawned in {getattr(target, 'mention', '#?')}"
                           + (" (Exclusive)." if exclusive else "."))
 
 
 @register("clearspawn", "Clear active spawns", "drop this server's live spawns",
-          "content")
+          "content", dev_allowed=True)
 async def _clearspawn(ctx: ActionCtx) -> Result:
     cog = ctx.bot.get_cog("SpawnCog") if ctx.bot else None
     if not cog:
@@ -714,7 +782,7 @@ _spawn_loop: dict[str, Any] = {"task": None}
 
 
 @register("spawnloop", "Start the spawn loop", "auto-spawn every 3–5 min for N hours",
-          "content", needs=("amount",))
+          "content", needs=("amount",), dev_allowed=True)
 async def _spawnloop(ctx: ActionCtx) -> Result:
     import random
     cog = ctx.bot.get_cog("SpawnCog") if ctx.bot else None
@@ -757,7 +825,7 @@ async def _spawnloop(ctx: ActionCtx) -> Result:
 
 
 @register("spawnloop_stop", "Stop the spawn loop", "cancel the running loop",
-          "content")
+          "content", dev_allowed=True)
 async def _spawnloop_stop(ctx: ActionCtx) -> Result:
     task = _spawn_loop.get("task")
     if task is None or task.done():
@@ -772,7 +840,7 @@ async def _spawnloop_stop(ctx: ActionCtx) -> Result:
 # ══════════════════════════════════════════════════════════════════════════════
 
 @register("inspect", "Inspect a player", "the full profile for one account",
-          "players", needs=("user",))
+          "players", needs=("user",), dev_allowed=True)
 async def _inspect(ctx: ActionCtx) -> Result:
     from cogs.core.onboarding import _has_started
     p = await get_user(ctx.target_id)
@@ -808,7 +876,7 @@ async def _inspect(ctx: ActionCtx) -> Result:
 
 
 @register("find", "Find a player", "search profiles by name or id",
-          "players", needs=("text",))
+          "players", needs=("text",), dev_allowed=True)
 async def _find(ctx: ActionCtx) -> Result:
     """Search by display name or id.
 
@@ -862,7 +930,7 @@ async def _resetplayer(ctx: ActionCtx) -> Result:
 
 
 @register("setrank", "Set rank", "override a player's displayed rank",
-          "players", needs=("user", "amount"))
+          "players", needs=("user", "amount"), dev_allowed=True)
 async def _setrank(ctx: ActionCtx) -> Result:
     from utils.ranks import rank_name_for
     def apply(p):
@@ -874,23 +942,28 @@ async def _setrank(ctx: ActionCtx) -> Result:
 
 @register("ban", "Ban from the bot", "they can't use any command",
           "players", needs=("user", "text"),
-          confirm="They will be refused by every command in the bot.")
+          confirm="They will be refused by every command in the bot.",
+          dev_allowed=True)
 async def _ban(ctx: ActionCtx) -> Result:
     target = int(ctx.target_id)
     try:
         target_int = int(target) if target is not None else None
     except (ValueError, TypeError):
         target_int = None
-    admin_ids = _get_admin_ids()
-    if target in admin_ids or target_int in admin_ids or target == MASTER_ID or target_int == MASTER_ID:
+    if is_owner(types.SimpleNamespace(id=target_int, roles=[])):
         return Result.fail("❌ You can't ban an admin/owner.")
+    if not is_owner(ctx.invoker) and (
+        is_developer(target_int)
+        or (ctx.target is not None and is_admin(ctx.target))
+    ):
+        return Result.fail("❌ You can't ban staff.")
     rec = ban_user(ctx.target_id, ctx.text or "", ctx.invoker_id)
     log.info("[admin] %s banned %s: %s", ctx.invoker_id, ctx.target_id,
              rec["reason"])
     return Result(message=f"🔨 Banned {ctx.target_mention()} — {rec['reason']}")
 
 
-@register("unban", "Unban", "lift a bot ban", "players", needs=("user",))
+@register("unban", "Unban", "lift a bot ban", "players", needs=("user",), dev_allowed=True)
 async def _unban(ctx: ActionCtx) -> Result:
     if not unban_user(ctx.target_id):
         return Result(message=f"ℹ️ {ctx.target_mention()} isn't banned.")
@@ -898,7 +971,7 @@ async def _unban(ctx: ActionCtx) -> Result:
 
 
 @register("banlist", "Show the ban list", "everyone banned from the bot",
-          "players")
+          "players", dev_allowed=True)
 async def _banlist(ctx: ActionCtx) -> Result:
     rows = ban_list()
     if not rows:
@@ -908,6 +981,36 @@ async def _banlist(ctx: ActionCtx) -> Result:
     more = f"\n…and {len(rows) - 25} more." if len(rows) > 25 else ""
     return Result(embed=_embed(f"🔨  Banned ({len(rows)})", 0xE74C3C,
                                "\n".join(lines) + more))
+
+
+@register("dev_grant", "Grant Developer",
+          "allow a player to use /developer (up to Ultimate)",
+          "players", needs=("user",))
+async def _dev_grant(ctx: ActionCtx) -> Result:
+    added = grant_developer_access(ctx.target_id)
+    if not added:
+        return Result(message=f"ℹ️ {ctx.target_mention()} already has **Developer** access.")
+    return Result(message=f"🛠️ Granted **Developer** access (up to Ultimate) to {ctx.target_mention()}.")
+
+
+@register("dev_revoke", "Revoke Developer",
+          "remove a player's /developer access",
+          "players", needs=("user",))
+async def _dev_revoke(ctx: ActionCtx) -> Result:
+    removed = revoke_developer_access(ctx.target_id)
+    if not removed:
+        return Result(message=f"ℹ️ {ctx.target_mention()} does not have **Developer** access.")
+    return Result(message=f"✅ Revoked **Developer** access from {ctx.target_mention()}.")
+
+
+@register("dev_list", "List Developers",
+          "show players granted /developer access",
+          "players")
+async def _dev_list(ctx: ActionCtx) -> Result:
+    users = developer_users()
+    lines = [f"• <@{uid}> (`{uid}`)" for uid in users]
+    desc = "\n".join(lines) if lines else "*No non-owner Developers granted yet.*"
+    return Result(embed=_embed("🛠️ Developer Access", 0x5865F2, desc))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -924,7 +1027,7 @@ def _tcog(ctx: ActionCtx):
 
 
 @register("t_start", "Force-start the tournament", "starts the lobby short-handed",
-          "tournament", owner_only=False)
+          "tournament", owner_only=False, dev_allowed=True)
 async def _t_start(ctx: ActionCtx) -> Result:
     cog = _tcog(ctx)
     lobby = cog.admin_lobby(getattr(ctx.guild, "id", 0)) if cog else None
@@ -937,7 +1040,7 @@ async def _t_start(ctx: ActionCtx) -> Result:
 
 
 @register("t_cancel", "Cancel the tournament", "closes the lobby, releases everyone",
-          "tournament", owner_only=False)
+          "tournament", owner_only=False, dev_allowed=True)
 async def _t_cancel(ctx: ActionCtx) -> Result:
     cog = _tcog(ctx)
     ok = await cog.admin_cancel(getattr(ctx.guild, "id", 0)) if cog else False
@@ -946,7 +1049,7 @@ async def _t_cancel(ctx: ActionCtx) -> Result:
 
 
 @register("t_force_win", "Force a match winner", "advance this player",
-          "tournament", needs=("user",), owner_only=False)
+          "tournament", needs=("user",), owner_only=False, dev_allowed=True)
 async def _t_force_win(ctx: ActionCtx) -> Result:
     cog = _tcog(ctx)
     lobby = cog.admin_lobby(getattr(ctx.guild, "id", 0)) if cog else None
@@ -958,7 +1061,7 @@ async def _t_force_win(ctx: ActionCtx) -> Result:
 
 
 @register("t_ban", "Ban from tournaments", "they can't join a lobby",
-          "tournament", needs=("user", "text"), owner_only=False)
+          "tournament", needs=("user", "text"), owner_only=False, dev_allowed=True)
 async def _t_ban(ctx: ActionCtx) -> Result:
     cog = _tcog(ctx)
     if cog is None:
@@ -977,7 +1080,7 @@ async def _t_ban(ctx: ActionCtx) -> Result:
 
 @register("code_create", "Create a redeem code",
           "type a spec: coins:5000 blade:Name@LEVEL avatar:Name bitbeast:Name bossbey:Name uses:100 days:7",
-          "codes", needs=("text",))
+          "codes", needs=("text",), dev_allowed=True)
 async def _code_create(ctx: ActionCtx) -> Result:
     from cogs.codes.redeem import _pretty, create_code, describe, parse_rewards
 
@@ -1002,7 +1105,7 @@ async def _code_create(ctx: ActionCtx) -> Result:
         else:
             spec_parts.append(token)
 
-    rewards, err = parse_rewards(",".join(spec_parts))
+    rewards, err = parse_rewards(",".join(spec_parts), max_rarity=getattr(ctx, "max_rarity", None))
     if err:
         return Result.fail(f"❌ {err}")
 
@@ -1024,15 +1127,15 @@ async def _code_create(ctx: ActionCtx) -> Result:
 
 @register("code_builder", "Build a code (picker)",
           "pick rewards from a menu instead of typing a spec",
-          "codes")
+          "codes", dev_allowed=True)
 async def _code_builder(ctx: ActionCtx) -> Result:
     from cogs.codes.builder import CodeBuilderView
-    view = CodeBuilderView(ctx.bot, ctx.invoker_id)
+    view = CodeBuilderView(ctx.bot, ctx.invoker_id, max_rarity=getattr(ctx, "max_rarity", None))
     return Result(embed=view.embed(), view=view)
 
 
 @register("code_list", "List redeem codes", "newest first, with usage",
-          "codes")
+          "codes", dev_allowed=True)
 async def _code_list(ctx: ActionCtx) -> Result:
     from cogs.codes.redeem import _load, describe
     data = _load()
@@ -1055,7 +1158,8 @@ async def _code_list(ctx: ActionCtx) -> Result:
 
 @register("code_revoke", "Revoke a code", "it can no longer be claimed",
           "codes", needs=("text",),
-          confirm="The code stops working for everyone immediately.")
+          confirm="The code stops working for everyone immediately.",
+          dev_allowed=True)
 async def _code_revoke(ctx: ActionCtx) -> Result:
     from cogs.codes.code_store import REDEEM_PATH, normalise, redeem_lock, save
     from cogs.codes.redeem import _load, _pretty
@@ -1114,7 +1218,7 @@ async def _post(channel, embed) -> Result:
 
 
 @register("announce_channel", "Set the announcement channel",
-          "where announcements are posted", "announce", needs=("channel",))
+          "where announcements are posted", "announce", needs=("channel",), dev_allowed=True)
 async def _announce_channel(ctx: ActionCtx) -> Result:
     from utils.database import set_announce_channel
     gid = getattr(ctx.guild, "id", None)
@@ -1128,7 +1232,7 @@ async def _announce_channel(ctx: ActionCtx) -> Result:
 
 
 @register("announce_post", "Write an announcement", "posts it to that channel",
-          "announce", needs=("text",))
+          "announce", needs=("text",), dev_allowed=True)
 async def _announce_post(ctx: ActionCtx) -> Result:
     channel, err = _announce_target(ctx)
     if err:
@@ -1147,7 +1251,7 @@ async def _announce_post(ctx: ActionCtx) -> Result:
 
 
 @register("announce_update", "Announce an update", "prefilled with this build",
-          "announce", needs=("text",))
+          "announce", needs=("text",), dev_allowed=True)
 async def _announce_update(ctx: ActionCtx) -> Result:
     """A composer, not an automatic boot announcement.
 
@@ -1185,7 +1289,7 @@ def update_note() -> str:
 
 @register("report_channel", "Bug & suggestion channel",
           "where /bugs and /suggest land — or ;reportchannel", "announce",
-          needs=("channel",))
+          needs=("channel",), dev_allowed=True)
 async def _report_channel(ctx: ActionCtx) -> Result:
     """ONE destination for every server, not one per guild.
 
@@ -1203,7 +1307,8 @@ async def _report_channel(ctx: ActionCtx) -> Result:
 
 
 @register("reports_open", "Open bug reports",
-          "what players have filed with /bugs and /suggest", "announce")
+          "what players have filed with /bugs and /suggest", "announce",
+          dev_allowed=True)
 async def _reports_open(ctx: ActionCtx) -> Result:
     from cogs.updates import reports as R
     from cogs.updates import store as S
@@ -1223,7 +1328,7 @@ async def _reports_open(ctx: ActionCtx) -> Result:
 
 
 @register("announce_tournament", "Announce a tournament",
-          "posts the panel, Join button and all", "announce")
+          "posts the panel, Join button and all", "announce", dev_allowed=True)
 async def _announce_tournament(ctx: ActionCtx) -> Result:
     """Posts the REAL tournament panel into the announcement channel.
 
