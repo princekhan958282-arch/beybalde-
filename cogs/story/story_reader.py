@@ -144,6 +144,15 @@ def claim_chapter_rewards(user_id: int, chapter: dict) -> dict:
     xp = max(0, int(chapter.get("reward_xp") or 0))
     reward_blade = chapter.get("reward_blade") or None
     reward_avatar_id = chapter.get("reward_avatar_id") or None
+    if reward_blade and SS.is_restricted_reward_blade(reward_blade):
+        if not SS.is_restricted_reward_blade_approved(
+            cid, reward_blade, created_by=chapter.get("created_by")
+        ):
+            log.warning(
+                "[story] skipping unapproved restricted reward_blade %r on chapter %s",
+                reward_blade, cid,
+            )
+            reward_blade = None
 
     outcome = {
         "first_clear": False,

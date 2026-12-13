@@ -354,8 +354,9 @@ class ChapterModal(discord.ui.Modal):
             return await interaction.response.send_message("Not authorized.", ephemeral=True)
         await interaction.response.defer(ephemeral=True)
 
-        coins = int(self.chapter.get("reward_coins", 0)) if self.chapter else 0
-        xp = int(self.chapter.get("reward_xp", 0)) if self.chapter else 0
+        fresh = (SS.get_chapter(self.chapter["chapter_id"]) or self.chapter) if self.chapter else None
+        coins = int(fresh.get("reward_coins", 0)) if fresh else 0
+        xp = int(fresh.get("reward_xp", 0)) if fresh else 0
         if self.allow_rewards:
             try:
                 coins = max(0, int((self.coins_input.value or "0").strip()))
@@ -366,18 +367,22 @@ class ChapterModal(discord.ui.Modal):
             except ValueError:
                 xp = 0
 
-        saved = SS.save_chapter(
-            title=self.title_input.value,
-            description=self.desc_input.value,
-            chapter_id=(self.chapter["chapter_id"] if self.chapter else None),
-            published=(self.chapter.get("published", False) if self.chapter else False),
-            unlock_chapter_id=(self.chapter.get("unlock_chapter_id") if self.chapter else None),
-            reward_coins=coins,
-            reward_xp=xp,
-            reward_blade=(self.chapter.get("reward_blade") if self.chapter else None),
-            reward_avatar_id=(self.chapter.get("reward_avatar_id") if self.chapter else None),
-            created_by=interaction.user.id,
-        )
+        try:
+            saved = SS.save_chapter(
+                title=self.title_input.value,
+                description=self.desc_input.value,
+                chapter_id=(fresh["chapter_id"] if fresh else None),
+                published=(fresh.get("published", False) if fresh else False),
+                unlock_chapter_id=(fresh.get("unlock_chapter_id") if fresh else None),
+                reward_coins=coins,
+                reward_xp=xp,
+                reward_blade=(fresh.get("reward_blade") if fresh else None),
+                reward_avatar_id=(fresh.get("reward_avatar_id") if fresh else None),
+                created_by=interaction.user.id,
+                edited_by=interaction.user,
+            )
+        except PermissionError as exc:
+            return await interaction.followup.send(f"🔒 {exc}", ephemeral=True)
         self.studio.selected_chapter_id = saved["chapter_id"]
         await self.studio.refresh_host_message()
         await interaction.followup.send(
@@ -908,21 +913,38 @@ class ChapterRewardPickerView(_StudioSubView):
         self.chapter = chapter
         self.mode: Optional[str] = None
         self.query = ""
+        self._last_result_count: Optional[int] = None
         self._build()
 
     def summary(self) -> str:
         ch = SS.get_chapter(self.chapter["chapter_id"]) or self.chapter
-        blade = ch.get("reward_blade") or "None"
+        blade_name = ch.get("reward_blade")
+        blade = blade_name or "None"
+        if (
+            blade_name
+            and SS.is_restricted_reward_blade(blade_name)
+            and not SS.is_restricted_reward_blade_approved(
+                ch["chapter_id"], blade_name, created_by=ch.get("created_by")
+            )
+        ):
+            blade = f"{blade_name} *(blocked — Admin must re-pick)*"
         av = (SS.speaker_label("avatar", ch["reward_avatar_id"])
               if ch.get("reward_avatar_id") else "None")
+        note = (
+            "\n*Note: Exclusive and Ultimate Beyblades are Bot Admin-only rewards.*"
+            if not SP.is_admin(self.studio.user)
+            else ""
+        )
         return (
             f"🎁 **Chapter Completion Item Rewards — {ch['title']}**\n"
             f"• Reward Beyblade: **{blade}**\n"
             f"• Reward Avatar: **{av}**"
+            f"{note}"
         )
 
     def _build(self) -> None:
         self.clear_items()
+        self._last_result_count = None
         b_btn = discord.ui.Button(label="Set Reward Beyblade", emoji="🌀", style=discord.ButtonStyle.primary, row=0)
         b_btn.callback = self._search_bey
         a_btn = discord.ui.Button(label="Set Reward Avatar", emoji="🃏", style=discord.ButtonStyle.secondary, row=0)
@@ -933,15 +955,26 @@ class ChapterRewardPickerView(_StudioSubView):
             self.add_item(btn)
 
         if self.mode == "bey":
-            beys = SS.search_beys(self.query, limit=24)
+            beys = SS.search_beys(
+                self.query,
+                limit=24,
+                exclude_rarities=SP.excluded_reward_rarities(self.studio.user),
+            )
+            self._last_result_count = len(beys)
             opts = [discord.SelectOption(label="None", value="__none__")] + [
-                discord.SelectOption(label=b["name"][:100], value=b["name"]) for b in beys
+                discord.SelectOption(
+                    label=b["name"][:100],
+                    value=b["name"],
+                    description=f"{b['rarity'] or '?'} · {b['type'] or '?'}"[:100],
+                )
+                for b in beys
             ]
             sel = discord.ui.Select(placeholder="Select reward Beyblade…", options=opts[:25], row=1)
             sel.callback = self._on_pick("bey")
             self.add_item(sel)
         elif self.mode == "avatar":
             cards = SS.search_avatars(self.query, limit=24)
+            self._last_result_count = len(cards)
             opts = [discord.SelectOption(label="None", value="__none__")] + [
                 discord.SelectOption(label=str(c.get("name") or c["id"])[:100], value=str(c["id"]))
                 for c in cards
@@ -960,12 +993,23 @@ class ChapterRewardPickerView(_StudioSubView):
         self.mode = kind
         self.query = query or ""
         self._build()
-        await interaction.edit_original_response(content=self.summary(), view=self)
+        extra = ""
+        if kind == "bey" and self._last_result_count == 0 and not SP.is_admin(self.studio.user):
+            extra = (
+                f"\n⚠️ No eligible Beyblades matched `{self.query}` "
+                "(Exclusive and Ultimate Beyblades are Bot Admin-only)."
+            )
+        await interaction.edit_original_response(content=self.summary() + extra, view=self)
 
     def _on_pick(self, kind: str):
         async def _cb(interaction: discord.Interaction) -> None:
             val = interaction.data["values"][0]
             chosen = None if val == "__none__" else val
+            if kind == "bey" and chosen and not SP.can_set_reward_blade(interaction.user, chosen):
+                return await interaction.response.send_message(
+                    "🔒 Only Bot Admins can set Exclusive or Ultimate Beyblades as chapter rewards.",
+                    ephemeral=True,
+                )
             ch = SS.get_chapter(self.chapter["chapter_id"]) or self.chapter
             SS.save_chapter(
                 ch["title"], ch.get("description", ""),
@@ -978,6 +1022,8 @@ class ChapterRewardPickerView(_StudioSubView):
                 reward_xp=ch.get("reward_xp", 0),
                 reward_blade=(chosen if kind == "bey" else ch.get("reward_blade")),
                 reward_avatar_id=(chosen if kind == "avatar" else ch.get("reward_avatar_id")),
+                edited_by=interaction.user,
+                allow_restricted_blade=(SP.is_admin(interaction.user) if kind == "bey" else None),
             )
             self.mode = None
             self._build()
@@ -998,6 +1044,7 @@ class ChapterRewardPickerView(_StudioSubView):
             reward_xp=ch.get("reward_xp", 0),
             reward_blade=None,
             reward_avatar_id=None,
+            edited_by=interaction.user,
         )
         self.mode = None
         self._build()
@@ -1447,7 +1494,12 @@ class StoryStudioView(discord.ui.View):
             if ch.get("reward_xp"):
                 rw_parts.append(f"✨ {ch['reward_xp']:,} XP")
             if ch.get("reward_blade"):
-                rw_parts.append(f"🌀 {ch['reward_blade']}")
+                b_txt = ch["reward_blade"]
+                if SS.is_restricted_reward_blade(b_txt) and not SS.is_restricted_reward_blade_approved(
+                    ch["chapter_id"], b_txt, created_by=ch.get("created_by")
+                ):
+                    b_txt = f"{b_txt} *(blocked)*"
+                rw_parts.append(f"🌀 {b_txt}")
             if ch.get("reward_avatar_id"):
                 rw_parts.append(f"🃏 {SS.speaker_label('avatar', ch['reward_avatar_id'])}")
             e.add_field(
@@ -1578,6 +1630,7 @@ class StoryStudioView(discord.ui.View):
             reward_xp=ch.get("reward_xp", 0),
             reward_blade=ch.get("reward_blade"),
             reward_avatar_id=ch.get("reward_avatar_id"),
+            edited_by=interaction.user,
         )
         self._build()
         await interaction.response.edit_message(embed=self.embed(), view=self)
@@ -1614,6 +1667,7 @@ class StoryStudioView(discord.ui.View):
             reward_xp=ch.get("reward_xp", 0),
             reward_blade=ch.get("reward_blade"),
             reward_avatar_id=ch.get("reward_avatar_id"),
+            edited_by=interaction.user,
         )
         self._build()
         await interaction.response.edit_message(embed=self.embed(), view=self)
