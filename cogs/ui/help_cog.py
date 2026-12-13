@@ -353,6 +353,12 @@ COMMAND_DATA = {
         (";avatarupgrade [name] [n]  or  ;aup", "Buy levels for an avatar card"),
         (";avatarcost  or  ;acost",     "The full upgrade curve and what it buys"),
         (";avatarreset <name>  or  ;areset", "Reset to Lv1, refund 70% of the spend"),
+        # Bit Beast Pokémon Battles
+        (";bbbattle [@user] [1v1|3v3] [equal]", "Pokémon-style Bit Beast battle (AI or PvP)"),
+        (";bbteam [slots...]",          "View or set your 3-slot Bit Beast team"),
+        (";bbmoves <name>  or  ;bbteach", "Customize 4 active moves from 14 unlocked moves"),
+        (";bbdex [name]",               "Inspect Bit Beast stats, typing, Ability & moves"),
+        ("/bitbeast",                   "Open the Bit Beast Battle Hub"),
     ],
 }
 
