@@ -930,11 +930,10 @@ class ChapterRewardPickerView(_StudioSubView):
             blade = f"{blade_name} *(blocked — Admin must re-pick)*"
         av = (SS.speaker_label("avatar", ch["reward_avatar_id"])
               if ch.get("reward_avatar_id") else "None")
-        note = (
-            "\n*Note: Exclusive and Ultimate Beyblades are Bot Admin-only rewards.*"
-            if not SP.is_admin(self.studio.user)
-            else ""
-        )
+        note = ""
+        if not SP.is_admin(self.studio.user):
+            tiers = "Exclusive" if SP.is_developer(self.studio.user) else "Exclusive and Ultimate"
+            note = f"\n*Note: {tiers} Beyblades are Bot Admin-only rewards.*"
         return (
             f"🎁 **Chapter Completion Item Rewards — {ch['title']}**\n"
             f"• Reward Beyblade: **{blade}**\n"
@@ -959,6 +958,7 @@ class ChapterRewardPickerView(_StudioSubView):
                 self.query,
                 limit=24,
                 exclude_rarities=SP.excluded_reward_rarities(self.studio.user),
+                exclude_owner_bound=not SP.is_admin(self.studio.user),
             )
             self._last_result_count = len(beys)
             opts = [discord.SelectOption(label="None", value="__none__")] + [
@@ -995,9 +995,10 @@ class ChapterRewardPickerView(_StudioSubView):
         self._build()
         extra = ""
         if kind == "bey" and self._last_result_count == 0 and not SP.is_admin(self.studio.user):
+            tiers = "Exclusive" if SP.is_developer(self.studio.user) else "Exclusive and Ultimate"
             extra = (
                 f"\n⚠️ No eligible Beyblades matched `{self.query}` "
-                "(Exclusive and Ultimate Beyblades are Bot Admin-only)."
+                f"({tiers} Beyblades are Bot Admin-only)."
             )
         await interaction.edit_original_response(content=self.summary() + extra, view=self)
 
@@ -1006,8 +1007,9 @@ class ChapterRewardPickerView(_StudioSubView):
             val = interaction.data["values"][0]
             chosen = None if val == "__none__" else val
             if kind == "bey" and chosen and not SP.can_set_reward_blade(interaction.user, chosen):
+                tiers = "Exclusive" if SP.is_developer(interaction.user) else "Exclusive or Ultimate"
                 return await interaction.response.send_message(
-                    "🔒 Only Bot Admins can set Exclusive or Ultimate Beyblades as chapter rewards.",
+                    f"🔒 Only Bot Admins can set {tiers} Beyblades as chapter rewards.",
                     ephemeral=True,
                 )
             ch = SS.get_chapter(self.chapter["chapter_id"]) or self.chapter
@@ -1023,7 +1025,10 @@ class ChapterRewardPickerView(_StudioSubView):
                 reward_blade=(chosen if kind == "bey" else ch.get("reward_blade")),
                 reward_avatar_id=(chosen if kind == "avatar" else ch.get("reward_avatar_id")),
                 edited_by=interaction.user,
-                allow_restricted_blade=(SP.is_admin(interaction.user) if kind == "bey" else None),
+                allow_restricted_blade=(
+                    SP.can_set_reward_blade(interaction.user, chosen)
+                    if kind == "bey" and chosen else None
+                ),
             )
             self.mode = None
             self._build()

@@ -17,6 +17,8 @@ way `;giveavatar` and `blade:` already are, rather than a dropdown of names.
 
 from __future__ import annotations
 
+from typing import Optional
+
 import discord
 
 from . import redeem as R
@@ -35,8 +37,13 @@ class _AddModal(discord.ui.Modal):
         self.add_item(self.field)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
+        if not await self.view_ref.guard(interaction):
+            return
         value = str(self.field.value or "").strip()
-        rewards, err = R.parse_rewards(f"{self.kind}:{value}")
+        rewards, err = R.parse_rewards(
+            f"{self.kind}:{value}",
+            max_rarity=getattr(self.view_ref, "max_rarity", None),
+        )
         if err:
             return await interaction.response.send_message(f"❌ {err}", ephemeral=True)
         self.view_ref.rewards.extend(rewards)
@@ -66,7 +73,7 @@ class _CardModal(discord.ui.Modal):
             return
         spec = (f"{self.kind}:{str(self.name.value or '').strip()}"
                 f"@{str(self.level.value or '').strip()}#{str(self.stars.value or '').strip()}")
-        rewards, err = R.parse_rewards(spec)
+        rewards, err = R.parse_rewards(spec, max_rarity=getattr(self.view_ref, "max_rarity", None))
         if err:
             return await interaction.response.send_message(f'❌ {err}', ephemeral=True)
         self.view_ref.rewards.extend(rewards)
@@ -132,11 +139,13 @@ class _BossBeyModal(discord.ui.Modal, title="Add a boss bey copy"):
         self.add_item(self.grade)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
+        if not await self.view_ref.guard(interaction):
+            return
         spec = f"bossbey:{str(self.name.value or '').strip()}"
         grade = str(self.grade.value or "").strip()
         if grade:
             spec += f":{grade}"
-        rewards, err = R.parse_rewards(spec)
+        rewards, err = R.parse_rewards(spec, max_rarity=getattr(self.view_ref, "max_rarity", None))
         if err:
             return await interaction.response.send_message(f"❌ {err}", ephemeral=True)
         self.view_ref.rewards.extend(rewards)
@@ -185,7 +194,8 @@ class RewardKindSelect(discord.ui.Select):
         options = [discord.SelectOption(label=label, value=kind)
                    for kind, label, _f, _p in self.KINDS]
         options.append(discord.SelectOption(label="🐉 Bit Beast", value="bitbeast"))
-        options.append(discord.SelectOption(label="👹 Boss bey copy", value="bossbey"))
+        if not getattr(view, "max_rarity", None):
+            options.append(discord.SelectOption(label="👹 Boss bey copy", value="bossbey"))
         super().__init__(placeholder="➕ Add a reward…", options=options, row=0)
         self.view_ref = view
 
@@ -206,10 +216,12 @@ class RewardKindSelect(discord.ui.Select):
 
 
 class CodeBuilderView(discord.ui.View):
-    def __init__(self, bot, invoker_id: int) -> None:
+    def __init__(self, bot, invoker_id: int, *,
+                 max_rarity: Optional[str] = None) -> None:
         super().__init__(timeout=600)
         self.bot = bot
         self.invoker_id = int(invoker_id)
+        self.max_rarity = max_rarity
         self.rewards: list[dict] = []
         self.uses = 0
         self.days = 0
@@ -219,7 +231,12 @@ class CodeBuilderView(discord.ui.View):
 
     async def guard(self, interaction: discord.Interaction) -> bool:
         from cogs.admin import actions as A
-        if interaction.user.id != self.invoker_id or not A.is_admin(interaction.user):
+        allowed = (
+            A.is_developer(interaction.user)
+            if self.max_rarity
+            else A.is_admin(interaction.user)
+        )
+        if interaction.user.id != self.invoker_id or not allowed:
             await interaction.response.send_message("That panel isn't yours.",
                                                     ephemeral=True)
             return False
@@ -233,6 +250,8 @@ class CodeBuilderView(discord.ui.View):
 
     def embed(self) -> discord.Embed:
         e = discord.Embed(title="🎟️  Build a gift code", colour=0x9B59B6)
+        if self.max_rarity:
+            e.description = f"Tier limit: up to **{self.max_rarity}** only."
         e.add_field(name="Rewards so far",
                     value=R.describe(self.rewards) if self.rewards
                     else "none yet — pick one below",

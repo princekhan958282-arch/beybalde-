@@ -27,7 +27,9 @@ SPEAKER_TYPES = ("none", "player", "npc", "avatar", "bey")
 ACTIVE_SIDES = ("left", "right", "narrator")
 K_CAMPAIGNS = "story_campaigns"
 K_ADMIN_REWARD_BLADES = "admin_approved_reward_blades"
-RESTRICTED_REWARD_RARITIES = frozenset({"exclusive", "state exclusive", "ultimate"})
+ADMIN_ONLY_REWARD_RARITIES = frozenset({"exclusive", "state exclusive"})
+ULTIMATE_REWARD_RARITIES = frozenset({"ultimate"})
+RESTRICTED_REWARD_RARITIES = ADMIN_ONLY_REWARD_RARITIES | ULTIMATE_REWARD_RARITIES
 
 
 def _store():
@@ -244,16 +246,38 @@ def normalize_hex_color(value: Optional[str], default: str = "#3B82F6") -> str:
 
 
 # ── Chapters ─────────────────────────────────────────────────────────────────
-def is_restricted_reward_blade(blade_name: Optional[str]) -> bool:
-    """True when ``blade_name`` has a rarity restricted from Storywriter rewards."""
+def _reward_blade_entry(blade_name: Optional[str]) -> Optional[dict]:
     if not blade_name:
-        return False
+        return None
     from utils import database as DB
-    blade = DB.beyblade_ref(str(blade_name).strip())
+    return DB.beyblade_ref(str(blade_name).strip())
+
+
+def _reward_blade_rarity(blade_name: Optional[str]) -> str:
+    blade = _reward_blade_entry(blade_name)
+    if not blade:
+        return ""
+    return str(blade.get("rarity") or "").strip().lower()
+
+
+def is_restricted_reward_blade(blade_name: Optional[str]) -> bool:
+    """True when ``blade_name`` has a rarity or owner lock restricted from plain Storywriter rewards."""
+    blade = _reward_blade_entry(blade_name)
     if not blade:
         return False
+    from utils.availability import is_owner_bound
     rarity = str(blade.get("rarity") or "").strip().lower()
-    return rarity in RESTRICTED_REWARD_RARITIES
+    return rarity in RESTRICTED_REWARD_RARITIES or is_owner_bound(blade)
+
+
+def is_admin_only_reward_blade(blade_name: Optional[str]) -> bool:
+    """True when ``blade_name`` is Exclusive / State Exclusive / owner-bound (Admin-only even for Developers)."""
+    blade = _reward_blade_entry(blade_name)
+    if not blade:
+        return False
+    from utils.availability import is_owner_bound
+    rarity = str(blade.get("rarity") or "").strip().lower()
+    return rarity in ADMIN_ONLY_REWARD_RARITIES or is_owner_bound(blade)
 
 
 def _get_admin_approved_reward_blades() -> dict[str, str]:
@@ -321,19 +345,27 @@ def save_chapter(title: str, description: str = "", *,
 
     if edited_by is not None:
         from . import story_permissions as SP
-        is_admin_actor = SP.is_admin(edited_by)
+        can_use_restricted = SP.can_set_reward_blade(edited_by, clean_blade)
+        is_privileged_actor = SP.is_admin(edited_by) or SP.is_developer(edited_by)
     elif allow_restricted_blade is not None:
-        is_admin_actor = bool(allow_restricted_blade)
+        can_use_restricted = bool(allow_restricted_blade)
+        is_privileged_actor = bool(allow_restricted_blade)
     elif created_by is not None:
         from . import story_permissions as SP
-        is_admin_actor = SP.is_admin_id(created_by)
+        is_privileged_actor = SP.is_admin_id(created_by)
+        can_use_restricted = is_privileged_actor
     else:
-        is_admin_actor = False
+        can_use_restricted = False
+        is_privileged_actor = False
 
     restricted = is_restricted_reward_blade(clean_blade)
-    if restricted and blade_changed and not is_admin_actor:
+    if restricted and blade_changed and not can_use_restricted:
+        if is_admin_only_reward_blade(clean_blade):
+            raise PermissionError(
+                "Only Bot Admins can set Exclusive or State Exclusive Beyblades as chapter rewards."
+            )
         raise PermissionError(
-            "Only Bot Admins can set Exclusive, State Exclusive, or Ultimate Beyblades as chapter rewards."
+            "Only Bot Admins or Developers can set Ultimate Beyblades as chapter rewards."
         )
 
     if sort_order is None:
@@ -364,7 +396,7 @@ def save_chapter(title: str, description: str = "", *,
     }
     _store().story_chapter_put(row)
     if restricted:
-        if is_admin_actor and (blade_changed or allow_restricted_blade is True):
+        if can_use_restricted and is_privileged_actor and (blade_changed or allow_restricted_blade is True):
             _set_admin_approved_reward_blade(cid, clean_blade)
     elif existing is not None and is_restricted_reward_blade(prev_blade):
         _set_admin_approved_reward_blade(cid, None)
@@ -495,8 +527,10 @@ def is_chapter_unlocked(profile: Optional[dict], chapter: dict) -> tuple[bool, s
 
 # ── In-Game Catalog Search (Any Blade / Any Avatar) ──────────────────────────
 def search_beys(query: str = "", limit: int = 25, *,
-                exclude_rarities: Optional[set[str] | frozenset[str]] = None) -> list[dict]:
+                exclude_rarities: Optional[set[str] | frozenset[str]] = None,
+                exclude_owner_bound: bool = False) -> list[dict]:
     from utils import database as DB
+    from utils.availability import is_owner_bound
     roster = DB.load_beyblades() or {}
     q = str(query or "").strip().lower()
     excluded = {str(r).strip().lower() for r in (exclude_rarities or ()) if str(r).strip()}
@@ -508,6 +542,8 @@ def search_beys(query: str = "", limit: int = 25, *,
         btype = str(blade.get("type") or "")
         rarity = str(blade.get("rarity") or "")
         if excluded and rarity.strip().lower() in excluded:
+            continue
+        if exclude_owner_bound and is_owner_bound(blade):
             continue
         if q and q not in name.lower() and q not in str(key).lower() and q not in btype.lower():
             continue

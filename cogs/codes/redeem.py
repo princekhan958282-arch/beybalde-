@@ -39,6 +39,47 @@ MASTER_ID = 956773141265391676
 # whose entire supply is ~41M.
 MAX_REWARD_AMOUNT = 10_000_000
 
+BEY_RARITIES_UP_TO_ULTIMATE: frozenset[str] = frozenset({
+    "common", "uncommon", "rare", "epic", "legendary", "limited", "mythic", "ultimate",
+})
+
+
+def check_reward_rarity_cap(kind: str, entry: Optional[dict],
+                            max_rarity: Optional[str] = None) -> Optional[str]:
+    """Return an error string if ``entry`` exceeds ``max_rarity``, else None."""
+    if not max_rarity:
+        return None
+    cap = str(max_rarity).strip().lower()
+    if cap != "ultimate":
+        raise ValueError(f"Unsupported max_rarity cap: {max_rarity!r}")
+
+    k = str(kind or "").strip().lower()
+    if k in ("bossbey", "bosscopy", "bossblade", "boss"):
+        return "🔒 Boss Bey copies exceed the **Ultimate** tier limit and are Owner-only."
+
+    if entry is None:
+        return None
+    rarity = str(entry.get("rarity") or "").strip()
+    rarity_l = rarity.lower()
+    name = str(entry.get("name") or entry.get("id") or "item")
+
+    from utils.availability import is_owner_bound
+    if is_owner_bound(entry):
+        return f"🔒 **{name}** is owner-bound and cannot be issued by a Developer."
+
+    if k in ("blade", "bey", "beyblade"):
+        allowed = BEY_RARITIES_UP_TO_ULTIMATE
+    elif k in ("avatar", "avatarcard", "card", "bitbeast", "bit_beast", "bb"):
+        from cogs.avatar.avatar_utils import AVATARS_UP_TO_ULTIMATE
+        allowed = AVATARS_UP_TO_ULTIMATE
+    else:
+        return None
+
+    if rarity_l not in allowed:
+        return (f"🔒 **{name}** is **{rarity or 'restricted'}** tier — "
+                f"Developer access is capped at **Ultimate**.")
+    return None
+
 
 def _blank() -> dict:
     return {"codes": {}}
@@ -53,7 +94,8 @@ def _load() -> dict:
 # ── Reward spec parsing ───────────────────────────────────────────────────────
 
 def _parse_card_reward(value: str, *, kind: str, cards: list[dict],
-                       item_label: str, hint: str) -> tuple[Optional[dict], Optional[str]]:
+                       item_label: str, hint: str,
+                       max_rarity: Optional[str] = None) -> tuple[Optional[dict], Optional[str]]:
     """Parse `<name_or_id>[@level][#stars]` for avatar and bitbeast rewards."""
     from cogs.avatar import avatar_config as C
     stars, level = 1, 1
@@ -81,11 +123,15 @@ def _parse_card_reward(value: str, *, kind: str, cards: list[dict],
         return None, (f"**{value}** matches {len(hits)} {item_label.lower()}s: {shown}{more}. "
                       f"Use the full name or the id.")
     av = hits[0]
+    cap_err = check_reward_rarity_cap(kind, av, max_rarity)
+    if cap_err:
+        return None, cap_err
     return {"kind": kind, "value": av["id"], "label": av["name"],
             "level": level, "stars": stars}, None
 
 
-def parse_rewards(spec: str) -> tuple[Optional[list[dict]], Optional[str]]:
+def parse_rewards(spec: str, *,
+                  max_rarity: Optional[str] = None) -> tuple[Optional[list[dict]], Optional[str]]:
     """'coins:5000,blade:Dranzer' -> [{'kind':..,'value':..}] or (None, error)."""
     rewards = []
     for part in (spec or "").split(","):
@@ -119,6 +165,9 @@ def parse_rewards(spec: str) -> tuple[Optional[list[dict]], Optional[str]]:
             blade = fuzzy_find_beyblade(value)
             if blade is None:
                 return None, f"No Beyblade matching **{value}**."
+            cap_err = check_reward_rarity_cap("blade", blade, max_rarity)
+            if cap_err:
+                return None, cap_err
             rewards.append({"kind": "blade", "value": blade["name"], "level": level})
         elif kind in ("premium", "pass"):
             key = value.lower()
@@ -134,6 +183,7 @@ def parse_rewards(spec: str) -> tuple[Optional[list[dict]], Optional[str]]:
             reward, err = _parse_card_reward(
                 value, kind="avatar", cards=cards,
                 item_label="Avatar", hint="`;avatars` lists them.",
+                max_rarity=max_rarity,
             )
             if err:
                 return None, err
@@ -147,11 +197,15 @@ def parse_rewards(spec: str) -> tuple[Optional[list[dict]], Optional[str]]:
             reward, err = _parse_card_reward(
                 value, kind="bitbeast", cards=cards,
                 item_label="Bit Beast", hint=hint,
+                max_rarity=max_rarity,
             )
             if err:
                 return None, err
             rewards.append(reward)
         elif kind in ("bossbey", "bosscopy", "bossblade", "boss"):
+            cap_err = check_reward_rarity_cap("bossbey", None, max_rarity)
+            if cap_err:
+                return None, cap_err
             # boss beys are deliberately absent from beyblades.json (see
             # boss_info.py), so they can't go through the `blade:` path above
             # — this is the only route a code has onto one. `value` may carry

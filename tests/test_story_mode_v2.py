@@ -728,5 +728,66 @@ def test_storywriter_restricted_reward_blades(tmp_path):
         # Delete chapter cleans up admin approval record
         assert SS.delete_chapter(published_ch["chapter_id"]) is True
         assert published_ch["chapter_id"] not in SS._get_admin_approved_reward_blades()
+
+        # Developer access (Owner-granted only): can set Ultimate in Story Studio, not Exclusive or owner-bound
+        from cogs.admin import actions as A
+        old_state_path = A.STATE_PATH
+        A.STATE_PATH = str(tmp_path / "story_admin_state.json")
+        A.reload_state()
+        try:
+            dev_user = SimpleNamespace(id=803, roles=[])
+            assert SP.is_storywriter(SimpleNamespace(id=804, roles=[SimpleNamespace(id=3, name="Developer")])) is False
+            A.grant_developer_access(dev_user.id)
+
+            assert SP.is_storywriter(dev_user) is True
+            assert SP.can_edit_rewards(dev_user) is True
+            assert SP.excluded_reward_rarities(dev_user) == SS.ADMIN_ONLY_REWARD_RARITIES
+            assert SP.can_set_reward_blade(dev_user, "Ultimate Valkyrie") is True
+            assert SP.can_set_reward_blade(dev_user, "Shadow Dragon King") is False
+            assert SP.can_set_reward_blade(dev_user, "Janus Bahamut") is False
+
+            for bad_blade in ("Shadow Dragon King", "Janus Bahamut"):
+                try:
+                    SS.save_chapter("Dev Restricted Attempt", reward_blade=bad_blade, edited_by=dev_user)
+                    assert False, f"Expected PermissionError for {bad_blade} by Developer"
+                except PermissionError:
+                    pass
+
+            dev_ch = SS.save_chapter("Dev Ultimate Chapter", reward_coins=50, edited_by=dev_user)
+
+            async def dev_studio_scenario():
+                dev_studio = SimpleNamespace(user=dev_user, refresh_host_message=AsyncMock())
+                dev_picker = ST.ChapterRewardPickerView(dev_studio, dev_ch)
+                assert "Exclusive Beyblades are Bot Admin-only" in dev_picker.summary()
+
+                await dev_picker.apply_search(SimpleNamespace(user=dev_user, edit_original_response=AsyncMock()), "bey", "Shadow Dragon King")
+                excl_sel = [c for c in dev_picker.children if isinstance(c, discord.ui.Select)][0]
+                assert [o.value for o in excl_sel.options] == ["__none__"]
+
+                await dev_picker.apply_search(SimpleNamespace(user=dev_user, edit_original_response=AsyncMock()), "bey", "Janus Bahamut")
+                owner_sel = [c for c in dev_picker.children if isinstance(c, discord.ui.Select)][0]
+                assert [o.value for o in owner_sel.options] == ["__none__"]
+
+                await dev_picker.apply_search(SimpleNamespace(user=dev_user, edit_original_response=AsyncMock()), "bey", "Ultimate Valkyrie")
+                ult_sel = [c for c in dev_picker.children if isinstance(c, discord.ui.Select)][0]
+                assert "Ultimate Valkyrie" in [o.value for o in ult_sel.options]
+
+                pick_inter = SimpleNamespace(
+                    user=dev_user,
+                    data={"values": ["Ultimate Valkyrie"]},
+                    response=SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock()),
+                )
+                await dev_picker._on_pick("bey")(pick_inter)
+                pick_inter.response.edit_message.assert_awaited_once()
+                assert SS.get_chapter(dev_ch["chapter_id"])["reward_blade"] == "Ultimate Valkyrie"
+                assert SS.is_restricted_reward_blade_approved(dev_ch["chapter_id"], "Ultimate Valkyrie") is True
+
+            asyncio.run(dev_studio_scenario())
+            dev_player = SimpleNamespace(id=777902, display_name="DevClaimTester", display_avatar=None)
+            dev_claim = SR.claim_chapter_rewards(dev_player.id, SS.get_chapter(dev_ch["chapter_id"]))
+            assert dev_claim["blade"] == "Ultimate Valkyrie"
+        finally:
+            A.STATE_PATH = old_state_path
+            A.reload_state()
     finally:
         _restore_store(old, store)
