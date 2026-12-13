@@ -26,6 +26,8 @@ ALLOWED_KINDS = ("avatar", "bg")
 SPEAKER_TYPES = ("none", "player", "npc", "avatar", "bey")
 ACTIVE_SIDES = ("left", "right", "narrator")
 K_CAMPAIGNS = "story_campaigns"
+K_ADMIN_REWARD_BLADES = "admin_approved_reward_blades"
+RESTRICTED_REWARD_RARITIES = frozenset({"exclusive", "state exclusive", "ultimate"})
 
 
 def _store():
@@ -242,6 +244,63 @@ def normalize_hex_color(value: Optional[str], default: str = "#3B82F6") -> str:
 
 
 # ── Chapters ─────────────────────────────────────────────────────────────────
+def is_restricted_reward_blade(blade_name: Optional[str]) -> bool:
+    """True when ``blade_name`` has a rarity restricted from Storywriter rewards."""
+    if not blade_name:
+        return False
+    from utils import database as DB
+    blade = DB.beyblade_ref(str(blade_name).strip())
+    if not blade:
+        return False
+    rarity = str(blade.get("rarity") or "").strip().lower()
+    return rarity in RESTRICTED_REWARD_RARITIES
+
+
+def _get_admin_approved_reward_blades() -> dict[str, str]:
+    raw = config_get(K_ADMIN_REWARD_BLADES, {})
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(k): str(v).strip()
+        for k, v in raw.items()
+        if k and v and str(v).strip()
+    }
+
+
+def _set_admin_approved_reward_blade(chapter_id: str, blade_name: Optional[str]) -> None:
+    cur = _get_admin_approved_reward_blades()
+    cid = str(chapter_id)
+    clean = str(blade_name).strip() if blade_name else ""
+    if clean:
+        if cur.get(cid) == clean:
+            return
+        cur[cid] = clean
+    else:
+        if cid not in cur:
+            return
+        cur.pop(cid, None)
+    config_put(K_ADMIN_REWARD_BLADES, cur)
+
+
+def is_restricted_reward_blade_approved(
+    chapter_id: str,
+    blade_name: Optional[str],
+    *,
+    created_by: Optional[str] = None,
+) -> bool:
+    """True if a restricted reward blade on ``chapter_id`` was Bot Admin-approved."""
+    if not blade_name:
+        return False
+    clean = str(blade_name).strip().lower()
+    approved = _get_admin_approved_reward_blades()
+    if chapter_id in approved:
+        return approved[chapter_id].strip().lower() == clean
+    if created_by is not None:
+        from . import story_permissions as SP
+        return SP.is_admin_id(created_by)
+    return False
+
+
 def save_chapter(title: str, description: str = "", *,
                  chapter_id: Optional[str] = None,
                  sort_order: Optional[int] = None,
@@ -252,8 +311,31 @@ def save_chapter(title: str, description: str = "", *,
                  reward_xp: int = 0,
                  reward_blade: Optional[str] = None,
                  reward_avatar_id: Optional[str] = None,
-                 created_by: Optional[int] = None) -> dict:
+                 created_by: Optional[int] = None,
+                 edited_by: Any = None,
+                 allow_restricted_blade: Optional[bool] = None) -> dict:
     existing = get_chapter(chapter_id) if chapter_id else None
+    clean_blade = str(reward_blade).strip() if reward_blade else None
+    prev_blade = str(existing.get("reward_blade") or "").strip() or None if existing else None
+    blade_changed = (existing is None) or (clean_blade or "").lower() != (prev_blade or "").lower()
+
+    if edited_by is not None:
+        from . import story_permissions as SP
+        is_admin_actor = SP.is_admin(edited_by)
+    elif allow_restricted_blade is not None:
+        is_admin_actor = bool(allow_restricted_blade)
+    elif created_by is not None:
+        from . import story_permissions as SP
+        is_admin_actor = SP.is_admin_id(created_by)
+    else:
+        is_admin_actor = False
+
+    restricted = is_restricted_reward_blade(clean_blade)
+    if restricted and blade_changed and not is_admin_actor:
+        raise PermissionError(
+            "Only Bot Admins can set Exclusive, State Exclusive, or Ultimate Beyblades as chapter rewards."
+        )
+
     if sort_order is None:
         if existing is not None:
             sort_order = int(existing.get("sort_order", 0))
@@ -271,7 +353,7 @@ def save_chapter(title: str, description: str = "", *,
         "unlock_chapter_id": unlock_chapter_id or None,
         "reward_coins": max(0, int(reward_coins or 0)),
         "reward_xp": max(0, int(reward_xp or 0)),
-        "reward_blade": reward_blade or None,
+        "reward_blade": clean_blade,
         "reward_avatar_id": reward_avatar_id or None,
         "created_by": (
             existing.get("created_by")
@@ -281,6 +363,11 @@ def save_chapter(title: str, description: str = "", *,
         "updated_at": time.time(),
     }
     _store().story_chapter_put(row)
+    if restricted:
+        if is_admin_actor and (blade_changed or allow_restricted_blade is True):
+            _set_admin_approved_reward_blade(cid, clean_blade)
+    elif existing is not None and is_restricted_reward_blade(prev_blade):
+        _set_admin_approved_reward_blade(cid, None)
     return row
 
 
@@ -295,7 +382,10 @@ def list_chapters(published_only: bool = False) -> list[dict]:
 
 
 def delete_chapter(chapter_id: str) -> bool:
-    return _store().story_chapter_delete(chapter_id)
+    ok = _store().story_chapter_delete(chapter_id)
+    if ok:
+        _set_admin_approved_reward_blade(chapter_id, None)
+    return ok
 
 
 # ── Scenes ───────────────────────────────────────────────────────────────────
@@ -404,10 +494,12 @@ def is_chapter_unlocked(profile: Optional[dict], chapter: dict) -> tuple[bool, s
 
 
 # ── In-Game Catalog Search (Any Blade / Any Avatar) ──────────────────────────
-def search_beys(query: str = "", limit: int = 25) -> list[dict]:
+def search_beys(query: str = "", limit: int = 25, *,
+                exclude_rarities: Optional[set[str] | frozenset[str]] = None) -> list[dict]:
     from utils import database as DB
     roster = DB.load_beyblades() or {}
     q = str(query or "").strip().lower()
+    excluded = {str(r).strip().lower() for r in (exclude_rarities or ()) if str(r).strip()}
     items = []
     for key, blade in roster.items():
         if not isinstance(blade, dict):
@@ -415,6 +507,8 @@ def search_beys(query: str = "", limit: int = 25) -> list[dict]:
         name = str(blade.get("name") or key)
         btype = str(blade.get("type") or "")
         rarity = str(blade.get("rarity") or "")
+        if excluded and rarity.strip().lower() in excluded:
+            continue
         if q and q not in name.lower() and q not in str(key).lower() and q not in btype.lower():
             continue
         items.append({"name": name, "type": btype, "rarity": rarity, "blade": blade})

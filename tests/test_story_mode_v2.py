@@ -516,3 +516,217 @@ def test_story_studio_upload_modal_and_url_assets(tmp_path):
         asyncio.run(scenario())
     finally:
         _restore_store(old, store)
+
+
+def test_storywriter_restricted_reward_blades(tmp_path):
+    old, store = _install_temp_store(tmp_path)
+    try:
+        from unittest.mock import AsyncMock, patch
+        import discord
+        from utils import database as DB
+        from cogs.admin.actions import ADMIN_ROLE, MASTER_ID
+        from cogs.story import story_permissions as SP
+        from cogs.story import story_reader as SR
+        from cogs.story import story_store as SS
+        from cogs.story import story_studio as ST
+
+        writer = SimpleNamespace(id=801, roles=[SimpleNamespace(id=1, name="Storywriter")])
+        admin_master = SimpleNamespace(id=MASTER_ID, roles=[])
+        admin_role = SimpleNamespace(id=802, roles=[SimpleNamespace(id=2, name=ADMIN_ROLE)])
+
+        # 1. Rarity detection & search filtering
+        assert SS.is_restricted_reward_blade("Ultimate Valkyrie") is True
+        assert SS.is_restricted_reward_blade("Shadow Dragon King") is True
+        assert SS.is_restricted_reward_blade("Victory Valkyrie") is False
+        with patch.object(DB, "beyblade_ref", return_value={"name": "State Test", "rarity": "State Exclusive"}):
+            assert SS.is_restricted_reward_blade("State Test") is True
+
+        assert SP.can_set_reward_blade(writer, "Ultimate Valkyrie") is False
+        assert SP.can_set_reward_blade(writer, "Shadow Dragon King") is False
+        assert SP.can_set_reward_blade(writer, "Victory Valkyrie") is True
+        assert SP.can_set_reward_blade(admin_master, "Ultimate Valkyrie") is True
+        assert SP.can_set_reward_blade(admin_role, "Shadow Dragon King") is True
+
+        writer_excluded = SP.excluded_reward_rarities(writer)
+        assert writer_excluded == SS.RESTRICTED_REWARD_RARITIES
+        assert SP.excluded_reward_rarities(admin_role) == frozenset()
+
+        valkyries_writer = SS.search_beys("Valkyrie", limit=25, exclude_rarities=writer_excluded)
+        assert any(b["name"] == "Victory Valkyrie" for b in valkyries_writer)
+        assert not any(b["name"] == "Ultimate Valkyrie" for b in valkyries_writer)
+
+        excl_writer = SS.search_beys("Shadow Dragon King", limit=25, exclude_rarities=writer_excluded)
+        assert excl_writer == []
+
+        # Blades with non-restricted rarities (e.g. Mythic with event_exclusive flag) remain eligible
+        mythic_writer = SS.search_beys("Diablo Fusion", limit=25, exclude_rarities=writer_excluded)
+        assert any(b["name"] == "Diablo Fusion" for b in mythic_writer)
+
+        valkyries_admin = SS.search_beys("Ultimate Valkyrie", limit=25, exclude_rarities=SP.excluded_reward_rarities(admin_role))
+        assert any(b["name"] == "Ultimate Valkyrie" for b in valkyries_admin)
+
+        # 2. save_chapter enforcement
+        for restricted_name in ("Ultimate Valkyrie", "Shadow Dragon King"):
+            try:
+                SS.save_chapter("Writer Attempt", reward_blade=restricted_name, edited_by=writer)
+                assert False, f"Expected PermissionError for {restricted_name}"
+            except PermissionError:
+                pass
+
+        admin_ch = SS.save_chapter(
+            "Admin Ultimate Chapter",
+            published=False,
+            reward_coins=250,
+            reward_blade="Ultimate Valkyrie",
+            created_by=admin_role.id,
+            edited_by=admin_role,
+        )
+        assert SS.is_restricted_reward_blade_approved(
+            admin_ch["chapter_id"], "Ultimate Valkyrie", created_by=admin_ch.get("created_by")
+        ) is True
+
+        # Non-admin Storywriter can publish / edit metadata on an admin-created chapter without wiping approval
+        published_ch = SS.save_chapter(
+            "Admin Ultimate Chapter (Published)",
+            chapter_id=admin_ch["chapter_id"],
+            published=True,
+            reward_coins=250,
+            reward_blade=admin_ch["reward_blade"],
+            edited_by=writer,
+        )
+        assert published_ch["reward_blade"] == "Ultimate Valkyrie"
+        assert SS.is_restricted_reward_blade_approved(
+            published_ch["chapter_id"], "Ultimate Valkyrie", created_by=published_ch.get("created_by")
+        ) is True
+
+        # 3. Story Studio views (ChapterRewardPickerView restricted; SlotPickerView & BattleSetupView unrestricted)
+        async def ui_scenario():
+            writer_studio = SimpleNamespace(user=writer, refresh_host_message=AsyncMock())
+            admin_studio = SimpleNamespace(user=admin_role, refresh_host_message=AsyncMock())
+
+            w_ch = SS.save_chapter("Writer Chapter", reward_coins=100, edited_by=writer)
+            reward_view = ST.ChapterRewardPickerView(writer_studio, w_ch)
+            assert "Bot Admin-only" in reward_view.summary()
+
+            search_inter = SimpleNamespace(user=writer, edit_original_response=AsyncMock())
+            await reward_view.apply_search(search_inter, "bey", "Ultimate Valkyrie")
+            select_item = [c for c in reward_view.children if isinstance(c, discord.ui.Select)][0]
+            assert [o.value for o in select_item.options] == ["__none__"]
+            assert "Bot Admin-only" in search_inter.edit_original_response.call_args.kwargs["content"]
+
+            # Even a forged callback value is rejected for non-admins
+            forged_inter = SimpleNamespace(
+                user=writer,
+                data={"values": ["Ultimate Valkyrie"]},
+                response=SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock()),
+            )
+            await reward_view._on_pick("bey")(forged_inter)
+            forged_inter.response.send_message.assert_awaited_once()
+            forged_inter.response.edit_message.assert_not_awaited()
+            assert SS.get_chapter(w_ch["chapter_id"])["reward_blade"] is None
+
+            # Admin picker includes Ultimate Valkyrie and approves it on pick
+            admin_reward_view = ST.ChapterRewardPickerView(admin_studio, w_ch)
+            admin_search_inter = SimpleNamespace(user=admin_role, edit_original_response=AsyncMock())
+            await admin_reward_view.apply_search(admin_search_inter, "bey", "Ultimate Valkyrie")
+            admin_select = [c for c in admin_reward_view.children if isinstance(c, discord.ui.Select)][0]
+            assert "Ultimate Valkyrie" in [o.value for o in admin_select.options]
+
+            admin_pick_inter = SimpleNamespace(
+                user=admin_role,
+                data={"values": ["Ultimate Valkyrie"]},
+                response=SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock()),
+            )
+            await admin_reward_view._on_pick("bey")(admin_pick_inter)
+            admin_pick_inter.response.edit_message.assert_awaited_once()
+            assert SS.get_chapter(w_ch["chapter_id"])["reward_blade"] == "Ultimate Valkyrie"
+            assert SS.is_restricted_reward_blade_approved(w_ch["chapter_id"], "Ultimate Valkyrie") is True
+
+            # ChapterModal reloads fresh chapter so clearing a restricted reward mid-edit does not crash a writer
+            stale_snap = SS.get_chapter(w_ch["chapter_id"])
+            assert stale_snap["reward_blade"] == "Ultimate Valkyrie"
+            modal = ST.ChapterModal(writer_studio, writer, stale_snap)
+            modal.title_input._value = "Updated Title"
+            modal.desc_input._value = "Updated Desc"
+            # Admin clears the reward while the modal is open
+            SS.save_chapter(
+                stale_snap["title"], stale_snap["description"],
+                chapter_id=stale_snap["chapter_id"],
+                reward_coins=stale_snap["reward_coins"],
+                reward_xp=stale_snap["reward_xp"],
+                reward_blade=None,
+                edited_by=admin_role,
+            )
+            modal_inter = SimpleNamespace(
+                user=writer,
+                response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()),
+                followup=SimpleNamespace(send=AsyncMock()),
+            )
+            await modal.on_submit(modal_inter)
+            modal_inter.followup.send.assert_awaited_once()
+            after_modal = SS.get_chapter(w_ch["chapter_id"])
+            assert after_modal["title"] == "Updated Title"
+            assert after_modal["reward_blade"] is None
+
+            # SlotPickerView & BattleSetupView still allow Exclusive/Ultimate for Storywriters
+            scene = {"scene_id": "scn_1", "chapter_id": w_ch["chapter_id"], "scene_order": 0}
+            slot_view = ST.SlotPickerView(writer_studio, scene, "left")
+            await slot_view.apply_search(SimpleNamespace(edit_original_response=AsyncMock()), "bey", "Ultimate Valkyrie")
+            slot_sel = [c for c in slot_view.children if isinstance(c, discord.ui.Select)][0]
+            assert "Ultimate Valkyrie" in [o.value for o in slot_sel.options]
+
+            battle_view = ST.BattleSetupView(writer_studio, scene)
+            await battle_view.apply_search(SimpleNamespace(edit_original_response=AsyncMock()), "bey", "Shadow Dragon King")
+            battle_sel = [c for c in battle_view.children if isinstance(c, discord.ui.Select)][0]
+            assert "Shadow Dragon King" in [o.value for o in battle_sel.options]
+
+        asyncio.run(ui_scenario())
+
+        # Normal chapter save does not read story_config unnecessarily
+        with patch.object(SS, "_set_admin_approved_reward_blade") as mock_set_approved:
+            normal_ch = SS.save_chapter("Normal Chapter", reward_blade="Victory Valkyrie", edited_by=writer)
+            SS.save_chapter("Normal Chapter 2", chapter_id=normal_ch["chapter_id"], edited_by=writer)
+        mock_set_approved.assert_not_called()
+
+        # 4. Claim-time enforcement & blocked indicator in Studio UI
+        player = SimpleNamespace(id=777901, display_name="ClaimTester", display_avatar=None)
+        res_ok = SR.claim_chapter_rewards(player.id, published_ch)
+        assert res_ok["first_clear"] is True
+        assert res_ok["coins"] == 250
+        assert res_ok["blade"] == "Ultimate Valkyrie"
+        assert "Ultimate Valkyrie" in DB._get_user_sync(player.id)["inventory"]
+
+        # Legacy unapproved chapter saved directly in DB by a non-admin writer
+        legacy_row = {
+            "chapter_id": "chp_legacy_unapproved",
+            "sort_order": 99,
+            "title": "Legacy Restricted",
+            "description": "",
+            "cover_asset_id": None,
+            "published": True,
+            "unlock_chapter_id": None,
+            "reward_coins": 300,
+            "reward_xp": 0,
+            "reward_blade": "Shadow Dragon King",
+            "reward_avatar_id": None,
+            "created_by": str(writer.id),
+            "updated_at": 1.0,
+        }
+        store.story_chapter_put(legacy_row)
+        legacy_picker = ST.ChapterRewardPickerView(SimpleNamespace(user=admin_role), legacy_row)
+        assert "blocked" in legacy_picker.summary()
+        studio_view = ST.StoryStudioView(SimpleNamespace(), admin_role, tab="chapters")
+        studio_view.selected_chapter_id = legacy_row["chapter_id"]
+        assert "blocked" in studio_view.embed().fields[0].value
+
+        res_blocked = SR.claim_chapter_rewards(player.id, legacy_row)
+        assert res_blocked["first_clear"] is True
+        assert res_blocked["coins"] == 300
+        assert res_blocked["blade"] is None
+        assert "Shadow Dragon King" not in DB._get_user_sync(player.id)["inventory"]
+
+        # Delete chapter cleans up admin approval record
+        assert SS.delete_chapter(published_ch["chapter_id"]) is True
+        assert published_ch["chapter_id"] not in SS._get_admin_approved_reward_blades()
+    finally:
+        _restore_store(old, store)
