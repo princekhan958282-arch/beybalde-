@@ -119,6 +119,7 @@ COGS = [
     "cogs.custom_bey", # /custombey player-created Bey builder
     "cogs.admin",      # /admin panel + ;sync ;reload ;version
     "cogs.avatar",     # Avatar system (optional)
+    "cogs.bitbeast_battle",  # Standalone Pokémon-style Bit Beast battles
     # ── Casino ──────────────────────────────────────────────
     "cogs.casino.mines",
     "cogs.casino.blackjack",
