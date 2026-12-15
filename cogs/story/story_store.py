@@ -271,7 +271,7 @@ def is_restricted_reward_blade(blade_name: Optional[str]) -> bool:
 
 
 def is_admin_only_reward_blade(blade_name: Optional[str]) -> bool:
-    """True when ``blade_name`` is Exclusive / State Exclusive / owner-bound (Admin-only even for Developers)."""
+    """True when ``blade_name`` is Exclusive / State Exclusive / owner-bound (Admin-only even for Staff)."""
     blade = _reward_blade_entry(blade_name)
     if not blade:
         return False
@@ -346,7 +346,7 @@ def save_chapter(title: str, description: str = "", *,
     if edited_by is not None:
         from . import story_permissions as SP
         can_use_restricted = SP.can_set_reward_blade(edited_by, clean_blade)
-        is_privileged_actor = SP.is_admin(edited_by) or SP.is_developer(edited_by)
+        is_privileged_actor = SP.is_admin(edited_by) or SP.is_staff(edited_by)
     elif allow_restricted_blade is not None:
         can_use_restricted = bool(allow_restricted_blade)
         is_privileged_actor = bool(allow_restricted_blade)
@@ -365,7 +365,7 @@ def save_chapter(title: str, description: str = "", *,
                 "Only Bot Admins can set Exclusive or State Exclusive Beyblades as chapter rewards."
             )
         raise PermissionError(
-            "Only Bot Admins or Developers can set Ultimate Beyblades as chapter rewards."
+            "Only Bot Admins or Staff can set Ultimate Beyblades as chapter rewards."
         )
 
     if sort_order is None:

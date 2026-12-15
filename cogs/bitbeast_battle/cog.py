@@ -10,6 +10,8 @@ from discord.ext import commands
 
 from cogs.avatar import avatar_engine
 from cogs.avatar.avatar_collection import stars as card_stars
+from cogs.avatar.avatar_utils import is_renderable_image
+from utils.avatar_info_card import resolve_avatar_image_url
 from utils.database import get_user, mutate_user
 
 from . import abilities, progression
@@ -24,13 +26,18 @@ from .views import (
     build_dex_embed,
     build_moveset_embed,
     format_types,
+    render_bitbeast_card_file,
 )
 
 
-def _card_thumb(avatar_id: str) -> Optional[str]:
+async def _card_thumb(avatar_id: str, bot=None) -> Optional[str]:
     card = avatar_engine.get_avatar(avatar_id)
     if isinstance(card, dict):
-        return card.get("image") or card.get("url")
+        raw = card.get("image") or card.get("url")
+        if raw:
+            resolved = await resolve_avatar_image_url(bot, raw)
+            if resolved and is_renderable_image(resolved):
+                return resolved
     return None
 
 
@@ -75,6 +82,7 @@ def _create_ai_battle_view(
     *,
     req_mode: Optional[str] = None,
     equal: bool = False,
+    bot=None,
 ) -> tuple[BitBeastBattle, BitBeastBattleView]:
     owned = progression.owned_bitbeast_ids(prof)
     max_team = 1 if req_mode == "1v1" else (3 if (req_mode == "3v3" or len(owned) >= 2) else 1)
@@ -91,6 +99,7 @@ def _create_ai_battle_view(
     view = BitBeastBattleView(
         battle,
         on_finish=lambda b: _record_rewards(b, win_xp=40, lose_xp=15),
+        bot=bot,
     )
     return battle, view
 
@@ -128,10 +137,11 @@ async def _record_rewards(
 class BitBeastHubView(discord.ui.View):
     """Interactive `/bitbeast` slash hub."""
 
-    def __init__(self, user_id: int, owned_ids: list[str]) -> None:
+    def __init__(self, user_id: int, owned_ids: list[str], *, bot=None) -> None:
         super().__init__(timeout=120)
         self.user_id = user_id
         self.owned_ids = owned_ids
+        self.bot = bot
 
         dex_opts = [
             discord.SelectOption(
@@ -174,21 +184,30 @@ class BitBeastHubView(discord.ui.View):
                 ephemeral=True,
             )
             return
+        await interaction.response.defer()
         battle, view = _create_ai_battle_view(
-            self.user_id, interaction.user.display_name, prof
+            self.user_id, interaction.user.display_name, prof, bot=self.bot
         )
-        await interaction.response.send_message(embed=build_battle_embed(battle), view=view)
-        view.message = await interaction.original_response()
+        card = await render_bitbeast_card_file(battle, self.bot)
+        kwargs: dict = {
+            "embed": build_battle_embed(battle, has_card=card is not None),
+            "view": view,
+        }
+        if card is not None:
+            kwargs["file"] = card
+        view.message = await interaction.followup.send(wait=True, **kwargs)
 
     async def _on_dex(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True)
         aid = interaction.data["values"][0]  # type: ignore[index]
         sp = SPECIES[aid]
         prof = await get_user(interaction.user.id)
         lvl, _ = progression.get_level_info(prof, aid)
         st = card_stars(prof, aid)
         eq = progression.get_moveset(prof, aid)
-        embed = build_dex_embed(sp, level=lvl, stars=st, equipped=eq, thumb_url=_card_thumb(aid))
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        thumb = await _card_thumb(aid, self.bot)
+        embed = build_dex_embed(sp, level=lvl, stars=st, equipped=eq, thumb_url=thumb)
+        await interaction.followup.send(embed=embed, ephemeral=True)
 
     async def _on_teach(self, interaction: discord.Interaction) -> None:
         if interaction.user.id != self.user_id:
@@ -241,7 +260,8 @@ class BitBeastBattleCog(commands.Cog):
         lvl, _ = progression.get_level_info(prof, sp.avatar_id)
         st = card_stars(prof, sp.avatar_id)
         eq = progression.get_moveset(prof, sp.avatar_id)
-        embed = build_dex_embed(sp, level=lvl, stars=st, equipped=eq, thumb_url=_card_thumb(sp.avatar_id))
+        thumb = await _card_thumb(sp.avatar_id, self.bot)
+        embed = build_dex_embed(sp, level=lvl, stars=st, equipped=eq, thumb_url=thumb)
         await ctx.send(embed=embed)
 
     @commands.command(name="bbteam")
@@ -336,8 +356,16 @@ class BitBeastBattleCog(commands.Cog):
                 p1_prof,
                 req_mode=req_mode,
                 equal=equal,
+                bot=self.bot,
             )
-            msg = await ctx.send(embed=build_battle_embed(battle), view=view)
+            card = await render_bitbeast_card_file(battle, self.bot)
+            kwargs: dict = {
+                "embed": build_battle_embed(battle, has_card=card is not None),
+                "view": view,
+            }
+            if card is not None:
+                kwargs["file"] = card
+            msg = await ctx.send(**kwargs)
             view.message = msg
             return
 
@@ -355,6 +383,7 @@ class BitBeastBattleCog(commands.Cog):
         mode = req_mode or ("3v3" if max_team == 3 else "1v1")
 
         async def _accept(interaction: discord.Interaction) -> None:
+            await interaction.response.defer()
             fresh1 = await get_user(ctx.author.id)
             fresh2 = await get_user(opponent.id)
             u1 = progression.build_battle_units(fresh1, max_team=max_team, equal_lv100=equal)
@@ -368,8 +397,15 @@ class BitBeastBattleCog(commands.Cog):
             bview = BitBeastBattleView(
                 battle,
                 on_finish=lambda b: _record_rewards(b, win_xp=60, lose_xp=25),
+                bot=self.bot,
             )
-            await interaction.response.edit_message(content=None, embed=build_battle_embed(battle), view=bview)
+            card = await render_bitbeast_card_file(battle, self.bot)
+            await interaction.edit_original_response(
+                content=None,
+                embed=build_battle_embed(battle, has_card=card is not None),
+                attachments=[card] if card else [],
+                view=bview,
+            )
             bview.message = interaction.message
 
         cview = ChallengeView(ctx.author.id, opponent.id, _accept)
@@ -402,5 +438,5 @@ class BitBeastBattleCog(commands.Cog):
             color=discord.Color.blurple(),
         )
         await interaction.response.send_message(
-            embed=embed, view=BitBeastHubView(interaction.user.id, owned), ephemeral=True
+            embed=embed, view=BitBeastHubView(interaction.user.id, owned, bot=self.bot), ephemeral=True
         )

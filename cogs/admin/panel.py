@@ -112,12 +112,12 @@ class AdminSpec(_StaffPanelSpec):
         return A.is_admin(user)
 
 
-class DeveloperSpec(_StaffPanelSpec):
-    title = "🛠️  Developer"
-    scope = "developer"
+class StaffSpec(_StaffPanelSpec):
+    title = "🛠️  Staff"
+    scope = "staff"
 
     def may_open(self, user) -> bool:
-        return A.is_developer(user)
+        return A.is_staff(user)
 
     def intro(self, panel) -> str:
         base = super().intro(panel)
@@ -138,9 +138,77 @@ class AdminPanel(K.PanelView):
         super().__init__(AdminSpec(), bot, invoker, guild, channel)
 
 
-class DeveloperPanel(K.PanelView):
+class StaffPanel(K.PanelView):
     def __init__(self, bot, invoker, guild, channel):
-        super().__init__(DeveloperSpec(), bot, invoker, guild, channel)
+        super().__init__(StaffSpec(), bot, invoker, guild, channel)
+
+
+class _StaffUserSelect(discord.ui.UserSelect):
+    def __init__(self, view: "StaffManageView") -> None:
+        super().__init__(placeholder="Pick a user to add or remove…", min_values=1, max_values=1, row=0)
+        self.panel = view
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        user = self.values[0]
+        self.panel.selected_id = user.id
+        self.panel.note = ""
+        await interaction.response.edit_message(embed=self.panel.embed(), view=self.panel)
+
+
+class StaffManageView(discord.ui.View):
+    """Master-only single-panel picker to add, remove, and list Staff users."""
+
+    def __init__(self, owner_id: int) -> None:
+        super().__init__(timeout=300)
+        self.owner_id = int(owner_id)
+        self.selected_id: int | None = None
+        self.note = ""
+        self.add_item(_StaffUserSelect(self))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.owner_id or not A.is_master(interaction.user):
+            await interaction.response.send_message("Only the bot master owner can manage Staff.", ephemeral=True)
+            return False
+        return True
+
+    def embed(self) -> discord.Embed:
+        users = A.staff_users()
+        lines = [f"• <@{uid}> (`{uid}`)" for uid in users[:40]]
+        if len(users) > 40:
+            lines.append(f"…and **{len(users) - 40}** more.")
+        desc = "\n".join(lines) if lines else "*No non-owner Staff granted yet.*"
+        if self.selected_id:
+            desc += f"\n\nSelected: <@{self.selected_id}> (`{self.selected_id}`)"
+        if self.note:
+            desc += f"\n{self.note}"
+        e = discord.Embed(title="🛠️  Manage Staff", description=desc[:4096], colour=COLOUR)
+        e.set_footer(text="Only the bot master owner can add or remove Staff. Server roles do not grant access.")
+        return e
+
+    @discord.ui.button(label="Add Staff", emoji="➕", style=discord.ButtonStyle.success, row=1)
+    async def add_staff(self, interaction: discord.Interaction, _b: discord.ui.Button) -> None:
+        if not self.selected_id:
+            self.note = "⚠️ Pick a user first."
+        elif A.grant_staff_access(self.selected_id):
+            self.note = f"🛠️ Added <@{self.selected_id}> to **Staff**."
+        else:
+            self.note = f"ℹ️ <@{self.selected_id}> already has **Staff** access."
+        await interaction.response.edit_message(embed=self.embed(), view=self)
+
+    @discord.ui.button(label="Remove Staff", emoji="➖", style=discord.ButtonStyle.danger, row=1)
+    async def remove_staff(self, interaction: discord.Interaction, _b: discord.ui.Button) -> None:
+        if not self.selected_id:
+            self.note = "⚠️ Pick a user first."
+        elif A.revoke_staff_access(self.selected_id):
+            self.note = f"✅ Removed <@{self.selected_id}> from **Staff**."
+        else:
+            self.note = f"ℹ️ <@{self.selected_id}> does not have **Staff** access."
+        await interaction.response.edit_message(embed=self.embed(), view=self)
+
+    @discord.ui.button(label="Refresh", emoji="🔄", style=discord.ButtonStyle.secondary, row=1)
+    async def refresh(self, interaction: discord.Interaction, _b: discord.ui.Button) -> None:
+        self.note = ""
+        await interaction.response.edit_message(embed=self.embed(), view=self)
 
 
 class MissingBeySelect(discord.ui.Select):
@@ -330,11 +398,11 @@ class AdminCog(commands.Cog, name="Admin"):
         panel = AdminPanel(self.bot, interaction.user, interaction.guild, interaction.channel)
         await interaction.response.send_message(embed=panel.embed(), view=panel, ephemeral=True)
 
-    @app_commands.command(name="developer", description="[Developer] Server tools & redeem codes (up to Ultimate)")
-    async def developer(self, interaction: discord.Interaction) -> None:
-        if not A.is_developer(interaction.user):
+    @app_commands.command(name="staff", description="[Staff] Server tools & redeem codes (up to Ultimate)")
+    async def staff(self, interaction: discord.Interaction) -> None:
+        if not A.is_staff(interaction.user):
             return await interaction.response.send_message("Not authorized.", ephemeral=True)
-        panel = DeveloperPanel(self.bot, interaction.user, interaction.guild, interaction.channel)
+        panel = StaffPanel(self.bot, interaction.user, interaction.guild, interaction.channel)
         await interaction.response.send_message(embed=panel.embed(), view=panel, ephemeral=True)
 
     @app_commands.command(name="checkbeyassets", description="[Admin] Find and upload missing Bey artwork")
@@ -425,17 +493,30 @@ class AdminCog(commands.Cog, name="Admin"):
             usage="Usage: `;admin system corruption <grant|revoke|list> <user_id>`",
         )
 
-    @commands.command(name="devrole", aliases=["devaccess"], hidden=True)
-    async def devrole(self, ctx: commands.Context, mode: str = "list", target: str = "") -> None:
-        """Owner-only Developer access control; silent for unauthorized users."""
-        if not A.is_owner(ctx.author):
+    @admin_prefix.command(name="staff", hidden=True)
+    async def admin_staff(self, ctx: commands.Context, mode: str = "list", target: str = "") -> None:
+        """Master-only Staff access control; silent for unauthorized users."""
+        if not A.is_master(ctx.author):
             return
         await self._dispatch_uid_access(
             ctx, mode, target,
-            grant_key="dev_grant",
-            revoke_key="dev_revoke",
-            list_key="dev_list",
-            usage="Usage: `;devrole <add|remove|list> <@user|user_id>`",
+            grant_key="staff_grant",
+            revoke_key="staff_revoke",
+            list_key="staff_list",
+            usage="Usage: `;admin staff <add|remove|list> <@user|user_id>`",
+        )
+
+    @commands.command(name="staffrole", aliases=["staffaccess"], hidden=True)
+    async def staffrole(self, ctx: commands.Context, mode: str = "list", target: str = "") -> None:
+        """Master-only Staff access control; silent for unauthorized users."""
+        if not A.is_master(ctx.author):
+            return
+        await self._dispatch_uid_access(
+            ctx, mode, target,
+            grant_key="staff_grant",
+            revoke_key="staff_revoke",
+            list_key="staff_list",
+            usage="Usage: `;staffrole <add|remove|list> <@user|user_id>`",
         )
 
 

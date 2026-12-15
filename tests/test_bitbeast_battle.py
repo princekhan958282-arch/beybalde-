@@ -358,3 +358,50 @@ def test_multiturn_screens_void_cataclysm_forced_switch_and_recoil_reboot():
     assert b5.perform_forced_switch(1, 1) is True
     assert 1 not in b5.pending_switch_sides
     assert b5.side1.active.avatar_id == "avatar_bb_driger"
+
+
+@pytest.mark.asyncio
+async def test_bitbeast_battle_card_uses_url_and_channel_link_resolution(monkeypatch):
+    import io
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from PIL import Image
+    from cogs.bitbeast_battle.views import render_bitbeast_card_file
+    from utils import avatar_info_card as AIC
+
+    AIC.clear_cache()
+    try:
+        # 1. discord.com/channels/... URL resolves to attachment URL
+        fake_msg = SimpleNamespace(attachments=[SimpleNamespace(url="https://cdn.discordapp.com/attachments/1/2/wv.png")])
+        fake_ch = SimpleNamespace(fetch_message=AsyncMock(return_value=fake_msg))
+        fake_bot = SimpleNamespace(get_channel=lambda cid: fake_ch)
+        resolved = await AIC.resolve_avatar_image_url(
+            fake_bot,
+            "https://discord.com/channels/960378520926814288/1522421604498407545/1570752381023559740",
+        )
+        assert resolved == "https://cdn.discordapp.com/attachments/1/2/wv.png"
+
+        # 2. Card renderer pulls Bit Beast image URLs and builds bitbeast_battle.jpg
+        png_buf = io.BytesIO()
+        Image.new("RGBA", (64, 64), (80, 180, 255, 255)).save(png_buf, format="PNG")
+        png_bytes = png_buf.getvalue()
+
+        class _FakeResp:
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+            def read(self, n=-1): return png_bytes
+
+        monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=5: _FakeResp())
+        assert AIC._art(resolved, (420, 420)) is not None
+        u1 = BattleUnit.from_species(SPECIES["avatar_bb_dragoon"], level=50, stars=5)
+        u2 = BattleUnit.from_species(SPECIES["avatar_bb_wonder_valkyrie"], level=50, stars=5)
+        battle = _make_battle(u1, u2)
+        card = await render_bitbeast_card_file(battle, bot=fake_bot)
+        assert card is not None
+        assert card.filename == "bitbeast_battle.jpg"
+        assert card.fp.read(2) == b"\xff\xd8"  # valid JPEG header
+
+        em = build_battle_embed(battle, has_card=True)
+        assert em.image.url == "attachment://bitbeast_battle.jpg"
+    finally:
+        AIC.clear_cache()

@@ -232,7 +232,7 @@ class CodeBuilderView(discord.ui.View):
     async def guard(self, interaction: discord.Interaction) -> bool:
         from cogs.admin import actions as A
         allowed = (
-            A.is_developer(interaction.user)
+            A.is_staff(interaction.user)
             if self.max_rarity
             else A.is_admin(interaction.user)
         )

@@ -76,8 +76,11 @@ _ASSET_FONT = os.path.join(_PROJECT_ROOT, "assets", "font.ttf")
 _BEY_DIR    = os.path.join(_PROJECT_ROOT, "assets", "beys")
 _SYS_FONTS = [
     _ASSET_FONT,
+    os.path.join(_PROJECT_ROOT, "assets", "ui", "beycbot_font.ttf"),
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "C:/Windows/Fonts/segoeuib.ttf",
+    "C:/Windows/Fonts/arialbd.ttf",
 ]
 
 _font_cache: dict[int, ImageFont.FreeTypeFont] = {}
@@ -372,10 +375,10 @@ def _chips(draw, x, y, statuses: list[str], align_right: bool = False,
 
 
 def _draw_blade_art(img: Image.Image, draw, side: str, name: str, accent,
-                    art: "Image.Image | None" = None):
+                    art: "Image.Image | None" = None, lookup: bool = True):
     """Plain blade artwork (no frame/circle) anchored in the bottom corner.
     Drawn spinning-top placeholder if the PNG is missing."""
-    if art is None:
+    if art is None and lookup:
         art = _blade_art(name, _ART_BOX)
     margin = 28
     if art:
@@ -541,6 +544,119 @@ def render_battle_card(round_no: int, left: dict, right: dict) -> io.BytesIO:
     img.convert("RGB").save(
         buf, format="JPEG", quality=88, subsampling=2, optimize=False
     )
+    buf.seek(0)
+    return buf
+
+
+def _bitbeast_panel(draw, side: str, data: dict) -> None:
+    """Render one player's Bit Beast status panel."""
+    accent = P2_ACCENT if side == "left" else P1_ACCENT
+    margin = 28
+    panel_w = 440
+    x = margin if side == "left" else W - margin - panel_w
+    right = side == "right"
+
+    tab_x = x - 14 if not right else x + panel_w + 6
+    draw.rounded_rectangle((tab_x, PANEL_TOP - 8, tab_x + 8, PANEL_TOP + 352), radius=4, fill=accent)
+
+    name = _sanitize(data.get("name", "?"))[:20]
+    unit = _sanitize(f"{data.get('unit', '?')} Lv.{int(data.get('level', 1))}")[:28]
+    nf = _fit_text(draw, name, panel_w, 44)
+    y = PANEL_TOP
+    nx = x if not right else x + panel_w - _text_w(draw, name, nf)
+    _draw_text(draw, (nx, y), name, nf, TEXT)
+    y += nf.size + 8
+
+    uf = _fit_text(draw, unit, panel_w, 34, floor=24)
+    ux = x if not right else x + panel_w - _text_w(draw, unit, uf)
+    _draw_text(draw, (ux, y), unit, uf, accent)
+    y += uf.size + 6
+
+    types_txt = _sanitize(data.get("types", ""))[:32]
+    tf = _font(26)
+    tx = x if not right else x + panel_w - _text_w(draw, types_txt, tf)
+    _draw_text(draw, (tx, y), types_txt, tf, SUBTEXT)
+    y += tf.size + 18
+
+    hp, mx = int(data.get("hp", 0)), max(1, int(data.get("max_hp", 1)))
+    pct = hp / mx
+    _rounded_bar(draw, x, y, panel_w, 54, pct, _hp_color(pct),
+                 f"{max(0, hp)} / {mx}", _font(34))
+    y += 54 + 22
+
+    alive = int(data.get("team_alive", 1))
+    total = max(1, int(data.get("team_total", 1)))
+    lab = f"TEAM {alive}/{total}"
+    lf = _font(28)
+    if right:
+        lw = _text_w(draw, lab, lf)
+        _draw_text(draw, (x + panel_w - lw, y - 2), lab, lf, SUBTEXT)
+        _pips(draw, x + panel_w - lw - 12 - total * 28, y, alive, total, HP_HIGH)
+    else:
+        _pips(draw, x, y, alive, total, HP_HIGH)
+        _draw_text(draw, (x + total * 28 + 12, y - 2), lab, lf, SUBTEXT)
+    y += 40
+
+    ab_txt = _sanitize(f"Ability: {data.get('ability', '')}")[:34]
+    af = _font(26)
+    ax = x if not right else x + panel_w - _text_w(draw, ab_txt, af)
+    _draw_text(draw, (ax, y), ab_txt, af, SUBTEXT)
+    y += 40
+
+    statuses = data.get("statuses") or []
+    if statuses:
+        if right:
+            _chips(draw, x + panel_w, y, statuses, align_right=True, max_w=panel_w)
+        else:
+            _chips(draw, x, y, statuses, max_w=panel_w)
+
+
+def render_bitbeast_battle_card(
+    turn_no: int, left: dict, right: dict, *, is_over: bool = False
+) -> io.BytesIO:
+    """Render a Bit Beast battle status card using each Bit Beast's URL artwork."""
+    from utils.avatar_info_card import _art as _fetch_url_art
+
+    left_url = str(left.get("image_url") or "").strip()
+    right_url = str(right.get("image_url") or "").strip()
+
+    with _cache_lock:
+        cached_background = _bg_cache
+
+    futures = {}
+    if cached_background is None:
+        futures["background"] = _asset_executor.submit(_background)
+    if left_url:
+        futures["left"] = _asset_executor.submit(_fetch_url_art, left_url, (_ART_BOX, _ART_BOX))
+    if right_url:
+        futures["right"] = _asset_executor.submit(_fetch_url_art, right_url, (_ART_BOX, _ART_BOX))
+
+    img = futures["background"].result() if "background" in futures else cached_background.copy()
+    left_art = futures["left"].result() if "left" in futures else None
+    right_art = futures["right"].result() if "right" in futures else None
+
+    draw = ImageDraw.Draw(img, "RGBA")
+    title = "BATTLE OVER" if is_over else f"TURN {int(turn_no)}"
+    tf = _font(40)
+    tw = _text_w(draw, title, tf)
+    draw.rounded_rectangle(((W - tw) // 2 - 26, 30, (W + tw) // 2 + 26, 92),
+                           radius=31, fill=(0, 0, 0, 110), outline=(90, 90, 120), width=2)
+    draw.text(((W - tw) // 2, 38), title, font=tf, fill=TEXT)
+
+    _bitbeast_panel(draw, "left", left)
+    _bitbeast_panel(draw, "right", right)
+    _draw_blade_art(img, draw, "left", str(left.get("unit", "")), P2_ACCENT, left_art, lookup=False)
+    _draw_blade_art(img, draw, "right", str(right.get("unit", "")), P1_ACCENT, right_art, lookup=False)
+
+    bvf = _font(46)
+    bvw = _text_w(draw, "VS", bvf)
+    bcx, bcy = W // 2, H - 210
+    draw.ellipse((bcx - 48, bcy - 48, bcx + 48, bcy + 48), fill=(0, 0, 0, 150),
+                 outline=(120, 120, 150), width=3)
+    draw.text((bcx - bvw // 2, bcy - bvf.size // 2 - 4), "VS", font=bvf, fill=TEXT)
+
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, format="JPEG", quality=88, subsampling=2, optimize=False)
     buf.seek(0)
     return buf
 
