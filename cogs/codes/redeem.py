@@ -65,7 +65,7 @@ def check_reward_rarity_cap(kind: str, entry: Optional[dict],
 
     from utils.availability import is_owner_bound
     if is_owner_bound(entry):
-        return f"🔒 **{name}** is owner-bound and cannot be issued by a Developer."
+        return f"🔒 **{name}** is owner-bound and cannot be issued by Staff."
 
     if k in ("blade", "bey", "beyblade"):
         allowed = BEY_RARITIES_UP_TO_ULTIMATE
@@ -77,7 +77,7 @@ def check_reward_rarity_cap(kind: str, entry: Optional[dict],
 
     if rarity_l not in allowed:
         return (f"🔒 **{name}** is **{rarity or 'restricted'}** tier — "
-                f"Developer access is capped at **Ultimate**.")
+                f"Staff access is capped at **Ultimate**.")
     return None
 
 

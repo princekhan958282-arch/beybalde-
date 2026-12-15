@@ -2,6 +2,7 @@
 from __future__ import annotations
 import io
 import asyncio
+import threading
 import time
 from urllib.parse import urlparse, parse_qs
 import discord
@@ -23,30 +24,75 @@ SIZE = (1536, 864)
 ART_BOX = (83, 94, 507, 683)
 _FRAME = None
 _ART = {}
+_ART_LOCK = threading.Lock()
 _RESOLVED_URLS = {}
 
 
 def clear_cache():
     global _FRAME
     _FRAME = None
-    _ART.clear()
+    with _ART_LOCK:
+        _ART.clear()
     _RESOLVED_URLS.clear()
 
 
-async def resolve_avatar_image_url(bot, source):
-    """Recover unsigned/expired Discord attachments using readable message history.
+async def _resolve_cached(bot, source, channel_id: int, finder):
+    hit = _RESOLVED_URLS.get(source)
+    if hit and hit[0] > time.monotonic():
+        return hit[1]
+    if bot is None:
+        return source
+    try:
+        async def _run():
+            channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+            return await finder(channel)
+        resolved = await asyncio.wait_for(_run(), timeout=5)
+        if len(_RESOLVED_URLS) >= 64:
+            _RESOLVED_URLS.clear()
+        # Also throttle inaccessible/deleted sources rather than repeating reads.
+        _RESOLVED_URLS[source] = (time.monotonic() + 300, resolved)
+        return resolved
+    except Exception:
+        log.debug('Could not resolve Discord avatar URL', exc_info=True)
+        _RESOLVED_URLS[source] = (time.monotonic() + 60, source)
+        return source
 
-    Attachment IDs and their containing message share a snowflake creation time;
-    a bounded history window locates the original attachment without guessing a
-    message ID or modifying the catalog. Valid signed URLs and local art pass through.
+
+async def resolve_avatar_image_url(bot, source):
+    """Recover Discord message links and unsigned/expired CDN attachments.
+
+    Supports both `cdn.discordapp.com/attachments/...` (via bounded channel
+    history lookup) and `discord.com/channels/<guild>/<channel>/<message>`
+    links. Valid signed URLs and local art pass through.
     """
     if not isinstance(source, str):
         return source
-    parsed = urlparse(source)
+    parsed = urlparse(source.strip())
+    parts = [p for p in parsed.path.split('/') if p]
+
+    # Discord message link: https://discord.com/channels/<guild>/<channel>/<msg>
+    if parsed.hostname in {'discord.com', 'ptb.discord.com', 'canary.discord.com', 'discordapp.com'}:
+        if len(parts) >= 4 and parts[0] == 'channels':
+            try:
+                channel_id, message_id = int(parts[2]), int(parts[3])
+            except ValueError:
+                return source
+            async def find_msg(channel):
+                msg = await channel.fetch_message(message_id)
+                if msg.attachments:
+                    return msg.attachments[0].url
+                for em in msg.embeds:
+                    if em.image and em.image.url:
+                        return em.image.url
+                    if em.thumbnail and em.thumbnail.url:
+                        return em.thumbnail.url
+                return source
+            return await _resolve_cached(bot, source, channel_id, find_msg)
+        return source
+
     if parsed.hostname not in {'cdn.discordapp.com', 'media.discordapp.net'}:
         return source
-    parts = parsed.path.split('/')
-    if len(parts) < 5 or parts[1] != 'attachments':
+    if len(parts) < 4 or parts[0] != 'attachments':
         return source
     query = parse_qs(parsed.query)
     try:
@@ -54,35 +100,28 @@ async def resolve_avatar_image_url(bot, source):
             return source
     except ValueError:
         pass
-    hit = _RESOLVED_URLS.get(source)
-    if hit and hit[0] > time.monotonic():
-        return hit[1]
     try:
-        channel_id, attachment_id = int(parts[2]), int(parts[3])
-        async def find():
-            channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
-            async for message in channel.history(limit=20, around=discord.Object(id=attachment_id)):
-                for attachment in message.attachments:
-                    if attachment.id == attachment_id:
-                        return attachment.url
-            return source
-        resolved = await asyncio.wait_for(find(), timeout=5)
-        if len(_RESOLVED_URLS) >= 64:
-            _RESOLVED_URLS.clear()
-        # Also throttle inaccessible/deleted sources rather than repeating reads.
-        _RESOLVED_URLS[source] = (time.monotonic()+300, resolved)
-        return resolved
-    except Exception:
-        log.debug('Could not recover Discord avatar attachment', exc_info=True)
-        _RESOLVED_URLS[source] = (time.monotonic()+60, source)
+        channel_id, attachment_id = int(parts[1]), int(parts[2])
+    except ValueError:
         return source
+    async def find_attachment(channel):
+        async for message in channel.history(limit=20, around=discord.Object(id=attachment_id)):
+            for attachment in message.attachments:
+                if attachment.id == attachment_id:
+                    return attachment.url
+        return source
+    return await _resolve_cached(bot, source, channel_id, find_attachment)
 
 
-def _art(source):
+def _art(source, box: tuple[int, int] | None = None):
     if not isinstance(source, str) or not source or not is_renderable_image(source):
         return None
-    if source in _ART:
-        return _ART[source].copy()
+    target_box = box or (ART_BOX[2] - ART_BOX[0], ART_BOX[3] - ART_BOX[1])
+    cache_key = (source, target_box)
+    with _ART_LOCK:
+        cached = _ART.get(cache_key)
+        if cached is not None:
+            return cached.copy()
     try:
         if source.startswith(('http://', 'https://')):
             req = urllib.request.Request(source, headers={'User-Agent': 'Beycord/1.0'})
@@ -92,11 +131,12 @@ def _art(source):
             data = source if os.path.isabs(source) else os.path.join(os.path.dirname(os.path.dirname(__file__)), source)
         with Image.open(data) as src:
             image = ImageOps.exif_transpose(src).convert('RGBA')
-        image = ImageOps.contain(image, (ART_BOX[2]-ART_BOX[0], ART_BOX[3]-ART_BOX[1]), Image.LANCZOS)
-        if len(_ART) >= 32:
-            _ART.clear()
-        _ART[source] = image
-        return image.copy()
+        image = ImageOps.contain(image, target_box, Image.LANCZOS)
+        with _ART_LOCK:
+            if len(_ART) >= 32:
+                _ART.clear()
+            _ART[cache_key] = image
+            return image.copy()
     except Exception:
         log.debug('Avatar artwork unavailable', exc_info=True)
         return None

@@ -932,7 +932,7 @@ class ChapterRewardPickerView(_StudioSubView):
               if ch.get("reward_avatar_id") else "None")
         note = ""
         if not SP.is_admin(self.studio.user):
-            tiers = "Exclusive" if SP.is_developer(self.studio.user) else "Exclusive and Ultimate"
+            tiers = "Exclusive" if SP.is_staff(self.studio.user) else "Exclusive and Ultimate"
             note = f"\n*Note: {tiers} Beyblades are Bot Admin-only rewards.*"
         return (
             f"🎁 **Chapter Completion Item Rewards — {ch['title']}**\n"
@@ -995,7 +995,7 @@ class ChapterRewardPickerView(_StudioSubView):
         self._build()
         extra = ""
         if kind == "bey" and self._last_result_count == 0 and not SP.is_admin(self.studio.user):
-            tiers = "Exclusive" if SP.is_developer(self.studio.user) else "Exclusive and Ultimate"
+            tiers = "Exclusive" if SP.is_staff(self.studio.user) else "Exclusive and Ultimate"
             extra = (
                 f"\n⚠️ No eligible Beyblades matched `{self.query}` "
                 f"({tiers} Beyblades are Bot Admin-only)."
@@ -1007,7 +1007,7 @@ class ChapterRewardPickerView(_StudioSubView):
             val = interaction.data["values"][0]
             chosen = None if val == "__none__" else val
             if kind == "bey" and chosen and not SP.can_set_reward_blade(interaction.user, chosen):
-                tiers = "Exclusive" if SP.is_developer(interaction.user) else "Exclusive or Ultimate"
+                tiers = "Exclusive" if SP.is_staff(interaction.user) else "Exclusive or Ultimate"
                 return await interaction.response.send_message(
                     f"🔒 Only Bot Admins can set {tiers} Beyblades as chapter rewards.",
                     ephemeral=True,

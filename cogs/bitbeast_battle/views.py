@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Awaitable, Callable, Optional
 
 import discord
 
+from cogs.avatar import avatar_engine
 from utils.database import mutate_user
 from . import abilities, progression
 from .engine import (
@@ -78,7 +80,12 @@ def _side_summary(side: SideState) -> str:
     )
 
 
-def build_battle_embed(battle: BitBeastBattle, *, footer_note: str = "") -> discord.Embed:
+def build_battle_embed(
+    battle: BitBeastBattle,
+    *,
+    footer_note: str = "",
+    has_card: bool = False,
+) -> discord.Embed:
     """Build the live public embed for an active or completed Bit Beast battle."""
     if battle.is_over:
         if battle.winner == 0:
@@ -116,7 +123,83 @@ def build_battle_embed(battle: BitBeastBattle, *, footer_note: str = "") -> disc
     if footer_note:
         status_hint += f" • {footer_note}"
     embed.set_footer(text=f"Turn {battle.turn} • {mode_label}{status_hint}")
+    if has_card:
+        embed.set_image(url="attachment://bitbeast_battle.jpg")
     return embed
+
+
+def _unit_chips(side: SideState) -> list[str]:
+    u = side.active
+    chips: list[str] = []
+    if u.status:
+        chips.append(u.status.upper())
+    for stat, val in u.stages.items():
+        if val:
+            chips.append(f"{stat.upper()}{val:+d}")
+    if side.reflect_turns > 0:
+        chips.append(f"REFLECT {side.reflect_turns}")
+    if side.light_screen_turns > 0:
+        chips.append(f"SCREEN {side.light_screen_turns}")
+    if side.tailwind_turns > 0:
+        chips.append(f"TAILWIND {side.tailwind_turns}")
+    return chips
+
+
+def _unit_raw_url(avatar_id: str) -> str:
+    card = avatar_engine.get_avatar(avatar_id)
+    if isinstance(card, dict):
+        return str(card.get("image") or card.get("url") or "").strip()
+    return ""
+
+
+async def render_bitbeast_card_file(
+    battle: BitBeastBattle, bot=None
+) -> Optional[discord.File]:
+    """Render the Bit Beast battle card using each Bit Beast's image URL."""
+    try:
+        from cogs.admin.actions import battle_ui_mode
+        from utils.avatar_info_card import resolve_avatar_image_url
+        from utils.image_generator import CARD_ENABLED, render_bitbeast_battle_card
+
+        if battle_ui_mode() == "classic" or not CARD_ENABLED:
+            return None
+
+        u1, u2 = battle.side1.active, battle.side2.active
+        raw1, raw2 = _unit_raw_url(u1.avatar_id), _unit_raw_url(u2.avatar_id)
+        if bot is not None:
+            url1, url2 = await asyncio.gather(
+                resolve_avatar_image_url(bot, raw1) if raw1 else asyncio.sleep(0, result=""),
+                resolve_avatar_image_url(bot, raw2) if raw2 else asyncio.sleep(0, result=""),
+            )
+        else:
+            url1, url2 = raw1, raw2
+
+        def _side_payload(side: SideState, img_url: str) -> dict:
+            u = side.active
+            return {
+                "name": side.display_name,
+                "unit": u.name,
+                "level": u.level,
+                "types": " / ".join(u.types),
+                "hp": u.hp,
+                "max_hp": u.max_hp,
+                "team_alive": sum(1 for m in side.team if not m.fainted),
+                "team_total": len(side.team),
+                "ability": abilities.get_ability(u.ability_key).name,
+                "statuses": _unit_chips(side),
+                "image_url": img_url,
+            }
+
+        buf = await asyncio.to_thread(
+            render_bitbeast_battle_card,
+            battle.turn,
+            _side_payload(battle.side1, str(url1 or "")),
+            _side_payload(battle.side2, str(url2 or "")),
+            is_over=battle.is_over,
+        )
+        return discord.File(fp=buf, filename="bitbeast_battle.jpg")
+    except Exception:
+        return None
 
 
 def build_dex_embed(
@@ -305,10 +388,12 @@ class BitBeastBattleView(discord.ui.View):
         battle: BitBeastBattle,
         *,
         on_finish: Optional[Callable[[BitBeastBattle], Awaitable[str]]] = None,
+        bot=None,
     ) -> None:
         super().__init__(timeout=180)
         self.battle = battle
         self.on_finish = on_finish
+        self.bot = bot
         self.message: Optional[discord.Message] = None
         self._finished_handled = False
 
@@ -343,7 +428,12 @@ class BitBeastBattleView(discord.ui.View):
         name = self.battle.side(side_num).active.name
         await interaction.response.edit_message(content=f"🔄 Sent out **{name}**!", view=None)
         if self.message:
-            await self.message.edit(embed=build_battle_embed(self.battle), view=self)
+            card = await render_bitbeast_card_file(self.battle, self.bot)
+            await self.message.edit(
+                embed=build_battle_embed(self.battle, has_card=card is not None),
+                attachments=[card] if card else [],
+                view=self,
+            )
 
     async def submit_action(
         self,
@@ -394,9 +484,18 @@ class BitBeastBattleView(discord.ui.View):
             self.battle.resolve_turn(self.battle.side1.selected_action, self.battle.side2.selected_action)
             note = await self._finalize_if_over()
             if self.message:
-                await self.message.edit(embed=build_battle_embed(self.battle, footer_note=note), view=self)
+                card = await render_bitbeast_card_file(self.battle, self.bot)
+                await self.message.edit(
+                    embed=build_battle_embed(self.battle, footer_note=note, has_card=card is not None),
+                    attachments=[card] if card else [],
+                    view=self,
+                )
         elif self.message:
-            await self.message.edit(embed=build_battle_embed(self.battle), view=self)
+            has_card = bool(getattr(self.message, "attachments", None))
+            await self.message.edit(
+                embed=build_battle_embed(self.battle, has_card=has_card),
+                view=self,
+            )
 
     @discord.ui.button(label="Choose Move / Switch", style=discord.ButtonStyle.primary, emoji="⚔️")
     async def pick_action(
@@ -429,8 +528,9 @@ class BitBeastBattleView(discord.ui.View):
                 item.disabled = True
         if self.message and not self.battle.is_over:
             try:
+                has_card = bool(getattr(self.message, "attachments", None))
                 await self.message.edit(
-                    embed=build_battle_embed(self.battle, footer_note="Battle timed out"),
+                    embed=build_battle_embed(self.battle, footer_note="Battle timed out", has_card=has_card),
                     view=self,
                 )
             except discord.HTTPException:
