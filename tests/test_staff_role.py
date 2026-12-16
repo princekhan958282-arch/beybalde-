@@ -114,7 +114,9 @@ def test_staff_panel_categories_command_gate_and_exclusions(tmp_path, monkeypatc
         # while remaining available in /admin.
         excluded = {
             "reload",
+            "version",
             "updatecheck",
+            "errors",
             "backups",
             "backup_now",
             "corruption_grant",
