@@ -439,7 +439,9 @@ def may_run(action: "Action", user) -> bool:
 
 STAFF_EXCLUDED_ACTIONS: frozenset[str] = frozenset({
     "reload",
+    "version",
     "updatecheck",
+    "errors",
     "backups",
     "backup_now",
     "corruption_grant",
