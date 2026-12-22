@@ -166,6 +166,7 @@ COGS = [
     "cogs.economy.chat_xp",   # chat EXP for trainer + equipped bey
     "cogs.tournament",       # one-command tournament (v1.12)
     "cogs.ui.panels",        # /player /casino /avatar /story panels (v1.14)
+    "cogs.events.christmas", # Winter Stadium 2026 seasonal Christmas event
 ]
 
 # ── Playwright Chromium auto-install ───────────────────────────────────────────

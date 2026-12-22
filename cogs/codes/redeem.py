@@ -236,6 +236,26 @@ def parse_rewards(spec: str, *,
                                   + ", ".join(bcopy.GRADE_ORDER))
                 grade = g
             rewards.append({"kind": "bossbey", "value": boss_key, "grade": grade})
+        elif kind in ("snowflakes", "snowflake", "sf"):
+            from cogs.events import christmas_core as xmas_core
+            if not value.isdigit() or int(value) <= 0:
+                return None, f"`{part}` needs a positive amount."
+            if int(value) > xmas_core.MAX_EVENT_CODE_SNOWFLAKES:
+                return None, (
+                    f"`{part}` is above the {xmas_core.MAX_EVENT_CODE_SNOWFLAKES:,} "
+                    f"Snowflake code cap."
+                )
+            rewards.append({"kind": "snowflakes", "value": int(value)})
+        elif kind in ("presents", "present", "giftbox", "box"):
+            from cogs.events import christmas_core as xmas_core
+            if not value.isdigit() or int(value) <= 0:
+                return None, f"`{part}` needs a positive amount."
+            if int(value) > xmas_core.MAX_EVENT_CODE_PRESENTS:
+                return None, (
+                    f"`{part}` is above the {xmas_core.MAX_EVENT_CODE_PRESENTS:,} "
+                    f"Present Box code cap."
+                )
+            rewards.append({"kind": "presents", "value": int(value)})
         else:
             return None, f"Unknown reward type `{kind}`."
 
@@ -251,6 +271,10 @@ def describe(rewards: list[dict]) -> str:
             bits.append(f"🪙 {r['value']:,} Beycoins")
         elif r["kind"] == "casino":
             bits.append(f"🎰 {r['value']:,} casino coins")
+        elif r["kind"] == "snowflakes":
+            bits.append(f"❄️ {r['value']:,} Snowflakes")
+        elif r["kind"] == "presents":
+            bits.append(f"🎁 {r['value']:,} Mystery Present Box(es)")
         elif r["kind"] == "blade":
             level = max(1, min(100, int(r.get("level", 1) or 1)))
             bits.append(f"🌀 **{r['value']}** (Lv.{level})")
@@ -283,6 +307,16 @@ async def grant(user_id: int, rewards: list[dict], *, source=None, channel_id=No
         elif r["kind"] == "casino":
             await casino_wallet.credit(user_id, r["value"])
             got.append(f"🎰 **+{r['value']:,}** casino coins")
+        elif r["kind"] == "snowflakes":
+            from cogs.events import christmas_core as xmas_core
+            val = int(r["value"])
+            await mutate_user(user_id, lambda p, v=val: xmas_core.grant_snowflakes(p, v, capped=False))
+            got.append(f"❄️ **+{val:,}** Snowflakes")
+        elif r["kind"] == "presents":
+            from cogs.events import christmas_core as xmas_core
+            val = int(r["value"])
+            await mutate_user(user_id, lambda p, v=val: xmas_core.grant_presents(p, v))
+            got.append(f"🎁 **+{val:,}** Mystery Present Box(es)")
         elif r["kind"] == "blade":
             # Inventory and level progress are one transaction.  The old path
             # first persisted the inventory, then wrote XP in a second
