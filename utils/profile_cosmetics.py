@@ -7,6 +7,12 @@ PROFILE_COSMETICS = {
         "price": 90_000,
         "description": "Neon blue arena profile frame with a futuristic BEYcord HUD.",
     },
+    "winter_stadium": {
+        "name": "Winter Stadium",
+        "price": 0,
+        "event_only": True,
+        "description": "Exclusive 2026 Midnight Winter & Gold profile frame with falling snowflakes.",
+    },
 }
 DEFAULT_PROFILE_THEME = "default"
 
@@ -36,11 +42,29 @@ def equipped_theme(profile: dict) -> str:
     return key if key in owned_themes(profile) else DEFAULT_PROFILE_THEME
 
 
+def grant_profile_theme(profile: dict, theme_key: str, *, equip: bool = False) -> bool:
+    """Grant a profile theme without charging coins. Returns True if newly unlocked."""
+    key = str(theme_key).lower().strip()
+    if key not in PROFILE_COSMETICS:
+        raise ProfileCosmeticError("Unknown profile design.")
+    owned = owned_themes(profile)
+    newly_unlocked = key not in owned
+    if newly_unlocked:
+        profile["owned_profile_themes"] = owned + [key]
+    if equip:
+        profile["equipped_profile_theme"] = key
+    return newly_unlocked
+
+
 def apply_profile_purchase(profile: dict, theme_key: str) -> dict:
     key = str(theme_key).lower().strip()
     item = PROFILE_COSMETICS.get(key)
     if not item:
         raise ProfileCosmeticError("That profile design is not in the shop.")
+    if item.get("event_only"):
+        raise ProfileCosmeticError(
+            f"**{item['name']}** is an exclusive event reward and cannot be bought with Beycoins."
+        )
 
     owned = owned_themes(profile)
     if key in owned:

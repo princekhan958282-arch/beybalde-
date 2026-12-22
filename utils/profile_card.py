@@ -695,12 +695,28 @@ def render_profile_card(
     if not CARD_ENABLED:
         return None
     try:
-        img = _frame(theme)
-        if img is None:
-            return None
-        draw = ImageDraw.Draw(img)
+        if str(theme).lower() == "winter_stadium":
+            from .winter_theme import render_winter_profile_card
+            img = render_winter_profile_card(
+                player, profile, blade,
+                total_beys=total_beys,
+                rank_position=rank_position,
+                avatar_url=avatar_url,
+                avatar_loader=_avatar_image,
+                blade_loader=_blade_art,
+                tier_fn=_tier_for,
+                level_fn=_level_from_xp,
+            )
+            draw = ImageDraw.Draw(img)
+        else:
+            img = _frame(theme)
+            if img is None:
+                return None
+            draw = ImageDraw.Draw(img)
 
-        if str(theme).lower() == "cyber_arena" and img.size == CYBER_SIZE:
+        if str(theme).lower() == "winter_stadium":
+            pass
+        elif str(theme).lower() == "cyber_arena" and img.size == CYBER_SIZE:
             _cyber_content(img, player, profile, blade, total_beys, rank_position, avatar_url)
         else:
             name       = _sanitize(player.get("name", "Blader"))

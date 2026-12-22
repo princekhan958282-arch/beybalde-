@@ -1122,7 +1122,7 @@ class ProfileCog(commands.Cog, name="Profile"):
         # safe: the whole render is off the event loop.
         try:
             avatar_url = target.display_avatar.replace(
-                format="png", size=(512 if equipped_theme(profile_doc) == "cyber_arena" else 256)).url
+                format="png", size=(512 if equipped_theme(profile_doc) in ("cyber_arena", "winter_stadium") else 256)).url
         except Exception:                                # noqa: BLE001
             avatar_url = getattr(getattr(target, "display_avatar", None),
                                  "url", None)
@@ -1130,7 +1130,7 @@ class ProfileCog(commands.Cog, name="Profile"):
         try:
             player = {"name": target.display_name, "id": target.id,
                       "username": getattr(target, "name", None)}
-            if equipped_theme(profile_doc) == "cyber_arena":
+            if equipped_theme(profile_doc) in ("cyber_arena", "winter_stadium"):
                 # Display metadata only: premium remains in the casino wallet,
                 # guild membership remains in the existing clan registry.
                 try:
