@@ -100,8 +100,8 @@ class AvatarRosterTests(AvatarConnectionTests):
 
     def test_complete_skill_roster(self):
         self.assertEqual(len(CARDS), 61)
-        self.assertEqual(sum(len(a.get('skills', [])) for a in CARDS), 177)
-        self.assertEqual(sum(len(a['skills']) for a in CARDS if a.get('active_battle_skills')), 42)
+        self.assertEqual(sum(len(a.get('skills', [])) for a in CARDS), 183)
+        self.assertEqual(sum(len(a['skills']) for a in CARDS if a.get('active_battle_skills')), 48)
         for card in CARDS:
             for skill in card['skills']:
                 self.assertTrue(skill.get('bonuses') or skill.get('rules') or card.get('active_battle_skills'),
