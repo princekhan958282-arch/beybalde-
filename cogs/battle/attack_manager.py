@@ -676,7 +676,12 @@ class AttackManager:
         engine = getattr(self.session, "type_gimmicks", None)
         returned = []
         self.committed_damage = {k1: 0, k2: 0}
+        from . import wolborg
         if m1 not in (MOVE_STAMINA, MOVE_CHARGE) or whip1:
+            if m1 == MOVE_ATTACK:
+                dmg_p1, _ = wolborg.maybe_sub_zero_counter(self.session, k1, k2, dmg_p1, logs)
+            dmg_p1 = wolborg.mitigate_incoming_attack(self.session, k2, m1, dmg_p1, logs)
+            raw_p1 = dmg_p1
             dmg_p1, _ctr, _avl = AVC.absorb_incoming(self.session, k2, k1, dmg_p1)
             logs.extend(_avl)
             if _ctr and not (engine and engine.returns_damage(k1, k2, m1)):
@@ -704,7 +709,17 @@ class AttackManager:
                 extra.committed(k1, k2, m1, actual, logs)
             if tactical is not None:
                 tactical.committed(k1, k2, m1, actual, logs)
+            if actual > 0:
+                wolborg.add_stack(self.session, k1, logs, reason="clash hit")
+            if raw_p1 > 0:
+                wolborg.true_frost_reflect(self.session, k2, k1, raw_p1, logs)
+                if m2 == MOVE_DEFENSE or matchup_p1 == "lose":
+                    wolborg.add_stack(self.session, k2, logs, reason="block/deflect")
         if m2 not in (MOVE_STAMINA, MOVE_CHARGE) or whip2:
+            if m2 == MOVE_ATTACK:
+                dmg_p2, _ = wolborg.maybe_sub_zero_counter(self.session, k2, k1, dmg_p2, logs)
+            dmg_p2 = wolborg.mitigate_incoming_attack(self.session, k1, m2, dmg_p2, logs)
+            raw_p2 = dmg_p2
             dmg_p2, _ctr, _avl = AVC.absorb_incoming(self.session, k1, k2, dmg_p2)
             logs.extend(_avl)
             if _ctr and not (engine and engine.returns_damage(k2, k1, m2)):
@@ -732,6 +747,12 @@ class AttackManager:
                 extra.committed(k2, k1, m2, actual, logs)
             if tactical is not None:
                 tactical.committed(k2, k1, m2, actual, logs)
+            if actual > 0:
+                wolborg.add_stack(self.session, k2, logs, reason="clash hit")
+            if raw_p2 > 0:
+                wolborg.true_frost_reflect(self.session, k1, k2, raw_p2, logs)
+                if m1 == MOVE_DEFENSE or matchup_p2 == "lose":
+                    wolborg.add_stack(self.session, k1, logs, reason="block/deflect")
 
         # Commit both simultaneous hits before healing either side. A side
         # killed by this exchange cannot be revived by ordinary lifesteal.
@@ -988,6 +1009,16 @@ class AttackManager:
         logs:   list[str],
     ) -> tuple[int, list[str]]:
         """Resolve a MOVE_SPECIAL: multi-hit loop with per-hit procs."""
+        from . import wolborg
+        if wolborg.is_wolborg(mblade):
+            from .purification import effective_stats
+            def_stats = effective_stats(self.session, okey)
+            _spc = getattr(self.session, "special_stats", {}).get(mkey)
+            wolborg.resolve_special(
+                self.session, mkey, okey, mblade, oblade,
+                _spc, float(def_stats.get("defense", 0)), logs,
+            )
+            return 0, logs
         sm         = self.session.stamina_manager
         ab_eng     = self.session.ability
         # The effective special stat scales the authored damage — this is what

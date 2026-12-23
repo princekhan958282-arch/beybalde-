@@ -126,11 +126,21 @@ def _claim(
     profile[K_REMINDER_AT] = vote_expires_at
     profile[K_REMINDER_SENT] = False
 
+    winter_boxes = 0
+    try:
+        from cogs.events import christmas_core as _xmas
+        state = _xmas.load_event_state()
+        if _xmas.is_shop_open(now, override=state.get("override_phase")):
+            winter_boxes = _xmas.grant_presents(profile, 2, now=now)
+    except Exception:
+        log.exception("Failed to grant Winter Boxes on /vote claim")
+
     return {
         "granted": True,
         "next_claim": vote_expires_at,
         "coins": coins,
         "surge_until": surge_until,
+        "winter_boxes": winter_boxes,
     }
 
 
@@ -301,11 +311,17 @@ class VoteCog(commands.Cog, name="Vote"):
             )
             return
 
+        winter_line = (
+            f"🎁 **+{int(result['winter_boxes'])} Winter Boxes**\n"
+            if int(result.get("winter_boxes", 0) or 0) > 0
+            else ""
+        )
         embed = discord.Embed(
             title="✅ Vote verified — reward claimed",
             description=(
                 f"🪙 **+{COIN_REWARD:,} Beycoins**\n"
-                "⚡ **+3 hours EXP Surge**\n\n"
+                "⚡ **+3 hours EXP Surge**\n"
+                f"{winter_line}\n"
                 f"Next vote reminder: <t:{result['next_claim']}:R>"
             ),
             color=discord.Color.green(),

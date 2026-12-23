@@ -86,7 +86,7 @@ class MigrationTests(unittest.TestCase):
                         self.assertEqual(avatar_hp_correction['previous_sha256'], expected_hash)
                         expected_hash = avatar_hp_correction['sha256']
                     self.assertEqual(digest({field: value[field] for field in expected['fields']}), expected_hash)
-        for folder, number in (('beys', 175), ('avatars', 59), ('parts/disks', 193), ('parts/drivers', 192)):
+        for folder, number in (('beys', 178), ('avatars', 61), ('parts/disks', 196), ('parts/drivers', 195)):
             self.assertEqual(len(list((ROOT / folder).glob('*.json'))), number)
         for folder in ('beys', 'avatars'):
             self.assertFalse(any(p.is_dir() for p in (ROOT / folder).iterdir()))

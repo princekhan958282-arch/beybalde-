@@ -44,6 +44,7 @@ from . import boss_tiers as btiers
 from . import drakos as dk
 from . import argus as ag
 from . import lionheart as lh
+from . import tala as tl
 from . import gemini
 
 # The player's HP pool in a boss fight. Matches PvP (cogs.core.constants
@@ -52,6 +53,14 @@ from . import gemini
 BASE_PLAYER_HP = 2000
 TURN_SECONDS   = 60
 BOSS_AI_DIFFICULTY = "veteran"  # IQ 2, independent of stat/reward tier.
+
+
+def _boss_ai_difficulty(cfg: dict) -> str:
+    return str(cfg.get("ai_difficulty") or BOSS_AI_DIFFICULTY)
+
+
+def _max_party_for(cfg: dict) -> int:
+    return 1 if cfg.get("solo_only") else MAX_PARTY
 BOSS_SPAWN_CHANCE = 0.05       # Ordinary boss encounter chance per natural spawn cycle.
 NEMESIS_SPAWN_CHANCE = 1 / 10_000_000_000  # Nemesis: 1 in 10 billion per natural spawn cycle.
 BOSS_SPAWN_SECONDS = 300       # Five minutes to challenge a random encounter.
@@ -308,6 +317,26 @@ BOSSES = {
         "boss_only":  True,
         "module":     "nemesis",
     },
+    "tala": {
+        "name":          tl.TALA["name"],
+        "emoji":         tl.TALA["emoji"],
+        "difficulty":    tl.TALA["difficulty"],
+        "ai_difficulty": tl.TALA["ai_difficulty"],
+        "solo_only":     tl.TALA["solo_only"],
+        "avatar_id":     tl.TALA["avatar_id"],
+        "bit_beast_id":  tl.TALA["bit_beast_id"],
+        "persona":       tl.TALA["persona"],
+        "hp":            tl.TALA["hp"],
+        "attack":        tl.TALA["attack"],
+        "defense":       tl.TALA["defense"],
+        "stamina":       tl.TALA["stamina"],
+        "colour":        tl.TALA["colour"],
+        "image_url":     tl.TALA["image_url"],
+        "reward":        tl.TALA["reward"],
+        "blurb":         tl.TALA["blurb"],
+        "boss_only":     True,
+        "module":        "tala",
+    },
 }
 
 MOVE_META = {
@@ -426,7 +455,7 @@ def lobby_card_state(key: str, party: list = None, footer: str = "",
 def _module_for(cfg: dict):
     """Which ability module drives this boss, if any."""
     return {"nemesis": ab, "drakos": dk, "argus": ag,
-            "lionheart": lh}.get(cfg.get("module"))
+            "lionheart": lh, "tala": tl}.get(cfg.get("module"))
 
 
 def _make_state(cfg: dict):
@@ -706,7 +735,7 @@ class BossFight:
 
         boss_move, _vals = ai.choose_move(
             self.boss, self.foe, self.model,
-            difficulty=BOSS_AI_DIFFICULTY)
+            difficulty=_boss_ai_difficulty(self.cfg))
         if not is_round_end:
             boss_move = ai.MOVE_CHARGE if self.boss.can(ai.MOVE_CHARGE) else ai.MOVE_STAMINA
 
@@ -1418,14 +1447,18 @@ class BossLobbyView(discord.ui.View):
         hp  = btiers.scale_hp(scaled_boss_hp(cfg, extra), self.tier)
         atk = btiers.scale_attack(
             boss_stats(cfg)[0] * (1 + BOSS_ATK_PER_JOIN * extra), self.tier)
+        max_party = _max_party_for(cfg)
         e = discord.Embed(
             title=f"{cfg['emoji']}  {cfg['name']}",
-            description=(f"**{self.host.display_name}** is challenging this boss.\n"
-                         f"Press **⚔️ Join** to fight alongside them."),
+            description=(
+                f"**{self.host.display_name}** is challenging this boss.\n"
+                + ("**1v1 ONLY** — only the host may battle this boss."
+                   if max_party == 1 else "Press **⚔️ Join** to fight alongside them.")
+            ),
             color=cfg["colour"],
         )
         e.add_field(
-            name=f"Party ({len(self.party)}/{MAX_PARTY})",
+            name=f"Party ({len(self.party)}/{max_party})",
             value="\n".join(f"• {m.display_name}" for m in self.party),
             inline=True,
         )
@@ -1446,7 +1479,7 @@ class BossLobbyView(discord.ui.View):
         e.add_field(
             name="Difficulty",
             value=(btiers.summary_line(self.tier, self.key)
-                   + "\n" + ai.iq_label(BOSS_AI_DIFFICULTY)
+                   + "\n" + ai.iq_label(_boss_ai_difficulty(cfg))
                    + ("\n*Free — this is the standard fight.*" if not price
                       else f"\n*Each player pays 🪙 {price:,} to enter.*")),
             inline=False,
@@ -1461,9 +1494,16 @@ class BossLobbyView(discord.ui.View):
         if any(m.id == interaction.user.id for m in self.party):
             return await interaction.response.send_message("You're already in.",
                                                            ephemeral=True)
-        if len(self.party) >= MAX_PARTY:
+        cfg = BOSSES[self.key]
+        max_party = _max_party_for(cfg)
+        if max_party == 1:
             return await interaction.response.send_message(
-                f"Party is full ({MAX_PARTY}).", ephemeral=True)
+                f"❌ **{cfg['name']}** is a **1v1 only** boss battle.",
+                ephemeral=True,
+            )
+        if len(self.party) >= max_party:
+            return await interaction.response.send_message(
+                f"Party is full ({max_party}).", ephemeral=True)
         if interaction.user.id in self.cog._active:
             return await interaction.response.send_message(
                 "You're already in a boss fight.", ephemeral=True)
@@ -1886,6 +1926,26 @@ class BossCog(commands.Cog, name="Boss"):
                     cleared.append(fight.key)
                 profile["bosses_cleared"] = cleared
                 drop_name, queued = originals.grant_original(profile, fight.key) if prof else (None, False)
+                w_boxes = int(reward.get("winter_boxes") or 0)
+                w_coupons = int(reward.get("winter_coupons") or 0)
+                w_title = reward.get("title")
+                if w_boxes > 0 or w_coupons > 0:
+                    try:
+                        from cogs.events import christmas_core as _xmas
+                        if w_boxes > 0:
+                            _xmas.grant_presents(profile, w_boxes)
+                        if w_coupons > 0:
+                            _xmas.grant_winter_coupons(profile, w_coupons)
+                    except Exception:
+                        log.exception("boss winter reward failed for %s", member.id)
+                if w_title:
+                    titles = list(profile.get("titles") or [])
+                    if w_title not in titles:
+                        titles.append(w_title)
+                    profile["titles"] = titles
+                    if not profile.get("equipped_title") and not profile.get("title"):
+                        profile["equipped_title"] = w_title
+                        profile["title"] = w_title
                 bey_gain = None
                 blade = profile.get("active_beyblade")
                 if blade and not profile.get("active_copy"):
@@ -1929,6 +1989,20 @@ class BossCog(commands.Cog, name="Boss"):
         )
         e.add_field(name="🪙 Beycoins", value=f"+{coins:,}", inline=True)
         e.add_field(name="🎰 Casino", value=f"+{casino:,}", inline=True)
+        w_boxes = int(reward.get("winter_boxes") or 0)
+        w_coupons = int(reward.get("winter_coupons") or 0)
+        w_title = reward.get("title")
+        if w_boxes > 0 or w_coupons > 0 or w_title:
+            parts = []
+            if w_boxes > 0:
+                parts.append(f"🎁 **+{w_boxes}× Winter Box**")
+            if w_coupons > 0:
+                parts.append(f"🎟️ **+{w_coupons}× Winter Coupon**")
+            if w_title:
+                parts.append(f"🏅 **Title: {w_title}**")
+            e.add_field(name="❄️ Winter Rewards", value=" • ".join(parts), inline=False)
+        if cfg.get("image_url"):
+            e.set_thumbnail(url=cfg["image_url"])
         # Report what was actually GRANTED, not the constant — an EXP Surge
         # multiplies inside grant_xp/award, so printing the constant would say
         # "+400" while ten times that landed.

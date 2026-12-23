@@ -1,0 +1,81 @@
+{
+  "id": "wolborg_silver",
+  "name": "Wolborg (ウルボーグ)",
+  "aliases": [
+    "wolborg_silver",
+    "Wolborg",
+    "wolborg",
+    "Wolborg (Custom Silver Ver.)",
+    "Wolborg Silver"
+  ],
+  "rarity": "Legendary",
+  "type": "Stamina",
+  "spin_direction": "Right",
+  "burst_height": "Low",
+  "generation": "Original",
+  "can_spawn": false,
+  "spawn_enabled": false,
+  "event_exclusive": true,
+  "limited": true,
+  "booster_exclusive": false,
+  "tournament_exclusive": false,
+  "image_url": "https://cdn.discordapp.com/attachments/1510856884943454208/1585383064396107938/41971.png?ex=6b2d7689&is=6b2c2509&hm=70e94a097141028b50ac6d2c5d0322b37109ba62972442487090d8f8a9297699&",
+  "description": "Custom Silver Ver. (Strong Build v2). A Right-Spin Stamina/Counter Beyblade forged with the Zero-Point Wing Engine and Permafrost Fang, culminating in Novae Rog: Absolute Zero Tempest.",
+  "stats": {
+    "hp": 85,
+    "attack": 68,
+    "defense": 82,
+    "stamina": 118,
+    "special": 77
+  },
+  "main_frame": {
+    "hp": 38,
+    "attack": 30,
+    "defense": 37,
+    "stamina": 53
+  },
+  "default_parts": {
+    "disk": "wolborg_silver_default_disk",
+    "driver": "wolborg_silver_default_driver"
+  },
+  "_registry_order": 176,
+  "component_migration": {
+    "strategy": "authorized_45_27_5_27_5",
+    "rounding": "largest_remainder_frame_disk_driver_tiebreak",
+    "version": 2
+  },
+  "special_cost": 75,
+  "special_move": {
+    "name": "Novae Rog: Absolute Zero Tempest",
+    "description": "Base: 4 hits x 40 base dmg (Hit 4 ignores 40% DEF), siphon 18% enemy STA, recover +10 STA, apply Chilled (2t: -20% ATK, +0.5 clash drain). Awakened (4/4 stacks): +5th finisher hit (72 base dmg, forced crit, ignores 60% DEF, 20% self-recoil / 14% effective), siphon 28% enemy STA, Chilled (-25% ATK), and Frozen Lock (1t: no healing, +25% recoil taken).",
+    "hits": 4,
+    "damage_per_hit": 40,
+    "total_damage": 160,
+    "energy_cost": 75,
+    "flavour_texts": [
+      "❄️🐺 **Novae Rog: Absolute Zero Tempest** — a howling silver blizzard erupts from the stadium!",
+      "🥶 **Absolute Zero** — crystalline fangs shred spin and lock the opponent in permafrost!"
+    ]
+  },
+  "wolborg_kit": "silver_v2",
+  "ability": {
+    "name": "Zero-Point Wing Engine",
+    "trigger": "passive",
+    "description": "Reduce incoming Attack damage by 25% and self-recoil by 30%. Against Left-Spin opponents, steal +0.5 STA/turn during clash resolution (only if both have STA > 0). Below 40% STA, Freezing Orbit grants +20% damage and -0.6 clash STA drain taken.",
+    "rules": []
+  },
+  "abilities": [
+    {
+      "name": "Zero-Point Wing Engine",
+      "trigger": "passive",
+      "description": "Reduce incoming Attack damage by 25% and self-recoil by 30%. Against Left-Spin opponents, steal +0.5 STA/turn during clash resolution (only if both have STA > 0). Below 40% STA, Freezing Orbit grants +20% damage and -0.6 clash STA drain taken.",
+      "rules": []
+    },
+    {
+      "name": "Permafrost Fang",
+      "trigger": "on_defend_deflect_or_clash_hit",
+      "description": "Gain +1 Permafrost stack (max 4) on block, deflect, or clash hit while STA > 0 (+10 DEF, +8 ATK, +0.4 enemy clash drain per stack). True Frost Reflect deals 18% of raw incoming dmg as True Damage (ignores DEF, immediate KO check). At 4 stacks in base state: Awaken via button OR consume all 4 on normal attack for Sub-Zero Counter (140% dmg, forced crit, Chilled 2t -20% ATK).",
+      "rules": []
+    }
+  ]
+}

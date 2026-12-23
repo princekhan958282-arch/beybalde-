@@ -1,0 +1,119 @@
+{
+  "id": "BB175",
+  "name": "Beat Tyranno",
+  "aliases": [
+    "beat_tyranno",
+    "TyrannoBeat",
+    "Tyranno Beat",
+    "Beat Tyranno (Winter Limited)"
+  ],
+  "rarity": "Limited",
+  "type": "Attack",
+  "spin_direction": "Right",
+  "burst_height": "Low",
+  "generation": "X",
+  "can_spawn": false,
+  "spawn_enabled": false,
+  "event_exclusive": true,
+  "winter_exclusive": true,
+  "limited": true,
+  "booster_exclusive": false,
+  "tournament_exclusive": false,
+  "complexity": 3,
+  "image_url": "https://cdn.discordapp.com/attachments/1510856884943454208/1585383071002132741/T._Rex_1-80GB.webp?ex=6b2d768b&is=6b2c250b&hm=3fc5c094c33e7f46ba2b13a798f3a3f997eefc74d1de601504b5ae85ef291ecb&",
+  "description": "Winter Limited Attack-type Right-Spin Beyblade. A glass-cannon juggernaut that trades stamina and recoil for massive Apex Stack strikes and Extinction Crash: Tyrant Quake.",
+  "stats": {
+    "hp": 150,
+    "attack": 180,
+    "defense": 115,
+    "stamina": 50,
+    "special": 180
+  },
+  "main_frame": {
+    "hp": 68,
+    "attack": 81,
+    "defense": 52,
+    "stamina": 22
+  },
+  "default_parts": {
+    "disk": "BB175_default_disk",
+    "driver": "BB175_default_driver"
+  },
+  "_registry_order": 178,
+  "component_migration": {
+    "strategy": "authorized_45_27_5_27_5",
+    "rounding": "largest_remainder_frame_disk_driver_tiebreak",
+    "version": 2
+  },
+  "base_stats_v1": {
+    "attack": 180,
+    "stamina": 50,
+    "defense": 115,
+    "hp": 150,
+    "total": 495
+  },
+  "special_move": {
+    "name": "Extinction Crash: Tyrant Quake",
+    "description": "Slams its heavy steel frame into a reckless 2-hit crush for 1,140 total damage (the second hit ignores 40% DEF and consumes up to 3 Apex Stacks for +70 bonus damage each), inflicts Stagger for 1 turn (-20% enemy ATK), takes 120 self-recoil damage, and burns 12% of its own remaining stamina.",
+    "hits": 2,
+    "damage_per_hit": 90,
+    "total_damage": 180,
+    "energy_cost": 100,
+    "flavour_texts": [
+      "🦖💥 **Extinction Crash: Tyrant Quake** — its heavy steel frame hammers the stadium floor!",
+      "🌋 **Tyrant Quake** — a brutal two-hit shockwave cracks armor and staggers the opponent!"
+    ]
+  },
+  "winter_skills": [
+    {
+      "name": "Amber Jaw Crunch",
+      "energy_cost": 25,
+      "description": "Lunges with its jagged scale-plated rim to deal 320 damage, boost ATK by +15% for 2 turns, and grant +1 Apex Stack (max 3), while burning 4% of its own remaining stamina.",
+      "damage": 320,
+      "atk_buff_pct": 0.15,
+      "atk_buff_turns": 2,
+      "apex_stack_gain": 1,
+      "apex_stack_max": 3,
+      "self_stamina_burn_pct": 0.04
+    },
+    {
+      "name": "Tectonic Scale Slam",
+      "energy_cost": 50,
+      "description": "Drives its three rocky ridge prongs downward for 580 damage (ignores 25% DEF and deals +60 bonus damage per Apex Stack), inflicts Armor Crack for 2 turns (-15% enemy DEF), and burns 7% of its own remaining stamina.",
+      "damage": 580,
+      "def_ignore": 0.25,
+      "apex_bonus_per_stack": 60,
+      "armor_crack_turns": 2,
+      "armor_crack_def_mod": -0.15,
+      "self_stamina_burn_pct": 0.07
+    },
+    {
+      "name": "Extinction Crash: Tyrant Quake",
+      "energy_cost": 100,
+      "description": "Slams its heavy steel frame into a reckless 2-hit crush for 1,140 total damage (the second hit ignores 40% DEF and consumes up to 3 Apex Stacks for +70 bonus damage each), inflicts Stagger for 1 turn (-20% enemy ATK), takes 120 self-recoil damage, and burns 12% of its own remaining stamina.",
+      "hits": 2,
+      "total_damage": 1140,
+      "second_hit_def_ignore": 0.4,
+      "apex_consume_max": 3,
+      "apex_bonus_per_stack": 70,
+      "stagger_turns": 1,
+      "stagger_atk_mod": -0.2,
+      "self_recoil": 120,
+      "self_stamina_burn_pct": 0.12
+    }
+  ],
+  "ability": {
+    "name": "Amber Jaw Crunch",
+    "trigger": "on_attack_hit",
+    "description": "Builds Apex Stacks (max 3) by burning stamina for crushing armor-cracking strikes and Extinction Crash: Tyrant Quake.",
+    "rules": []
+  },
+  "abilities": [
+    {
+      "name": "Amber Jaw Crunch",
+      "trigger": "on_attack_hit",
+      "description": "Builds Apex Stacks (max 3) by burning stamina for crushing armor-cracking strikes and Extinction Crash: Tyrant Quake.",
+      "rules": []
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "id": "BB175_default_driver",
+  "name": "Beat Tyranno Driver",
+  "category": "driver",
+  "type": "driver",
+  "stats": {
+    "hp": 41,
+    "attack": 49,
+    "defense": 31,
+    "stamina": 14
+  },
+  "compatibility": {},
+  "source": "beyblade_default",
+  "shop_available": false,
+  "tradable": false,
+  "bey_id": "BB175",
+  "_registry_order": 1178
+}

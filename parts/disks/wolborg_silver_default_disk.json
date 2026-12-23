@@ -1,0 +1,18 @@
+{
+  "id": "wolborg_silver_default_disk",
+  "name": "Wolborg Silver Disk",
+  "category": "disk",
+  "type": "disk",
+  "stats": {
+    "hp": 24,
+    "attack": 19,
+    "defense": 23,
+    "stamina": 33
+  },
+  "compatibility": {},
+  "source": "beyblade_default",
+  "shop_available": false,
+  "tradable": false,
+  "bey_id": "wolborg_silver",
+  "_registry_order": 1176
+}
