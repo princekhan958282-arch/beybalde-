@@ -1147,6 +1147,8 @@ DIFFICULTY = {
                  "mix": 0.20, "read": 0.85},
     "nightmare":{"iq": 5, "depth": 2, "model": True,  "blunder": 0.00,
                  "mix": 0.15, "read": 1.00},
+    "grandmaster":{"iq": 6, "depth": 3, "model": True, "blunder": 0.00,
+                   "mix": 0.08, "read": 1.00},
 }
 
 IQ_LABELS = {
@@ -1155,11 +1157,12 @@ IQ_LABELS = {
     3: "Sharp",
     4: "Calculating",
     5: "Merciless",
+    6: "Grandmaster",
 }
 
 
 def iq_for(difficulty: Optional[str]) -> int:
-    """The boss's IQ on this rung, 1-5. Unknown rungs read as mid."""
+    """The boss's IQ on this rung, 1-6. Unknown rungs read as mid."""
     cfg = DIFFICULTY.get(difficulty or "")
     return int(cfg["iq"]) if cfg else 3
 

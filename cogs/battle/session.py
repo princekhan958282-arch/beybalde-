@@ -166,6 +166,9 @@ class _InChannelControlPanel(discord.ui.View):
             self.btn_corruption.label = "🌑 Corruption Boost"
         else:
             self.btn_corruption.label = "⚡ Storm Spriggan CS"
+        from . import wolborg
+        if wolborg.awaken_button_owner(session) is None:
+            self.remove_item(self.btn_wolborg_awaken)
 
     @discord.ui.button(label="Blader Skill", emoji="👤", style=discord.ButtonStyle.primary, row=1)
     async def btn_blader_skill(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
@@ -332,6 +335,53 @@ class _InChannelControlPanel(discord.ui.View):
                     await self.session.panel_msg.edit(embed=p_embed, attachments=[card], view=refreshed)
                 elif self.session.panel_msg is not None:
                     await self.session.panel_msg.edit(embed=self.session._status_embed(), view=refreshed)
+            except Exception:
+                pass
+
+    @discord.ui.button(
+        label="Awaken: Absolute Zero (4/4)",
+        emoji="❄️",
+        style=discord.ButtonStyle.blurple,
+        custom_id="wolborg_awaken_absolute_zero",
+        row=2,
+    )
+    async def btn_wolborg_awaken(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        from . import wolborg
+        uid = str(interaction.user.id)
+        if not self.session.is_player(interaction.user) or not wolborg.owned(self.session, uid):
+            await interaction.response.send_message(
+                "❌ Only the active **Wolborg** owner can use **Awaken: Absolute Zero**.",
+                ephemeral=True,
+            )
+            return
+        if self.session.finished or self.session._current_view is not self:
+            await interaction.response.send_message(
+                "This battle panel is no longer active.",
+                ephemeral=True,
+            )
+            return
+        async with self.session._resolve_lock:
+            if self.session.finished or self.session._current_view is not self:
+                await interaction.response.send_message(
+                    "This battle panel is no longer active.",
+                    ephemeral=True,
+                )
+                return
+            if not wolborg.can_awaken(self.session, uid):
+                await interaction.response.send_message(
+                    "❌ Cannot awaken right now (already awakened, knocked out, 0 STA, or stacks < 4).",
+                    ephemeral=True,
+                )
+                return
+            ok, msg = wolborg.awaken(self.session, uid)
+            if not ok:
+                await interaction.response.send_message(msg, ephemeral=True)
+                return
+            button.disabled = True
+            await interaction.response.send_message(msg, ephemeral=False)
+            try:
+                if self.session.panel_msg is not None:
+                    await self.session.panel_msg.edit(view=self)
             except Exception:
                 pass
 
@@ -1661,6 +1711,7 @@ class BattleSession:
         self.defer_landed_hit_effects = False
         dmg_p1 = am.committed_damage[k1]
         dmg_p2 = am.committed_damage[k2]
+        from . import wolborg
         for key, move in ((k1, m1), (k2, m2)):
             if move == MOVE_STAMINA and self.hp[key] > 0 and not self.stability_manager.check_ring_out(key):
                 other_key = k2 if key == k1 else k1
@@ -1670,7 +1721,7 @@ class BattleSession:
                     key, self.hp, self.type_mods.get(key),
                     attacked=was_attacked,
                     max_hp=self.max_hp_per_player[key], gimmicks=self.type_gimmicks,
-                    no_hp_heal=requiem.active(self, key, 'whip')))
+                    no_hp_heal=requiem.active(self, key, 'whip') or wolborg.is_frozen_locked(self, key)))
                 _, recovery, _ = self.type_gimmicks.recovery(key, sm._sta_stat(key))
                 round_log.extend(
                     self.stability_manager.apply_stamina_recovery(
@@ -1688,6 +1739,9 @@ class BattleSession:
         self.original_generation.end_round(round_log)
         self.ability.draciel.end({k1: m1, k2: m2}, round_log)
         self.ability.dranzer.end({k1: m1, k2: m2}, round_log)
+        wolborg.apply_left_spin_steal(self, k1, k2, round_log)
+        wolborg.apply_clash_stamina_modifiers(self, k1, k2, round_log)
+        wolborg.end_round(self, round_log)
 
         # ── Intermediate ring-out check (ability-driven stability drops) ──────
         # apply_pair_results may trigger on_win / on_special abilities that drain

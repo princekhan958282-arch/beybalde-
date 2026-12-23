@@ -34,6 +34,26 @@ EVENT_GRACE_END_TS = int(datetime(2026, 12, 30, 23, 59, 59, tzinfo=IST).timestam
 
 # ── Balance & Anti-Abuse Knobs ────────────────────────────────────────────────
 DAILY_GRIND_CAP = 350
+DAILY_SPAWN_CAP = 200
+TALA_BOSS_SPAWN_EVERY = 102
+WINTER_BOX_PITY_MAX = 100
+WINTER_DUP_SNOWFLAKES = 150
+WINTER_COUPON_ITEM_COST = 1
+
+# Tala Set (5 items eligible for the 100-open pity guarantee)
+TALA_SET_ITEMS: tuple[dict[str, str], ...] = (
+    {"id": "wolborg_silver", "kind": "bey", "name": "Wolborg (ウルボーグ)", "emoji": "🐺"},
+    {"id": "avatar_bb_wolborg", "kind": "avatar", "name": "Wolborg (Bit Beast)", "emoji": "❄️"},
+    {"id": "avatar_og_tala", "kind": "avatar", "name": "Tala (Blader Avatar)", "emoji": "🧑‍✈️"},
+    {"id": EVENT_THEME_PROFILE, "kind": "profile_theme", "name": "Winter Stadium Profile Theme", "emoji": "🪪"},
+    {"id": EVENT_THEME_INFO, "kind": "info_theme", "name": "Winter Stadium ;info Card", "emoji": "🌀"},
+)
+
+WINTER_LIMITED_BEYS: tuple[dict[str, str], ...] = (
+    {"id": "BB174", "name": "Soar Phoenix", "emoji": "🔥"},
+    {"id": "BB175", "name": "Beat Tyranno", "emoji": "🦖"},
+)
+
 REWARD_BATTLE_PLAY = 15
 REWARD_BATTLE_WIN_BONUS = 25   # winner gets 15 + 25 = 40 total
 REWARD_SPAWN_CATCH = 20
@@ -152,14 +172,14 @@ SHOP_ITEMS: dict[str, dict[str, Any]] = {
         "description": "Exclusive ;info Card for ALL Beys (Advent Day 5 fallback).",
     },
     "present": {
-        "name": "Mystery Present Box",
+        "name": "Winter Box",
         "emoji": "🎁",
-        "cost": 120,
+        "cost": 80,
         "daily_limit": None,
         "permanent": False,
         "kind": "present",
         "value": 1,
-        "description": "Open with `;xmas open` for coins, Snowflakes, EXP Surge, or packs.",
+        "description": "Open with `;xmas open` for Tala Set (100-open pity), Winter Beys, packs, or Snowflakes.",
     },
     "xp_surge": {
         "name": "EXP Surge (60 min)",
@@ -223,6 +243,8 @@ SHOP_ALIASES: dict[str, str] = {
     "info_card": "info_theme",
     "winter_info": "info_theme",
     "box": "present",
+    "winter_box": "present",
+    "winterbox": "present",
     "giftbox": "present",
     "presents": "present",
     "surge": "xp_surge",
@@ -305,7 +327,15 @@ def get_guild_state(data: dict, guild_id: int | str) -> dict:
     gs.setdefault("last_boss_spawn_ts", 0.0)
     gs.setdefault("last_channel_id", None)
     gs.setdefault("boss", None)
+    gs.setdefault("spawn_counter", 0)
     return gs
+
+
+def register_guild_spawn(guild_state: dict) -> tuple[int, bool]:
+    """Increment per-server spawn counter; return (count, should_spawn_tala)."""
+    count = max(0, _as_int(guild_state.get("spawn_counter"))) + 1
+    guild_state["spawn_counter"] = count
+    return count, (count % TALA_BOSS_SPAWN_EVERY == 0)
 
 
 # ── Time & Phase Helpers ──────────────────────────────────────────────────────
@@ -378,8 +408,13 @@ def ensure_event_profile(profile: dict, now: float | None = None) -> dict:
     if ev.get("daily_date") != today:
         ev["daily_date"] = today
         ev["daily_earned"] = 0
+        ev["daily_spawn_earned"] = 0
     else:
         ev["daily_earned"] = max(0, _as_int(ev.get("daily_earned")))
+        ev["daily_spawn_earned"] = max(0, _as_int(ev.get("daily_spawn_earned")))
+
+    ev["winter_box_pity"] = max(0, min(WINTER_BOX_PITY_MAX, _as_int(ev.get("winter_box_pity"))))
+    ev["winter_coupons"] = max(0, _as_int(ev.get("winter_coupons")))
 
     if ev.get("gifts_sent_date") != today:
         ev["gifts_sent_date"] = today
@@ -419,12 +454,44 @@ def grant_snowflakes(
     return amt
 
 
+def grant_spawn_snowflakes(
+    profile: dict,
+    amount: int,
+    *,
+    now: float | None = None,
+) -> int:
+    """Credit spawn-catch Snowflakes capped at DAILY_SPAWN_CAP (200) and DAILY_GRIND_CAP (350)."""
+    amt = max(0, _as_int(amount))
+    if amt <= 0:
+        return 0
+    ev = ensure_event_profile(profile, now)
+    spawn_rem = max(0, DAILY_SPAWN_CAP - ev["daily_spawn_earned"])
+    total_rem = max(0, DAILY_GRIND_CAP - ev["daily_earned"])
+    grant = min(amt, spawn_rem, total_rem)
+    if grant <= 0:
+        return 0
+    ev["daily_spawn_earned"] += grant
+    ev["daily_earned"] += grant
+    ev["snowflakes"] += grant
+    ev["total_earned"] += grant
+    return grant
+
+
 def grant_presents(profile: dict, amount: int, *, now: float | None = None) -> int:
     amt = max(0, _as_int(amount))
     if amt <= 0:
         return 0
     ev = ensure_event_profile(profile, now)
     ev["presents"] += amt
+    return amt
+
+
+def grant_winter_coupons(profile: dict, amount: int = 1, *, now: float | None = None) -> int:
+    amt = max(0, _as_int(amount))
+    if amt <= 0:
+        return 0
+    ev = ensure_event_profile(profile, now)
+    ev["winter_coupons"] = max(0, _as_int(ev.get("winter_coupons"))) + amt
     return amt
 
 
@@ -490,6 +557,75 @@ def claim_advent(profile: dict, *, now: float | None = None, override: str | Non
     }
 
 
+def _owns_tala_item(profile: dict, item: dict[str, str]) -> bool:
+    kind = item["kind"]
+    iid = item["id"]
+    if kind == "bey":
+        inv = profile.get("inventory") or []
+        return any(str(x).strip().lower() in (iid.lower(), item["name"].lower(), "wolborg") for x in inv)
+    if kind == "avatar":
+        owned = set(str(x).strip().lower() for x in (profile.get("owned_avatars") or profile.get("avatars") or []))
+        pending = set(
+            str(r.get("avatar_id") or "").strip().lower()
+            for r in (profile.get("avatar_rewards") or [])
+            if isinstance(r, dict)
+        )
+        return iid.lower() in (owned | pending)
+    if kind == "profile_theme":
+        from utils.profile_cosmetics import owned_themes
+        return iid in owned_themes(profile)
+    if kind == "info_theme":
+        from utils.info_card_cosmetics import owned_info_themes
+        return iid in owned_info_themes(profile)
+    return False
+
+
+def _grant_tala_item(profile: dict, item: dict[str, str]) -> tuple[bool, bool]:
+    """Grant a Tala Set item. Returns (granted, queued_avatar)."""
+    kind = item["kind"]
+    iid = item["id"]
+    if _owns_tala_item(profile, item):
+        return False, False
+    if kind == "bey":
+        inv = profile.setdefault("inventory", [])
+        inv.append(item["name"])
+        if profile.get("active_beyblade") is None:
+            profile["active_beyblade"] = item["name"]
+        return True, False
+    if kind == "avatar":
+        # Queue via avatar_rewards so existing avatar claim flow handles it,
+        # and keep owned_avatars compatible if a caller checks directly.
+        owned = profile.setdefault("owned_avatars", [])
+        if iid not in owned:
+            owned.append(iid)
+        return True, True
+    if kind == "profile_theme":
+        from utils.profile_cosmetics import grant_profile_theme
+        return grant_profile_theme(profile, iid, equip=False), False
+    if kind == "info_theme":
+        from utils.info_card_cosmetics import grant_info_card_theme
+        return grant_info_card_theme(profile, iid, equip=False), False
+    return False, False
+
+
+def _owns_winter_bey(profile: dict, bey: dict[str, str]) -> bool:
+    inv = profile.get("inventory") or []
+    return any(str(x).strip().lower() in (bey["id"].lower(), bey["name"].lower()) for x in inv)
+
+
+def winter_box_rates_text(pity: int = 0) -> str:
+    return (
+        f"• **1%** — Tala Set Piece (Wolborg Bey / Wolborg Bit Beast / Tala Avatar / Winter Profile / Winter `;info`)\n"
+        f"• **3%** — Winter Limited Bey (**Soar Phoenix** / **Beat Tyranno**)\n"
+        f"• **10%** — Avatar Pack (Common/Rare) or Booster Pack\n"
+        f"• **26%** — EXP Surge (15m–30m)\n"
+        f"• **30%** — Snowflakes (35–90 ❄️)\n"
+        f"• **30%** — Beycoins (2,000–6,000 🪙)\n"
+        f"• **Pity:** Guaranteed **1 random unowned Tala Set piece** at **{WINTER_BOX_PITY_MAX}** opens "
+        f"(currently **{pity}/{WINTER_BOX_PITY_MAX}**). Duplicates pay **+{WINTER_DUP_SNOWFLAKES} ❄️**."
+    )
+
+
 def open_presents(
     profile: dict,
     count: int = 1,
@@ -497,16 +633,16 @@ def open_presents(
     rng: random.Random | None = None,
     now: float | None = None,
 ) -> dict:
-    """Open 1–10 Mystery Present Boxes and apply bounded non-casino rewards."""
+    """Open 1–10 Winter Boxes with 100-open Tala Set pity guarantee."""
     r = rng or random
     n = _as_int(count)
     if n < 1 or n > 10:
-        raise EventError("You can open between **1 and 10** Mystery Present Boxes at a time.")
+        raise EventError("You can open between **1 and 10** Winter Boxes at a time.")
 
     ev = ensure_event_profile(profile, now)
     if ev["presents"] < n:
         raise EventError(
-            f"You only have **{ev['presents']}** 🎁 Mystery Present Box(es) (need **{n}**)."
+            f"You only have **{ev['presents']}** 🎁 Winter Box(es) (need **{n}**)."
         )
 
     ev["presents"] -= n
@@ -517,35 +653,62 @@ def open_presents(
     avatar_packs: list[str] = []
     booster_packs = 0
     jackpots = 0
+    tala_pulls: list[dict[str, str]] = []
+    winter_bey_pulls: list[dict[str, str]] = []
     lines: list[str] = []
 
     for _ in range(n):
+        ev["winter_box_pity"] = _as_int(ev.get("winter_box_pity")) + 1
+        pity_hit = ev["winter_box_pity"] >= WINTER_BOX_PITY_MAX
         roll = r.random()
-        if roll < 0.32:
-            c = r.randint(2_000, 6_000)
-            total_coins += c
-            lines.append(f"🪙 **+{c:,}** Beycoins")
-        elif roll < 0.56:
-            sf = r.randint(35, 90)
-            total_sf += sf
-            lines.append(f"❄️ **+{sf}** Snowflakes")
-        elif roll < 0.74:
+
+        if pity_hit or roll < 0.01:
+            ev["winter_box_pity"] = 0
+            unowned = [it for it in TALA_SET_ITEMS if not _owns_tala_item(profile, it)]
+            if unowned:
+                picked = r.choice(unowned)
+                _grant_tala_item(profile, picked)
+                tala_pulls.append(picked)
+                tag = "🌟 **PITY GUARANTEE (100/100)!**" if pity_hit else "🌟 **TALA SET DROP!**"
+                lines.append(f"{tag} {picked['emoji']} **{picked['name']}**")
+            else:
+                total_sf += WINTER_DUP_SNOWFLAKES
+                lines.append(
+                    f"🌟 **Tala Set Complete!** Duplicate converted to **+{WINTER_DUP_SNOWFLAKES} ❄️**"
+                )
+        elif roll < 0.04:
+            picked_bey = r.choice(WINTER_LIMITED_BEYS)
+            if _owns_winter_bey(profile, picked_bey):
+                total_sf += WINTER_DUP_SNOWFLAKES
+                lines.append(
+                    f"{picked_bey['emoji']} **{picked_bey['name']}** (duplicate) → **+{WINTER_DUP_SNOWFLAKES} ❄️**"
+                )
+            else:
+                profile.setdefault("inventory", []).append(picked_bey["name"])
+                if profile.get("active_beyblade") is None:
+                    profile["active_beyblade"] = picked_bey["name"]
+                winter_bey_pulls.append(picked_bey)
+                lines.append(f"{picked_bey['emoji']} **WINTER LIMITED!** **{picked_bey['name']}**")
+        elif roll < 0.14:
+            if r.random() < 0.5:
+                tier = r.choice(("common", "rare"))
+                avatar_packs.append(tier)
+                lines.append(f"🖼️ **1× {tier.title()} Avatar Pack**")
+            else:
+                booster_packs += 1
+                lines.append("📦 **1× Booster Pack**")
+        elif roll < 0.40:
             mins = r.choice((15, 30))
             total_surge_mins += mins
             lines.append(f"⚡ **+{mins}m** EXP Surge")
-        elif roll < 0.86:
-            tier = r.choice(("common", "rare"))
-            avatar_packs.append(tier)
-            lines.append(f"🖼️ **1× {tier.title()} Avatar Pack**")
-        elif roll < 0.95:
-            booster_packs += 1
-            lines.append("📦 **1× Booster Pack**")
+        elif roll < 0.70:
+            sf = r.randint(35, 90)
+            total_sf += sf
+            lines.append(f"❄️ **+{sf}** Snowflakes")
         else:
-            jackpots += 1
-            total_coins += 15_000
-            total_sf += 120
-            total_surge_mins += 60
-            lines.append("🌟 **JACKPOT!** +15,000 🪙, +120 ❄️, +60m EXP Surge")
+            c = r.randint(2_000, 6_000)
+            total_coins += c
+            lines.append(f"🪙 **+{c:,}** Beycoins")
 
     if total_coins:
         profile["coins"] = _as_int(profile.get("coins")) + total_coins
@@ -562,8 +725,61 @@ def open_presents(
         "avatar_packs": avatar_packs,
         "booster_packs": booster_packs,
         "jackpots": jackpots,
+        "tala_pulls": tala_pulls,
+        "winter_bey_pulls": winter_bey_pulls,
+        "pity": ev["winter_box_pity"],
+        "pity_max": WINTER_BOX_PITY_MAX,
         "lines": lines,
         "remaining_presents": ev["presents"],
+    }
+
+
+def redeem_winter_coupon(
+    profile: dict,
+    *,
+    rng: random.Random | None = None,
+    now: float | None = None,
+) -> dict:
+    """Spend 1x Winter Coupon for 1 guaranteed unowned Winter item (or 1x Winter Box)."""
+    r = rng or random
+    ev = ensure_event_profile(profile, now)
+    if ev["winter_coupons"] < WINTER_COUPON_ITEM_COST:
+        raise EventError(
+            f"You have **{ev['winter_coupons']}** 🎟️ Winter Coupon(s) (need **{WINTER_COUPON_ITEM_COST}**). "
+            "Defeat **Tala (Wolborg)** to earn one!"
+        )
+    ev["winter_coupons"] -= WINTER_COUPON_ITEM_COST
+
+    unowned_tala = [it for it in TALA_SET_ITEMS if not _owns_tala_item(profile, it)]
+    if unowned_tala:
+        picked = r.choice(unowned_tala)
+        _grant_tala_item(profile, picked)
+        return {
+            "kind": "tala_set",
+            "item": picked,
+            "remaining_coupons": ev["winter_coupons"],
+            "message": f"🎟️ Redeemed **1× Winter Coupon** → {picked['emoji']} **{picked['name']}**!",
+        }
+
+    unowned_beys = [b for b in WINTER_LIMITED_BEYS if not _owns_winter_bey(profile, b)]
+    if unowned_beys:
+        picked_bey = r.choice(unowned_beys)
+        profile.setdefault("inventory", []).append(picked_bey["name"])
+        if profile.get("active_beyblade") is None:
+            profile["active_beyblade"] = picked_bey["name"]
+        return {
+            "kind": "winter_bey",
+            "item": picked_bey,
+            "remaining_coupons": ev["winter_coupons"],
+            "message": f"🎟️ Redeemed **1× Winter Coupon** → {picked_bey['emoji']} **{picked_bey['name']}**!",
+        }
+
+    grant_presents(profile, 1, now=now)
+    return {
+        "kind": "winter_box",
+        "item": {"id": "present", "name": "Winter Box", "emoji": "🎁"},
+        "remaining_coupons": ev["winter_coupons"],
+        "message": "🎟️ You own all Winter exclusives! Redeemed **1× Winter Coupon** → **1× Winter Box**!",
     }
 
 

@@ -438,7 +438,7 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
             got_box = random.random() < C.SPAWN_CATCH_PRESENT_CHANCE
 
             def apply(prof: dict) -> None:
-                C.grant_snowflakes(prof, C.REWARD_SPAWN_CATCH, capped=True)
+                C.grant_spawn_snowflakes(prof, C.REWARD_SPAWN_CATCH)
                 if got_box:
                     C.grant_presents(prof, 1)
 
@@ -455,6 +455,44 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
         except Exception:
             log.debug("christmas stamina listener error", exc_info=True)
 
+    async def _post_tala_boss_challenge(self, channel) -> None:
+        try:
+            from cogs.battle.boss import tala as _tala
+
+            class _TalaChallengeView(discord.ui.View):
+                def __init__(self, bot: commands.Bot):
+                    super().__init__(timeout=300)
+                    self.bot = bot
+
+                @discord.ui.button(
+                    label="Challenge Tala (1v1 · IQ 6)",
+                    emoji="❄️",
+                    style=discord.ButtonStyle.blurple,
+                )
+                async def btn_challenge(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+                    boss_cog = self.bot.get_cog("Bosses") or self.bot.get_cog("BossBattle")
+                    if boss_cog is None or not hasattr(boss_cog, "launch"):
+                        return await interaction.response.send_message(
+                            "⚠️ Boss battle system is unavailable right now.", ephemeral=True
+                        )
+                    await boss_cog.launch(interaction, "tala")
+
+            embed = discord.Embed(
+                title="❄️ TALA (WOLBORG) HAS APPEARED!",
+                description=(
+                    "After **102 Bey spawns**, **Tala** enters the Winter Stadium!\n\n"
+                    "• **Mode:** 1v1 Solo Only\n"
+                    "• **Difficulty:** IQ 6 · Grandmaster\n"
+                    "• **Rewards:** 🎁 **1× Winter Box**, 🎟️ **1× Winter Coupon**, "
+                    "🏅 **Winter Champion** title!"
+                ),
+                color=COLOR_WINTER,
+            )
+            embed.set_image(url=_tala.TALA_IMAGE_URL)
+            await channel.send(embed=embed, view=_TalaChallengeView(self.bot))
+        except Exception:
+            log.exception("Failed to post Tala 102-spawn challenge")
+
     @commands.Cog.listener()
     async def on_beycord_spawn_cycle(self, channel) -> None:
         if not C.is_earning_open(override=self._override()):
@@ -468,6 +506,7 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
             gs = C.get_guild_state(state, guild.id)
             gs["last_channel_id"] = int(channel.id)
 
+            _spawn_count, spawn_tala = C.register_guild_spawn(gs)
             do_drop = (
                 (now - float(gs.get("last_drop_ts") or 0)) >= C.FALLING_PRESENT_COOLDOWN_S
                 and random.random() < C.FALLING_PRESENT_CHANCE
@@ -482,6 +521,8 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
                 gs["last_drop_ts"] = now
             C.save_event_state(state)
 
+            if spawn_tala:
+                await self._post_tala_boss_challenge(channel)
             if do_drop:
                 await self._post_falling_present(channel, guild.id)
             if do_boss:
@@ -616,7 +657,7 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
 
     @xmas.command(name="open", aliases=["unbox"])
     async def xmas_open(self, ctx: commands.Context, count: int = 1) -> None:
-        """Open 1–10 Mystery Present Boxes."""
+        """Open 1–10 Winter Boxes."""
         pack_notes: list[str] = []
 
         def txn(profile: dict):
@@ -637,12 +678,43 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
         body = "\n".join(res["lines"])
         if pack_notes:
             body += "\n\n**Pack Pulls:**\n" + "\n".join(pack_notes)
+        has_rare = bool(res.get("tala_pulls") or res.get("winter_bey_pulls"))
         embed = discord.Embed(
-            title=f"🎁 Opened {res['opened']} Mystery Present Box(es)!",
+            title=f"🎁 Opened {res['opened']} Winter Box(es)!",
             description=body,
-            color=COLOR_GIFT if not res["jackpots"] else COLOR_GOLD,
+            color=COLOR_GOLD if has_rare else COLOR_GIFT,
         )
-        embed.set_footer(text=f"Remaining Present Boxes: {res['remaining_presents']}")
+        embed.set_footer(
+            text=f"Remaining Winter Boxes: {res['remaining_presents']} · Tala Set Pity: {res['pity']}/{res['pity_max']}"
+        )
+        await ctx.send(embed=embed)
+
+    @xmas.command(name="rates", aliases=["rating", "odds"])
+    async def xmas_rates(self, ctx: commands.Context) -> None:
+        """Show Winter Box drop rates and your current Tala Set pity counter."""
+        profile = await get_user(ctx.author.id)
+        ev = C.ensure_event_profile(profile)
+        embed = discord.Embed(
+            title="🎁 Winter Box Drop Rates (Box Rating)",
+            description=C.winter_box_rates_text(pity=ev["winter_box_pity"]),
+            color=COLOR_WINTER,
+        )
+        embed.set_footer(text=f"Winter Boxes: {ev['presents']} · Winter Coupons: {ev['winter_coupons']} · Exchange: 80 ❄️ = 1 Box")
+        await ctx.send(embed=embed)
+
+    @xmas.command(name="coupon", aliases=["redeemcoupon", "coupons"])
+    async def xmas_coupon(self, ctx: commands.Context) -> None:
+        """Redeem 1x Winter Coupon for a guaranteed unowned Winter exclusive."""
+        try:
+            res = await mutate_user(ctx.author.id, C.redeem_winter_coupon)
+        except C.EventError as exc:
+            return await ctx.send(f"🎟️ {exc}")
+        embed = discord.Embed(
+            title="🎟️ Winter Coupon Redeemed!",
+            description=res["message"],
+            color=COLOR_GOLD,
+        )
+        embed.set_footer(text=f"Remaining Winter Coupons: {res['remaining_coupons']}")
         await ctx.send(embed=embed)
 
     @xmas.command(name="shop", aliases=["store"])
