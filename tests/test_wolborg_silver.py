@@ -150,7 +150,7 @@ class TestWolborgSilverV2(unittest.TestCase):
         self.assertEqual(len(avatar["skills"]), 3)
         tala = json.loads((ROOT / "avatars" / "tala.json").read_text(encoding="utf-8"))
         self.assertEqual(tala["id"], "avatar_og_tala")
-        self.assertEqual(tala["rarity"], "Original Generation")
+        self.assertEqual(tala["rarity"], "Exclusive")
         self.assertEqual(tala["base_stats_v1"]["total"], 495)
         self.assertEqual(len(tala["skills"]), 3)
 
