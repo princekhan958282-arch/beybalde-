@@ -99,7 +99,7 @@ class AvatarRosterTests(AvatarConnectionTests):
             self.assertEqual(actor.avatar_rule_stats['attack'],0)
 
     def test_complete_skill_roster(self):
-        self.assertEqual(len(CARDS), 59)
+        self.assertEqual(len(CARDS), 61)
         self.assertEqual(sum(len(a.get('skills', [])) for a in CARDS), 177)
         self.assertEqual(sum(len(a['skills']) for a in CARDS if a.get('active_battle_skills')), 42)
         for card in CARDS:
