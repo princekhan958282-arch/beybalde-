@@ -51,7 +51,7 @@ class RosterRefreshTests(unittest.TestCase):
         saved = {path: path.read_bytes() for path in paths}
         for path in paths:
             path.unlink()
-        self.assertEqual(len(self.registry.load("bey")), 174)
+        self.assertEqual(len(self.registry.load("bey")), 177)
         for path, content in saved.items():
             path.write_bytes(content)
         self.assertIsNone(self.registry.find_bey("Blast Jinnius"))
