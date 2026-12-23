@@ -116,9 +116,10 @@ class Encounters(unittest.IsolatedAsyncioTestCase):
                 fight.key, fight.cfg, fight.tier = key, bb.BOSSES[key], tier
                 with patch.object(ai, 'choose_move', return_value=(ai.MOVE_ATTACK, {})) as choose:
                     fight.step(ai.MOVE_ATTACK)
-                self.assertEqual(ai.iq_for(choose.call_args.kwargs['difficulty']), 2)
-                self.assertEqual(ai.iq_for(fight.card_state()['difficulty']), 2)
-                self.assertIn('IQ 2', dict(bb.lobby_card_state(key, tier=tier)['stats'])['Boss AI'])
+                expected_iq = 6 if key == 'tala' else 2
+                self.assertEqual(ai.iq_for(choose.call_args.kwargs['difficulty']), expected_iq)
+                self.assertEqual(ai.iq_for(fight.card_state()['difficulty']), expected_iq)
+                self.assertIn(f'IQ {expected_iq}', dict(bb.lobby_card_state(key, tier=tier)['stats'])['Boss AI'])
 
     async def test_probability_one_per_guild_and_send_failure_cleanup(self):
         cog = bb.BossCog(SimpleNamespace())

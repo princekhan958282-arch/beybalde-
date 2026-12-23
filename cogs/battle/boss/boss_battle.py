@@ -431,7 +431,7 @@ def lobby_card_state(key: str, party: list = None, footer: str = "",
         ("Attack",    f"{atk:.0f}"),
         ("Defense",   f"{base_def:.0f}"),
         ("Stamina",   f"{base_sta:.0f}"),
-        ("Boss AI",    ai.iq_label(BOSS_AI_DIFFICULTY)),
+        ("Boss AI",    ai.iq_label(_boss_ai_difficulty(cfg))),
         ("Entry",     "free" if not btiers.price_of(tcfg["key"], key)
                       else f"{btiers.price_of(tcfg['key'], key):,} coins each"),
         ("Reward",    (f"{btiers.scale_reward(reward.get('coins', 0), tcfg['key']):,} coins"
@@ -987,7 +987,7 @@ class BossFight:
             # The AI rung this fight is ACTUALLY running at, not the one
             # printed in the boss profile — otherwise a Nightmare card claims
             # to be an elite fight.
-            "difficulty": BOSS_AI_DIFFICULTY,
+            "difficulty": _boss_ai_difficulty(cfg),
             "boss_hp":    self.boss.hp, "boss_max": self.boss.max_hp,
             "boss_gauge": self.boss.gauge, "boss_sp": self.boss.sp,
             "boss_ready": self.boss.gauge >= ai.SPECIAL_GAUGE_MAX,
