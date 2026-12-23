@@ -4,10 +4,10 @@
   "category": "disk",
   "type": "disk",
   "stats": {
-    "hp": 24,
-    "attack": 19,
-    "defense": 23,
-    "stamina": 33
+    "hp": 37,
+    "attack": 33,
+    "defense": 36,
+    "stamina": 46
   },
   "compatibility": {},
   "source": "beyblade_default",

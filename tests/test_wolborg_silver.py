@@ -138,7 +138,8 @@ class TestWolborgSilverV2(unittest.TestCase):
         disk = json.loads((ROOT / "parts" / "disks" / "wolborg_silver_default_disk.json").read_text(encoding="utf-8"))
         driver = json.loads((ROOT / "parts" / "drivers" / "wolborg_silver_default_driver.json").read_text(encoding="utf-8"))
         self.assertEqual(bey["id"], "wolborg_silver")
-        self.assertEqual(sum(bey["stats"].values()), 430)
+        self.assertTrue(bey.get("winter_exclusive"))
+        self.assertEqual(sum(bey["stats"].values()), 680)
         for stat in ("hp", "attack", "defense", "stamina"):
             self.assertEqual(
                 bey["main_frame"][stat] + disk["stats"][stat] + driver["stats"][stat],
@@ -147,10 +148,12 @@ class TestWolborgSilverV2(unittest.TestCase):
         avatar = json.loads((ROOT / "avatars" / "wolborg.json").read_text(encoding="utf-8"))
         self.assertEqual(avatar["id"], "avatar_bb_wolborg")
         self.assertEqual(avatar["rarity"], "Bit Beast")
+        self.assertTrue(avatar.get("winter_exclusive"))
         self.assertEqual(len(avatar["skills"]), 3)
         tala = json.loads((ROOT / "avatars" / "tala.json").read_text(encoding="utf-8"))
         self.assertEqual(tala["id"], "avatar_og_tala")
         self.assertEqual(tala["rarity"], "Exclusive")
+        self.assertTrue(tala.get("winter_exclusive"))
         self.assertEqual(tala["base_stats_v1"]["total"], 495)
         self.assertEqual(len(tala["skills"]), 3)
 
