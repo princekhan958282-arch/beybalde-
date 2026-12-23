@@ -47,6 +47,8 @@ BIT_BEAST_AVATAR_ADDITIONS = {
     'avatar_bb_driger': 'Driger',
     'avatar_bb_dranzer': 'Dranzer',
     'avatar_bb_omega_whisper': 'Omega Whisper',
+    'avatar_bb_wolborg': 'Wolborg',
+    'avatar_og_tala': 'Tala',
 }
 
 def digest(document):
@@ -61,7 +63,7 @@ class MigrationTests(unittest.TestCase):
     def test_every_record_and_every_original_field_is_preserved(self):
         for kind, entries in (('bey', load_beys().values()), ('avatar', load_avatars()['avatars'])):
             baseline = BASELINE['beys' if kind == 'bey' else 'avatars']
-            additions = {**DRANZER_ADDITIONS, **OCTOBER_ADDITIONS, **BURST_ADDITIONS, **FOUR_BURST_ADDITIONS, **BOSS_ORIGINAL_ADDITIONS, 'BB164': 'Blast Jinnius', 'BB_MALPHAS': 'Crimson Malice Malphas', 'BB169': 'Galactic Astral', 'BB170': 'Prime Whisper', 'BB171': 'Eclipse Thunderbird', 'BB172': 'Cerberus', 'BB173': 'Diablo Fusion'} if kind == 'bey' else BIT_BEAST_AVATAR_ADDITIONS
+            additions = {**DRANZER_ADDITIONS, **OCTOBER_ADDITIONS, **BURST_ADDITIONS, **FOUR_BURST_ADDITIONS, **BOSS_ORIGINAL_ADDITIONS, 'BB164': 'Blast Jinnius', 'BB_MALPHAS': 'Crimson Malice Malphas', 'BB169': 'Galactic Astral', 'BB170': 'Prime Whisper', 'BB171': 'Eclipse Thunderbird', 'BB172': 'Cerberus', 'BB173': 'Diablo Fusion', 'wolborg_silver': 'Wolborg (ウルボーグ)', 'BB174': 'Soar Phoenix', 'BB175': 'Beat Tyranno'} if kind == 'bey' else BIT_BEAST_AVATAR_ADDITIONS
             self.assertEqual({v['id'] for v in entries}, set(baseline) | set(additions))
             for value in entries:
                 if value['id'] in additions:
