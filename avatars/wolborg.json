@@ -7,6 +7,8 @@
   "description": "The sacred silver wolf of the blizzard and guardian of the frozen wastes. Commands permafrost barriers, frost counters, and Absolute Zero: Crystal Fang Tempest.",
   "image": "https://cdn.discordapp.com/attachments/1520321120123748432/1585383231530860595/IMG_00c84ebf-df89-4fe7-88f9-5cfee57709bb.jpg?ex=6b2d76b1&is=6b2c2531&hm=ee2981ab7ffe316e5689758be59861b1ee5b63248dfecba56fef60b63a2427c6&",
   "limited": true,
+  "event_exclusive": true,
+  "winter_exclusive": true,
   "available_until": null,
   "draw_chance": null,
   "stats_always_on": true,

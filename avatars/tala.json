@@ -7,6 +7,8 @@
   "description": "Wolborg partner — cold, calculating captain of the Blitzkrieg Boys with sub-zero tactical control.",
   "image": "https://cdn.discordapp.com/attachments/1520321120123748432/1585383219937677452/IMG_7a251722-0641-42a8-ac94-07ea15a29338.jpg?ex=6b2d76ae&is=6b2c252e&hm=457a95961b79126223c6ba58d9b6707ac391180cba702b18dc0aca580c0b43ae&",
   "limited": true,
+  "event_exclusive": true,
+  "winter_exclusive": true,
   "available_until": null,
   "draw_chance": null,
   "stats_always_on": true,
