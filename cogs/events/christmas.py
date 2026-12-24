@@ -208,23 +208,25 @@ class FallingPresentView(discord.ui.View):
         sf = random.randint(C.FALLING_PRESENT_SF_MIN, C.FALLING_PRESENT_SF_MAX)
         got_box = random.random() < C.FALLING_PRESENT_BOX_CHANCE
 
-        def apply(prof: dict) -> None:
-            C.grant_snowflakes(prof, sf, capped=False)
+        def apply(prof: dict) -> int:
+            granted = C.grant_snowflakes(prof, sf, capped=False)
             if got_box:
                 C.grant_presents(prof, 1)
+            return granted
 
-        await mutate_user(interaction.user.id, apply)
+        sf_granted = await mutate_user(interaction.user.id, apply)
 
         bonus_text = " + **1× 🎁 Mystery Present Box**" if got_box else ""
+        cap_note = " *(daily 550 cap reached)*" if sf_granted < sf else ""
         embed = discord.Embed(
             title="🎁 Falling Present Claimed!",
             description=(
                 f"**{interaction.user.mention}** caught the drop and won "
-                f"**+{sf} ❄️ Snowflakes**{bonus_text}!"
+                f"**+{sf_granted} ❄️ Snowflakes**{bonus_text}!{cap_note}"
             ),
             color=COLOR_GOLD,
         )
-        embed.set_footer(text="Winter Stadium 2026 • Bypasses the daily grind cap")
+        embed.set_footer(text="Winter Stadium 2026 • Counts toward the 550/day total cap")
         await interaction.response.edit_message(embed=embed, view=self)
 
     async def on_timeout(self) -> None:
@@ -617,7 +619,7 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
                     f"(leaves <t:{int(boss['expires_at'])}:R>)"
                 )
 
-        cap_bar = C.progress_bar(ev["daily_earned"], C.DAILY_GRIND_CAP, length=10)
+        cap_bar = C.progress_bar(ev["daily_total_earned"], C.DAILY_TOTAL_CAP, length=10)
         embed = discord.Embed(
             title="🎄 Winter Stadium 2026",
             description=_phase_banner(phase),
@@ -634,11 +636,11 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
             inline=True,
         )
         embed.add_field(
-            name="Daily Grind Cap (IST)",
+            name="Daily Cap (IST)",
             value=(
                 f"{cap_bar}\n"
-                f"`{ev['daily_earned']} / {C.DAILY_GRIND_CAP} ❄️`\n"
-                "*Advent, Presents, Boss & Gifts bypass this cap.*"
+                f"`{ev['daily_total_earned']} / {C.DAILY_TOTAL_CAP} ❄️` total\n"
+                f"*Grind `{ev['daily_earned']}/{C.DAILY_GRIND_CAP}` · Spawn `{ev['daily_spawn_earned']}/{C.DAILY_SPAWN_CAP}`*"
             ),
             inline=True,
         )
@@ -892,7 +894,7 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
             if norm == "present":
                 C.grant_presents(profile, amt)
             else:
-                C.grant_snowflakes(profile, amt, capped=False)
+                C.grant_snowflakes(profile, amt, capped=False, respect_total_cap=False)
 
         await mutate_user(member.id, recv_txn)
 
@@ -1002,7 +1004,7 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
             ),
             color=COLOR_GOLD,
         )
-        embed.set_footer(text="All raid rewards bypass the daily Snowflake grind cap!")
+        embed.set_footer(text="Raid rewards bypass the 350 grind sub-cap (counts toward 550/day total cap).")
         await ctx.send(embed=embed)
 
     @xmas_boss.command(name="spawn")

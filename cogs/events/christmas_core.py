@@ -35,6 +35,7 @@ EVENT_GRACE_END_TS = int(datetime(2026, 12, 30, 23, 59, 59, tzinfo=IST).timestam
 # ── Balance & Anti-Abuse Knobs ────────────────────────────────────────────────
 DAILY_GRIND_CAP = 350
 DAILY_SPAWN_CAP = 200
+DAILY_TOTAL_CAP = DAILY_GRIND_CAP + DAILY_SPAWN_CAP  # 550 hard cap across earned sources
 TALA_BOSS_SPAWN_EVERY = 102
 WINTER_BOX_PITY_MAX = 100
 WINTER_DUP_SNOWFLAKES = 150
@@ -409,9 +410,15 @@ def ensure_event_profile(profile: dict, now: float | None = None) -> dict:
         ev["daily_date"] = today
         ev["daily_earned"] = 0
         ev["daily_spawn_earned"] = 0
+        ev["daily_total_earned"] = 0
     else:
         ev["daily_earned"] = max(0, _as_int(ev.get("daily_earned")))
         ev["daily_spawn_earned"] = max(0, _as_int(ev.get("daily_spawn_earned")))
+        if "daily_total_earned" in ev:
+            ev["daily_total_earned"] = max(0, _as_int(ev.get("daily_total_earned")))
+        else:
+            # Legacy profiles counted daily_spawn_earned inside daily_earned; avoid double-counting.
+            ev["daily_total_earned"] = max(ev["daily_earned"], ev["daily_spawn_earned"])
 
     ev["winter_box_pity"] = max(0, min(WINTER_BOX_PITY_MAX, _as_int(ev.get("winter_box_pity"))))
     ev["winter_coupons"] = max(0, _as_int(ev.get("winter_coupons")))
@@ -436,19 +443,33 @@ def grant_snowflakes(
     amount: int,
     *,
     capped: bool = True,
+    respect_total_cap: bool = True,
     now: float | None = None,
 ) -> int:
-    """Credit Snowflakes to profile['xmas_2026']. Returns the actual amount granted."""
+    """Credit Snowflakes to profile['xmas_2026'].
+
+    - ``capped=True`` enforces ``DAILY_GRIND_CAP`` (350) AND ``DAILY_TOTAL_CAP`` (550).
+    - ``capped=False`` (Advent, Boxes, Drops, Boss, Codes) bypasses the 350 grind
+      sub-cap but still respects the hard ``DAILY_TOTAL_CAP`` (550) unless
+      ``respect_total_cap=False`` (used only for player-to-player Secret Santa gifts).
+    Returns the actual amount granted.
+    """
     amt = max(0, _as_int(amount))
     if amt <= 0:
         return 0
     ev = ensure_event_profile(profile, now)
     if capped:
-        remaining = max(0, DAILY_GRIND_CAP - ev["daily_earned"])
-        amt = min(amt, remaining)
-        if amt <= 0:
-            return 0
+        grind_rem = max(0, DAILY_GRIND_CAP - ev["daily_earned"])
+        amt = min(amt, grind_rem)
+    if respect_total_cap:
+        total_rem = max(0, DAILY_TOTAL_CAP - ev["daily_total_earned"])
+        amt = min(amt, total_rem)
+    if amt <= 0:
+        return 0
+    if capped:
         ev["daily_earned"] += amt
+    if respect_total_cap:
+        ev["daily_total_earned"] += amt
     ev["snowflakes"] += amt
     ev["total_earned"] += amt
     return amt
@@ -460,18 +481,18 @@ def grant_spawn_snowflakes(
     *,
     now: float | None = None,
 ) -> int:
-    """Credit spawn-catch Snowflakes capped at DAILY_SPAWN_CAP (200) and DAILY_GRIND_CAP (350)."""
+    """Credit spawn-catch Snowflakes capped separately at DAILY_SPAWN_CAP (200) and DAILY_TOTAL_CAP (550)."""
     amt = max(0, _as_int(amount))
     if amt <= 0:
         return 0
     ev = ensure_event_profile(profile, now)
     spawn_rem = max(0, DAILY_SPAWN_CAP - ev["daily_spawn_earned"])
-    total_rem = max(0, DAILY_GRIND_CAP - ev["daily_earned"])
+    total_rem = max(0, DAILY_TOTAL_CAP - ev["daily_total_earned"])
     grant = min(amt, spawn_rem, total_rem)
     if grant <= 0:
         return 0
     ev["daily_spawn_earned"] += grant
-    ev["daily_earned"] += grant
+    ev["daily_total_earned"] += grant
     ev["snowflakes"] += grant
     ev["total_earned"] += grant
     return grant

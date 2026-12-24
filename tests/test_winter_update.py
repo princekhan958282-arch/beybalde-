@@ -23,16 +23,22 @@ class TestWinterUpdate(unittest.TestCase):
             gained += C.grant_spawn_snowflakes(p, 20, now=t)
         self.assertEqual(gained, 200)
         self.assertEqual(p["xmas_2026"]["daily_spawn_earned"], 200)
-        self.assertEqual(p["xmas_2026"]["daily_earned"], 200)
+        self.assertEqual(p["xmas_2026"]["daily_earned"], 0)
+        self.assertEqual(p["xmas_2026"]["daily_total_earned"], 200)
 
-        # Battle/non-spawn rewards still reach 350 total
-        battle_gain = C.grant_snowflakes(p, 200, capped=True, now=t)
-        self.assertEqual(battle_gain, 150)
+        # Battle/stamina grind still gets full 350, hitting 550 total daily cap
+        battle_gain = C.grant_snowflakes(p, 400, capped=True, now=t)
+        self.assertEqual(battle_gain, 350)
         self.assertEqual(p["xmas_2026"]["daily_earned"], 350)
+        self.assertEqual(p["xmas_2026"]["daily_total_earned"], 550)
 
-        # Next IST day resets both counters
+        # Next bonus source is blocked by the 550 hard cap
+        self.assertEqual(C.grant_snowflakes(p, 100, capped=False, now=t), 0)
+
+        # Next IST day resets all daily counters
         next_day = t + 24 * 3600
         self.assertEqual(C.grant_spawn_snowflakes(p, 20, now=next_day), 20)
+        self.assertEqual(p["xmas_2026"]["daily_total_earned"], 20)
 
     def test_winter_box_shop_cost_is_80(self):
         self.assertEqual(C.SHOP_ITEMS["present"]["cost"], 80)

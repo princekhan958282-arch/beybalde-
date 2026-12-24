@@ -459,3 +459,42 @@ def test_winter_limited_beys_excluded_from_normal_spawn_and_deduped():
     assert res["winter_bey_pulls"] == []
     assert res["snowflakes"] == C.WINTER_DUP_SNOWFLAKES
     assert p["xmas_2026"]["snowflakes"] == C.WINTER_DUP_SNOWFLAKES
+
+
+# ── 7. Daily Snowflake Caps (350 Grind + 200 Spawn, 550 Hard Total Cap) ──────
+
+def test_snowflake_separate_caps_hard_550_and_secret_santa_exemption():
+    now = C.EVENT_START_TS + 3600
+    p: dict = {}
+
+    # 350 grind + 200 spawn are separate caps totaling 550/day
+    assert C.grant_snowflakes(p, 400, capped=True, now=now) == 350
+    assert C.grant_spawn_snowflakes(p, 250, now=now) == 200
+    assert p["xmas_2026"]["daily_earned"] == 350
+    assert p["xmas_2026"]["daily_spawn_earned"] == 200
+    assert p["xmas_2026"]["daily_total_earned"] == 550
+    assert p["xmas_2026"]["snowflakes"] == 550
+
+    # Bonus sources (Advent/Boxes/Drops/Boss/Codes) are hard-capped at 550
+    assert C.grant_snowflakes(p, 150, capped=False, now=now) == 0
+    advent_res = C.claim_advent(p, now=now)
+    assert advent_res["base_snowflakes"] == 0
+    assert p["xmas_2026"]["snowflakes"] == 550
+
+    # Secret Santa player-to-player gift passes respect_total_cap=False
+    assert C.grant_snowflakes(p, 100, capped=False, respect_total_cap=False, now=now) == 100
+    assert p["xmas_2026"]["snowflakes"] == 650
+
+    # Legacy profile without daily_total_earned does not double-count old daily_earned
+    legacy = {
+        "xmas_2026": {
+            "daily_date": C.ist_date_str(now),
+            "daily_earned": 200,
+            "daily_spawn_earned": 120,
+            "snowflakes": 200,
+            "total_earned": 200,
+        }
+    }
+    ev = C.ensure_event_profile(legacy, now=now)
+    assert ev["daily_total_earned"] == 200
+
