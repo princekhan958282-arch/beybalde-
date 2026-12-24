@@ -51,24 +51,25 @@ class TestWinterUpdate(unittest.TestCase):
         self.assertEqual(p["xmas_2026"]["snowflakes"], 20)
         self.assertEqual(p["xmas_2026"]["presents"], 1)
 
-    def test_tala_boss_spawns_every_102_spawns(self):
+    def test_tala_boss_spawns_every_50_spawns(self):
         state = {"guilds": {}}
         gs = C.get_guild_state(state, 123)
-        for i in range(1, 102):
+        self.assertEqual(C.TALA_BOSS_SPAWN_EVERY, 50)
+        for i in range(1, 50):
             cnt, fire = C.register_guild_spawn(gs)
             self.assertEqual(cnt, i)
             self.assertFalse(fire)
         cnt, fire = C.register_guild_spawn(gs)
-        self.assertEqual(cnt, 102)
+        self.assertEqual(cnt, 50)
         self.assertTrue(fire)
         cnt, fire = C.register_guild_spawn(gs)
-        self.assertEqual(cnt, 103)
+        self.assertEqual(cnt, 51)
         self.assertFalse(fire)
-        for _ in range(100):
+        for _ in range(48):
             _, fire = C.register_guild_spawn(gs)
             self.assertFalse(fire)
         cnt, fire = C.register_guild_spawn(gs)
-        self.assertEqual(cnt, 204)
+        self.assertEqual(cnt, 100)
         self.assertTrue(fire)
 
     def test_winter_box_pity_100_guarantees_tala_set_piece_and_resets(self):

@@ -533,7 +533,7 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
             embed = discord.Embed(
                 title="❄️ TALA (WOLBORG) HAS APPEARED!",
                 description=(
-                    "After **102 Bey spawns**, **Tala** enters the Winter Stadium!\n\n"
+                    f"After **{C.TALA_BOSS_SPAWN_EVERY} Bey spawns**, **Tala** enters the Winter Stadium!\n\n"
                     "• **Mode:** 1v1 Solo Only\n"
                     "• **Difficulty:** IQ 6 · Grandmaster\n"
                     "• **Rewards:** 🎁 **1× Winter Box**, 🎟️ **1× Winter Coupon**, "
@@ -544,7 +544,7 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
             embed.set_image(url=_tala.TALA_IMAGE_URL)
             await channel.send(embed=embed, view=_TalaChallengeView(self.bot))
         except Exception:
-            log.exception("Failed to post Tala 102-spawn challenge")
+            log.exception("Failed to post Tala %d-spawn challenge", C.TALA_BOSS_SPAWN_EVERY)
 
     @commands.Cog.listener()
     async def on_beycord_spawn_cycle(self, channel) -> None:
