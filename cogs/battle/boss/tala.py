@@ -10,9 +10,76 @@ Tala fights strictly 1v1 in the normal boss battle system at AI difficulty
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
+from pathlib import Path
 from typing import Optional
 
 from .boss_abilities import BaseBossState
+
+try:
+    from utils.hp_system import HP_PER_STAT as _HP_PER_STAT
+except Exception:  # pragma: no cover - fallback for isolated module loads
+    _HP_PER_STAT = 15
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+TALA_BEY_FILE = _REPO_ROOT / "beys" / "wolborg_silver.json"
+TALA_AVATAR_FILE = _REPO_ROOT / "avatars" / "tala.json"
+TALA_BIT_BEAST_FILE = _REPO_ROOT / "avatars" / "wolborg.json"
+
+# Fallback values mirror current JSON data (135 * 15, 100 * 15, 110 * 15)
+_DEFAULT_HP_BREAKDOWN = {
+    "bey_hp": 135 * _HP_PER_STAT,        # 2025
+    "avatar_hp": 100 * _HP_PER_STAT,     # 1500
+    "bit_beast_hp": 110 * _HP_PER_STAT,  # 1650
+}
+
+
+def compute_tala_hp_breakdown() -> dict[str, int]:
+    """Return Tala's HP components: Wolborg Bey + Tala Avatar + Wolborg Bit Beast."""
+    bey_hp = _DEFAULT_HP_BREAKDOWN["bey_hp"]
+    avatar_hp = _DEFAULT_HP_BREAKDOWN["avatar_hp"]
+    bit_beast_hp = _DEFAULT_HP_BREAKDOWN["bit_beast_hp"]
+
+    try:
+        bey_data = json.loads(TALA_BEY_FILE.read_text(encoding="utf-8"))
+        bey_stat = int((bey_data.get("stats") or {}).get("hp") or 0)
+        if bey_stat > 0:
+            bey_hp = bey_stat * _HP_PER_STAT
+    except Exception:
+        pass
+
+    try:
+        av_data = json.loads(TALA_AVATAR_FILE.read_text(encoding="utf-8"))
+        av_bon = av_data.get("bonuses") or {}
+        av_flat = float(av_bon.get("hp_flat") or 0)
+        av_pct = max(0.0, float(av_bon.get("hp_percent") or 0))
+        avatar_hp = int(round(av_flat * _HP_PER_STAT + bey_hp * av_pct))
+    except Exception:
+        pass
+
+    try:
+        bb_data = json.loads(TALA_BIT_BEAST_FILE.read_text(encoding="utf-8"))
+        bb_bon = bb_data.get("bonuses") or {}
+        bb_flat = float(bb_bon.get("hp_flat") or 0)
+        bb_pct = max(0.0, float(bb_bon.get("hp_percent") or 0))
+        bit_beast_hp = int(round(bb_flat * _HP_PER_STAT + bey_hp * bb_pct))
+    except Exception:
+        pass
+
+    return {
+        "bey_hp": bey_hp,
+        "avatar_hp": avatar_hp,
+        "bit_beast_hp": bit_beast_hp,
+        "total_hp": bey_hp + avatar_hp + bit_beast_hp,
+    }
+
+
+def compute_tala_total_hp() -> int:
+    """Return total boss HP for Tala (Wolborg Bey + Tala Avatar + Wolborg Bit Beast)."""
+    return compute_tala_hp_breakdown()["total_hp"]
+
+
+_TALA_HP_BREAKDOWN = compute_tala_hp_breakdown()
 
 TALA_IMAGE_URL = (
     "https://cdn.discordapp.com/attachments/1520321120123748432/"
@@ -35,13 +102,15 @@ TALA = {
     "difficulty": "grandmaster",
     "ai_difficulty": "grandmaster",  # IQ 6 — overrides global BOSS_AI_DIFFICULTY
     "solo_only": True,               # Strictly 1v1 only
+    "bey_id": "wolborg_silver",
     "avatar_id": "avatar_og_tala",
     "bit_beast_id": "avatar_bb_wolborg",
     "persona": (
         "cold, disciplined captain of the Blitzkrieg Boys; speaks in clipped "
         "tactical observations about spin, permafrost, and inevitable defeat"
     ),
-    "hp": 1500,
+    "hp": _TALA_HP_BREAKDOWN["total_hp"],
+    "hp_breakdown": _TALA_HP_BREAKDOWN,
     "attack": 118,
     "defense": 110,
     "stamina": 142,
