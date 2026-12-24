@@ -35,6 +35,7 @@ EVENT_GRACE_END_TS = int(datetime(2026, 12, 30, 23, 59, 59, tzinfo=IST).timestam
 # ── Balance & Anti-Abuse Knobs ────────────────────────────────────────────────
 DAILY_GRIND_CAP = 350
 DAILY_SPAWN_CAP = 200
+DAILY_TOTAL_CAP = DAILY_GRIND_CAP + DAILY_SPAWN_CAP  # 550 hard cap across earned sources
 TALA_BOSS_SPAWN_EVERY = 102
 WINTER_BOX_PITY_MAX = 100
 WINTER_DUP_SNOWFLAKES = 150
@@ -409,9 +410,15 @@ def ensure_event_profile(profile: dict, now: float | None = None) -> dict:
         ev["daily_date"] = today
         ev["daily_earned"] = 0
         ev["daily_spawn_earned"] = 0
+        ev["daily_total_earned"] = 0
     else:
         ev["daily_earned"] = max(0, _as_int(ev.get("daily_earned")))
         ev["daily_spawn_earned"] = max(0, _as_int(ev.get("daily_spawn_earned")))
+        if "daily_total_earned" in ev:
+            ev["daily_total_earned"] = max(0, _as_int(ev.get("daily_total_earned")))
+        else:
+            # Legacy profiles counted daily_spawn_earned inside daily_earned; avoid double-counting.
+            ev["daily_total_earned"] = max(ev["daily_earned"], ev["daily_spawn_earned"])
 
     ev["winter_box_pity"] = max(0, min(WINTER_BOX_PITY_MAX, _as_int(ev.get("winter_box_pity"))))
     ev["winter_coupons"] = max(0, _as_int(ev.get("winter_coupons")))
@@ -436,19 +443,33 @@ def grant_snowflakes(
     amount: int,
     *,
     capped: bool = True,
+    respect_total_cap: bool = True,
     now: float | None = None,
 ) -> int:
-    """Credit Snowflakes to profile['xmas_2026']. Returns the actual amount granted."""
+    """Credit Snowflakes to profile['xmas_2026'].
+
+    - ``capped=True`` enforces ``DAILY_GRIND_CAP`` (350) AND ``DAILY_TOTAL_CAP`` (550).
+    - ``capped=False`` (Advent, Boxes, Drops, Boss, Codes) bypasses the 350 grind
+      sub-cap but still respects the hard ``DAILY_TOTAL_CAP`` (550) unless
+      ``respect_total_cap=False`` (used only for player-to-player Secret Santa gifts).
+    Returns the actual amount granted.
+    """
     amt = max(0, _as_int(amount))
     if amt <= 0:
         return 0
     ev = ensure_event_profile(profile, now)
     if capped:
-        remaining = max(0, DAILY_GRIND_CAP - ev["daily_earned"])
-        amt = min(amt, remaining)
-        if amt <= 0:
-            return 0
+        grind_rem = max(0, DAILY_GRIND_CAP - ev["daily_earned"])
+        amt = min(amt, grind_rem)
+    if respect_total_cap:
+        total_rem = max(0, DAILY_TOTAL_CAP - ev["daily_total_earned"])
+        amt = min(amt, total_rem)
+    if amt <= 0:
+        return 0
+    if capped:
         ev["daily_earned"] += amt
+    if respect_total_cap:
+        ev["daily_total_earned"] += amt
     ev["snowflakes"] += amt
     ev["total_earned"] += amt
     return amt
@@ -460,18 +481,18 @@ def grant_spawn_snowflakes(
     *,
     now: float | None = None,
 ) -> int:
-    """Credit spawn-catch Snowflakes capped at DAILY_SPAWN_CAP (200) and DAILY_GRIND_CAP (350)."""
+    """Credit spawn-catch Snowflakes capped separately at DAILY_SPAWN_CAP (200) and DAILY_TOTAL_CAP (550)."""
     amt = max(0, _as_int(amount))
     if amt <= 0:
         return 0
     ev = ensure_event_profile(profile, now)
     spawn_rem = max(0, DAILY_SPAWN_CAP - ev["daily_spawn_earned"])
-    total_rem = max(0, DAILY_GRIND_CAP - ev["daily_earned"])
+    total_rem = max(0, DAILY_TOTAL_CAP - ev["daily_total_earned"])
     grant = min(amt, spawn_rem, total_rem)
     if grant <= 0:
         return 0
     ev["daily_spawn_earned"] += grant
-    ev["daily_earned"] += grant
+    ev["daily_total_earned"] += grant
     ev["snowflakes"] += grant
     ev["total_earned"] += grant
     return grant
@@ -557,6 +578,71 @@ def claim_advent(profile: dict, *, now: float | None = None, override: str | Non
     }
 
 
+def _legacy_avatar_ids(profile: dict) -> list[str]:
+    """Collect legacy avatar IDs stored outside canonical avatar_inventory."""
+    out: list[str] = []
+    for key in ("owned_avatars", "avatars"):
+        raw = profile.get(key)
+        if isinstance(raw, (list, tuple, set)):
+            for x in raw:
+                if x:
+                    out.append(str(x).strip())
+    return out
+
+
+def _pending_avatar_reward_ids(profile: dict) -> set[str]:
+    """Extract lowercase avatar IDs with pending decisions from avatar_rewards."""
+    raw = profile.get("avatar_rewards")
+    rows = raw.values() if isinstance(raw, dict) else (raw if isinstance(raw, (list, tuple)) else ())
+    pending: set[str] = set()
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        state = str(r.get("state") or "pending").strip().lower()
+        if state == "pending":
+            aid = str(r.get("avatar_id") or "").strip().lower()
+            if aid:
+                pending.add(aid)
+    return pending
+
+
+def _grant_canonical_avatar(profile: dict, avatar_id: str) -> bool:
+    """Grant an avatar into canonical avatar_inventory (migrating legacy keys)."""
+    legacy = _legacy_avatar_ids(profile)
+    try:
+        from cogs.avatar import avatar_collection as AC
+    except ImportError:
+        # Pure discord-free fallback matching avatar_collection.migrate + grant
+        # so unit tests without discord.py exercise the exact canonical schema.
+        from uuid import uuid4
+
+        if "avatar_inventory" not in profile:
+            ids = list(legacy)
+            equipped = profile.get("equipped_avatar")
+            if equipped and equipped not in ids:
+                ids.append(equipped)
+            profile["avatar_inventory"] = list(dict.fromkeys(ids))
+            copies = profile.setdefault("avatar_copies", {})
+            for aid in ids:
+                copies[aid] = max(_as_int(copies.get(aid)), ids.count(aid) - 1)
+        profile.setdefault("avatar_copies", {})
+        profile.setdefault("avatar_rewards", {})
+        owned = profile["avatar_inventory"]
+        if avatar_id in owned:
+            copies = profile["avatar_copies"]
+            copies[avatar_id] = _as_int(copies.get(avatar_id)) + 1
+            return False
+        owned.append(avatar_id)
+        cards = profile.setdefault("avatar", {}).setdefault("cards", {})
+        cards.pop(avatar_id, None)
+        entry = cards.setdefault(avatar_id, {"level": 1, "xp": 0, "tier": 0})
+        entry.update(stars=1, feeding=0, generation=uuid4().hex)
+        return True
+
+    AC.migrate(profile, legacy)
+    return bool(AC.grant(profile, avatar_id))
+
+
 def _owns_tala_item(profile: dict, item: dict[str, str]) -> bool:
     kind = item["kind"]
     iid = item["id"]
@@ -564,13 +650,14 @@ def _owns_tala_item(profile: dict, item: dict[str, str]) -> bool:
         inv = profile.get("inventory") or []
         return any(str(x).strip().lower() in (iid.lower(), item["name"].lower(), "wolborg") for x in inv)
     if kind == "avatar":
-        owned = set(str(x).strip().lower() for x in (profile.get("owned_avatars") or profile.get("avatars") or []))
-        pending = set(
-            str(r.get("avatar_id") or "").strip().lower()
-            for r in (profile.get("avatar_rewards") or [])
-            if isinstance(r, dict)
-        )
-        return iid.lower() in (owned | pending)
+        canonical = {
+            str(x).strip().lower()
+            for x in (profile.get("avatar_inventory") or [])
+            if x
+        }
+        legacy = {x.lower() for x in _legacy_avatar_ids(profile)}
+        pending = _pending_avatar_reward_ids(profile)
+        return iid.lower() in (canonical | legacy | pending)
     if kind == "profile_theme":
         from utils.profile_cosmetics import owned_themes
         return iid in owned_themes(profile)
@@ -593,12 +680,10 @@ def _grant_tala_item(profile: dict, item: dict[str, str]) -> tuple[bool, bool]:
             profile["active_beyblade"] = item["name"]
         return True, False
     if kind == "avatar":
-        # Queue via avatar_rewards so existing avatar claim flow handles it,
-        # and keep owned_avatars compatible if a caller checks directly.
-        owned = profile.setdefault("owned_avatars", [])
-        if iid not in owned:
-            owned.append(iid)
-        return True, True
+        # Grant directly into canonical avatar_inventory so the exclusive Tala Set
+        # avatar is immediately owned and equippable in ;avatars / battle.
+        _grant_canonical_avatar(profile, iid)
+        return True, False
     if kind == "profile_theme":
         from utils.profile_cosmetics import grant_profile_theme
         return grant_profile_theme(profile, iid, equip=False), False

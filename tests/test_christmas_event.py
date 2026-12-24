@@ -35,16 +35,20 @@ def test_daily_grind_cap_and_rollover():
     day2 = _ts(2026, 12, 25, 0, 5)
 
     assert C.grant_snowflakes(p, 200, capped=True, now=day1) == 200
-    assert C.grant_snowflakes(p, 200, capped=True, now=day1) == 150  # hits 350 cap
+    assert C.grant_snowflakes(p, 200, capped=True, now=day1) == 150  # hits 350 grind cap
     assert C.grant_snowflakes(p, 50, capped=True, now=day1) == 0
-    # Uncapped sources bypass the 350 cap
+    # Bonus sources bypass the 350 grind cap but stop at the 550 hard total cap
     assert C.grant_snowflakes(p, 100, capped=False, now=day1) == 100
-    assert p[C.EVENT_ID]["snowflakes"] == 450
-    assert p[C.EVENT_ID]["total_earned"] == 450
+    assert C.grant_snowflakes(p, 200, capped=False, now=day1) == 100  # hits 550 total cap
+    assert C.grant_snowflakes(p, 50, capped=False, now=day1) == 0
+    assert p[C.EVENT_ID]["snowflakes"] == 550
+    assert p[C.EVENT_ID]["total_earned"] == 550
+    assert p[C.EVENT_ID]["daily_total_earned"] == 550
 
-    # Rollover at 00:00 IST resets daily grind counter
+    # Rollover at 00:00 IST resets all daily counters
     assert C.grant_snowflakes(p, 80, capped=True, now=day2) == 80
     assert p[C.EVENT_ID]["daily_earned"] == 80
+    assert p[C.EVENT_ID]["daily_total_earned"] == 80
 
 
 def test_advent_calendar_progression_and_finale_theme():
@@ -100,7 +104,8 @@ def test_event_shop_and_exclusive_cosmetics_blocked_from_coin_shop():
         IC.apply_info_card_purchase(p, C.EVENT_THEME_INFO)
 
     day = _ts(2026, 12, 29, 12)  # grace period: shop still open!
-    C.grant_snowflakes(p, 1000, capped=False, now=day)
+    C.grant_snowflakes(p, 500, capped=False, now=day - 86400)
+    C.grant_snowflakes(p, 500, capped=False, now=day)
     res = C.buy_shop_item(p, "profile", now=day)
     assert res["key"] == "profile_theme"
     assert C.EVENT_THEME_PROFILE in PC.owned_themes(p)
