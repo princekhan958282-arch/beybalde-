@@ -222,7 +222,7 @@ class StormSprigganCSTests(unittest.TestCase):
         dmg_corr, _, _, _ = sess.attack_manager.resolve_pair(
             p1, p2, MOVE_ATTACK, MOVE_ATTACK, sess.blades[p1], sess.blades[p2], base_eff, effective_stats(sess, p2)
         )
-        self.assertGreater(dmg_corr, dmg_norm * 1.8)
+        self.assertAlmostEqual(dmg_corr, dmg_norm * 4.0, places=4)
 
         # Defense counter power 2x (Shadow Crux Overdrive)
         _, ctr_norm, _, _ = sess_base.attack_manager.resolve_pair(
@@ -285,7 +285,7 @@ class StormSprigganCSTests(unittest.TestCase):
         self.assertEqual(st["corruption_turns_remaining"], 10)
         self.assertTrue(embeds)
         for stat in ("attack", "defense", "stamina"):
-            self.assertAlmostEqual(effective_stats(sess, p1)[stat], base_eff[stat] * 1.5, places=4)
+            self.assertAlmostEqual(effective_stats(sess, p1)[stat], base_eff[stat] * 2.0, places=4)
 
         # Special move drains 10 turns (10 -> 0) and ends the form
         sp_logs, sp_embeds = C.on_special_executed(sess, p1)
