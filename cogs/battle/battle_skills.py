@@ -1194,10 +1194,12 @@ class BattleSkillManager:
         from . import wolborg
         turns = max(0, int(raw.get("chilled_turns", 0)))
         if turns:
-            wolborg.apply_chilled(self.s, target, awakened=False, logs=logs)
             state = wolborg.get_state(self.s, target)
-            state["chilled_turns"] = max(int(state.get("chilled_turns", 0)), turns)
-            state["chilled_atk_mod"] = min(float(state.get("chilled_atk_mod", 0)), float(raw.get("chilled_atk_mod", -0.15)))
+            state["chilled_turns"] = turns
+            state["chilled_atk_mod"] = float(raw.get("chilled_atk_mod", -0.15))
+            state["chilled_drain_bonus"] = 0.0
+            pct = int(round(abs(state["chilled_atk_mod"]) * 100))
+            logs.append(f"🥶 **Chilled** — target ATK reduced by {pct}% for {turns} turn(s).")
 
     def _apply_wolborg_frozen_lock(self, target: str, turns: int, logs: list[str]) -> None:
         if turns <= 0:
