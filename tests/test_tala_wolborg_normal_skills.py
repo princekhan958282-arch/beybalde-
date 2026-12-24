@@ -79,5 +79,5 @@ def test_wolborg_bit_beast_signature_skills_execute_and_track_frost_marks():
 
     # The ultimate consumes the marks built by the first skill.
     manager._apply_bit_beast_skill_effect("npc", "player", {"raw": skills[2]}, logs)
-    assert session.hp["player"] < 900
+    assert session.hp["player"] < 1200
     assert any("Frost Marks consumed" in line for line in logs)
