@@ -58,6 +58,8 @@ def test_tala_avatar_signature_skills_execute_in_normal_skill_manager():
     assert session.hp["player"] == 1260
     assert manager.effect("npc", "tactical_mitigate")["pct"] == 0.35
     assert session.stamina_manager.stamina["player"] < 80
+    assert manager.effect("player", "signature_chill")["pct"] == -0.15
+    assert manager.stat_multiplier("player", "attack") == 0.85
 
     manager._apply_blader_skill_effect("npc", "player", {"raw": tala[2]}, logs)
     assert session.hp["player"] < 500
@@ -72,6 +74,7 @@ def test_wolborg_bit_beast_signature_skills_execute_and_track_frost_marks():
     manager._apply_bit_beast_skill_effect("npc", "player", {"raw": skills[0]}, logs)
     assert manager.effect("npc", "shield")["hp"] == 300
     assert manager.effect("npc", "glacial_crown_counter")["damage"] == 200
+    assert manager.effect("npc", "wolborg_frost_marks")["marks"] == 1
 
     manager._apply_bit_beast_skill_effect("npc", "player", {"raw": skills[1]}, logs)
     assert manager.effect("npc", "bb_mitigate")["pct"] == 0.35
@@ -80,4 +83,5 @@ def test_wolborg_bit_beast_signature_skills_execute_and_track_frost_marks():
     # The ultimate consumes the marks built by the first skill.
     manager._apply_bit_beast_skill_effect("npc", "player", {"raw": skills[2]}, logs)
     assert session.hp["player"] < 1200
+    assert manager.effect("npc", "wolborg_frost_marks")["marks"] == 0
     assert any("Frost Marks consumed" in line for line in logs)
