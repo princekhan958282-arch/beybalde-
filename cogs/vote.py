@@ -7,6 +7,7 @@ Slash command:
 A verified active Top.gg vote grants:
     - 20,000 Beycoins
     - 3 hours of EXP Surge
+    - 2 Winter Boxes while the Winter Event is active
 
 The claim is protected by Top.gg verification plus the exact v1 vote creation
 timestamp, so one vote can only pay once. The reminder uses Top.gg's own vote
@@ -42,6 +43,11 @@ VOTE_URL = f"https://top.gg/bot/{BOT_ID}/vote"
 TOPGG_V1_CHECK_URL = "https://top.gg/api/v1/projects/@me/votes/{user_id}"
 
 COIN_REWARD = 20_000
+WINTER_BOX_REWARD = 2
+VOTE_COMMAND_DESCRIPTION = (
+    "Vote for Beycord: 20k coins, 3h Surge + 2 Winter Boxes during Winter Event"
+)
+WINTER_BOX_REWARD_COPY = "🎁 **+2 Winter Boxes during the Winter Event**"
 SURGE_REWARD_SECONDS = 3 * 60 * 60
 CLAIM_WINDOW_SECONDS = 12 * 60 * 60
 REMINDER_POLL_SECONDS = 5 * 60
@@ -131,7 +137,7 @@ def _claim(
         from cogs.events import christmas_core as _xmas
         state = _xmas.load_event_state()
         if _xmas.is_shop_open(now, override=state.get("override_phase")):
-            winter_boxes = _xmas.grant_presents(profile, 2, now=now)
+            winter_boxes = _xmas.grant_presents(profile, WINTER_BOX_REWARD, now=now)
     except Exception:
         log.exception("Failed to grant Winter Boxes on /vote claim")
 
@@ -257,7 +263,7 @@ class VoteCog(commands.Cog, name="Vote"):
 
     @app_commands.command(
         name="vote",
-        description="Vote for Beycord and claim 20k Beycoins + 3h EXP Surge",
+        description=VOTE_COMMAND_DESCRIPTION,
     )
     async def vote(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(thinking=True)
@@ -284,7 +290,8 @@ class VoteCog(commands.Cog, name="Vote"):
                     "Top.gg does not show an active vote from you yet.\n\n"
                     f"Vote and then run **/vote** again to claim:\n"
                     f"🪙 **{COIN_REWARD:,} Beycoins**\n"
-                    "⚡ **3 hours EXP Surge**"
+                    "⚡ **3 hours EXP Surge**\n"
+                    f"{WINTER_BOX_REWARD_COPY}"
                 ),
                 color=discord.Color.blurple(),
             )
@@ -383,7 +390,8 @@ class VoteCog(commands.Cog, name="Vote"):
                     description=(
                         f"Your vote reward is ready again:\n"
                         f"🪙 **{COIN_REWARD:,} Beycoins**\n"
-                        "⚡ **3 hours EXP Surge**\n\n"
+                        "⚡ **3 hours EXP Surge**\n"
+                        f"{WINTER_BOX_REWARD_COPY}\n\n"
                         "Vote on Top.gg, then run **/vote** to claim it."
                     ),
                     color=discord.Color.blurple(),
