@@ -101,7 +101,8 @@ class LeagueMatch:
         controller = LeagueOpponent(
             npc_member, opponent_blade, difficulty=rung,
             level=SD.OPPONENT_LEVEL, hp_gain=hp_gain,
-            avatar_id=self.entry.get("avatar"))
+            avatar_id=self.entry.get("avatar"),
+            bit_beast_id=self.entry.get("bit_beast"))
 
         try:
             await self._rounds(npc_member, controller, opponent_blade)
