@@ -1037,11 +1037,12 @@ class BattleSkillManager:
             self.put(key, "shield", max(1, int(raw.get("turns", 2))), hp=int(raw.get("shield", 300)))
             self.put(key, "glacial_crown_counter", max(1, int(raw.get("turns", 2))),
                      damage=int(raw.get("counter_damage", 200)))
-            from . import wolborg
-            if int(raw.get("frost_mark_gain", 1)) > 0:
-                for _ in range(int(raw.get("frost_mark_gain", 1))):
-                    wolborg.add_stack(self.s, key, logs)
-            logs.append("❄️ **Glacial Crown Guard** — crystalline shield raised; frost counter armed.")
+            marks = self.effect(key, "wolborg_frost_marks") or {"marks": 0}
+            gained = max(0, int(raw.get("frost_mark_gain", 1)))
+            cap = max(0, int(raw.get("frost_mark_max", 3)))
+            current = min(cap, int(marks.get("marks", 0)) + gained)
+            self.put(key, "wolborg_frost_marks", 99, marks=current)
+            logs.append(f"❄️ **Glacial Crown Guard** — crystalline shield raised; Frost Marks {current}/{cap}; counter armed.")
         elif eff_type == "cryo_gauntlet_counter":
             turns = max(1, int(raw.get("turns", 1)))
             self.put(key, "bb_mitigate", turns, pct=float(raw.get("damage_reduction", 0.35)))
@@ -1051,10 +1052,9 @@ class BattleSkillManager:
             self._apply_wolborg_chill(other, raw, logs)
             logs.append("🐺 **Cryo-Gauntlet Counter** — braced for impact; retaliation armed.")
         elif eff_type == "absolute_zero_crystal_fang_tempest":
-            from . import wolborg
-            state = wolborg.get_state(self.s, key)
-            marks = min(int(raw.get("frost_mark_consume_max", 3)), int(state.get("permafrost_stacks", 0) or 0))
-            state["permafrost_stacks"] = max(0, int(state.get("permafrost_stacks", 0) or 0) - marks)
+            mark_state = self.effect(key, "wolborg_frost_marks") or {"marks": 0}
+            marks = min(int(raw.get("frost_mark_consume_max", 3)), int(mark_state.get("marks", 0) or 0))
+            self.put(key, "wolborg_frost_marks", 99, marks=max(0, int(mark_state.get("marks", 0) or 0) - marks))
             total = int(raw.get("total_damage", 760)) + marks * int(raw.get("frost_mark_bonus", 60))
             hits = max(1, int(raw.get("hits", 3)))
             base, remainder = divmod(total, hits)
@@ -1390,11 +1390,11 @@ class BattleSkillManager:
             self.rider(other, key, float(crown.get("damage", 200)), "Glacial Crown Frost Counter", logs)
         gauntlet = self.effect(other, "cryo_gauntlet_counter")
         if gauntlet and self.s.hp.get(other, 0) > 0:
-            from . import wolborg
-            stacks = int(wolborg.get_state(self.s, other).get("permafrost_stacks", 0) or 0)
-            amount = int(gauntlet.get("damage", 480)) + stacks * int(gauntlet.get("frost_bonus", 60))
+            mark_state = self.effect(other, "wolborg_frost_marks") or {"marks": 0}
+            marks = int(mark_state.get("marks", 0) or 0)
+            amount = int(gauntlet.get("damage", 480)) + marks * int(gauntlet.get("frost_bonus", 60))
             self.retaliation.append((other, key, amount, "Cryo-Gauntlet Counter"))
-            wolborg.get_state(self.s, other)["permafrost_stacks"] = 0
+            self.put(other, "wolborg_frost_marks", 99, marks=0)
         if self.split_success.pop(key, False) and self.s.hp.get(key, 0) > 0:
             self.stamina(key, 0.4)
             logs.append('🐯 **Tiger Claw** — all 3 strikes connect; +0.4 stamina!')
