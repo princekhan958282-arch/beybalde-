@@ -20,14 +20,14 @@ CORRUPTED_ASSET_KEY = "storm_spriggan_cs"
 BASE_BEY_ID = "BB083"
 BASE_BEY_NAME = "Storm Spriggan"
 
-HIT_UNLOCK_THRESHOLD = 5
+HIT_UNLOCK_THRESHOLD = 1
 STAGE1_TURNS = 20
-STAGE2_TURNS = 5
+STAGE2_TURNS = 10
 SPECIAL_TURN_DRAIN = 10
 
-STAGE1_STAT_MULT = 1.5      # +50% base stats
-STAGE2_STAT_MULT = 1.3      # +30% on top of current stats (1.95x total)
-CORRUPTED_MOVE_MULT = 2.0   # +100% power (2x base move strength)
+STAGE1_STAT_MULT = 2.0      # +100% base stats
+STAGE2_STAT_MULT = 1.7      # +70% on top of corrupted-form stats (3.4x total)
+CORRUPTED_MOVE_MULT = 4.0   # 4x base move strength
 STAGE2_EFFECT_MULT = 5.0    # +400% special effect scaling (5x total)
 
 CORRUPTED_MOVES = {
@@ -73,7 +73,7 @@ def _corrupted_special_block(base_sm: Optional[dict]) -> dict:
     sm = copy.deepcopy(base_sm) if isinstance(base_sm, dict) else {}
     sm["name"] = CORRUPTED_MOVES[MOVE_SPECIAL]
     sm["description"] = (
-        "Dark corruption erupts through Spriggan's core at 2x power. "
+        "Dark corruption erupts through Spriggan's core at 4x power. "
         "The next hit taken is reflected back (100% base, 500% with Corruption Boost) "
         "— drains 10 turns of Corrupted Form."
     )
@@ -106,9 +106,9 @@ def build_corrupted_info_blade(base_blade: Optional[dict] = None) -> dict:
     cs["asset_key"] = CORRUPTED_ASSET_KEY
     cs["active_asset_name"] = CORRUPTED_ASSET_KEY
     cs["description"] = (
-        "Forbidden Corrupted resonance of Storm Spriggan. Unlocks after 5 total battle hits "
-        "for 20 turns (+50% base stats, 2x corrupted moveset) and unleashes Corruption Boost "
-        "(+30% all stats, 5x special effect scaling) for 5 turns."
+        "Forbidden Corrupted resonance of Storm Spriggan. Unlocks after 1 battle hit "
+        "for 20 turns (+100% base stats, 4x corrupted moveset) and unleashes Corruption Boost "
+        "(+70% all stats, 5x special effect scaling) for 10 turns."
     )
     stats = dict(cs.get("stats") or {})
     for stat in ("attack", "defense", "stamina", "special"):
@@ -121,10 +121,10 @@ def build_corrupted_info_blade(base_blade: Optional[dict] = None) -> dict:
             "name": "Corruption Boost",
             "trigger": "active",
             "description": (
-                "Replaces Spriggan Layer while in Storm Spriggan CS. Once per battle for 5 turns: "
-                "+30% all stats dynamically on top of Corrupted Form and +400% (5x) special effect scaling. "
-                "Corrupted Moves: Abyssal Counter Break (2x Special, -10 turns), "
-                "Crimson Eclipse Launch (2x Attack), Shadow Crux Overdrive (2x Defense)."
+                "Replaces Spriggan Layer while in Storm Spriggan CS. Once per battle for 10 turns: "
+                "+70% all stats dynamically on top of Corrupted Form and +400% (5x) special effect scaling. "
+                "Corrupted Moves: Abyssal Counter Break (4x Special, -10 turns), "
+                "Crimson Eclipse Launch (4x Attack), Shadow Crux Overdrive (4x Defense)."
             ),
         },
         {
@@ -305,7 +305,7 @@ def special_stat_for(session: Any, key: str, base_special: Optional[float]) -> O
 
 
 def special_damage_multiplier(session: Any, key: str) -> float:
-    """Return Stage 1 (1.5x) / Stage 2 (1.95x) Special multiplier dynamically."""
+    """Return Stage 1 (2x) / Stage 2 (3.4x) Special-stat multiplier dynamically."""
     st = state_for(session, key)
     if not st or not st.get("is_corrupted"):
         return 1.0
@@ -344,15 +344,15 @@ def activate_stage1(session: Any, key: str) -> tuple[bool, str, Optional[discord
 
     log_line = (
         f"🌑 **CORRUPTED FORM AWAKENED!** **{CORRUPTED_NAME}** descends for "
-        f"**{STAGE1_TURNS} turns**! (+50% Base Stats · 2x Moveset · Ability → **Corruption Boost**)"
+        f"**{STAGE1_TURNS} turns**! (+100% Base Stats · 4x Moveset · Ability → **Corruption Boost**)"
     )
     embed = _anime_embed(
         f"🌑 {CORRUPTED_NAME} — CORRUPTED AWAKENING!",
         (
             "Crimson lightning fractures the stadium floor as **Storm Spriggan** surrenders to darkness!\n\n"
             f"• **Form:** `{CORRUPTED_NAME}` (**{STAGE1_TURNS} Turns**)\n"
-            "• **Base Stats:** **+50%**\n"
-            "• **Corrupted Moveset (+100% Power):**\n"
+            "• **Base Stats:** **+100%**\n"
+            "• **Corrupted Moveset (4x Power):**\n"
             "  - **Abyssal Counter Break** *(Special — -10 Turns on use)*\n"
             "  - **Crimson Eclipse Launch** *(Attack)*\n"
             "  - **Shadow Crux Overdrive** *(Defense)*\n"
@@ -364,7 +364,7 @@ def activate_stage1(session: Any, key: str) -> tuple[bool, str, Optional[discord
 
 
 def activate_stage2(session: Any, key: str) -> tuple[bool, str, Optional[discord.Embed]]:
-    """Unleash Stage 2 Corruption Boost (5 turns, once per battle)."""
+    """Unleash Stage 2 Corruption Boost (10 turns, once per battle)."""
     key = str(key)
     if not can_activate_stage2(session, key):
         return False, "", None
@@ -378,14 +378,14 @@ def activate_stage2(session: Any, key: str) -> tuple[bool, str, Optional[discord
 
     log_line = (
         f"⚡ **CORRUPTION BOOST UNLEASHED!** **{CORRUPTED_NAME}** surges for "
-        f"**{STAGE2_TURNS} turns**! (+30% All Stats · +400% [5x] Special Effects)"
+        f"**{STAGE2_TURNS} turns**! (+70% All Stats · +400% [5x] Special Effects)"
     )
     embed = _anime_embed(
         f"⚡ {CORRUPTED_NAME} — CORRUPTION BOOST!",
         (
             "Dark aura compresses into a blinding crimson core — **Corruption Boost** erupts!\n\n"
             f"• **Duration:** **{STAGE2_TURNS} Turns** *(Once per battle)*\n"
-            "• **All Stats:** **+30%** on top of Corrupted Form\n"
+            "• **All Stats:** **+70%** on top of Corrupted Form\n"
             "• **Special Effect Amplification:** **+400%** (**5x** scaling — e.g. `100%` reflect → `500%`)"
         ),
         color=0xB3003B,
@@ -493,7 +493,7 @@ def end_of_turn(session: Any, key: str) -> tuple[list[str], list[discord.Embed]]
             embeds.append(
                 _anime_embed(
                     f"⚡ {CORRUPTED_NAME} — CORRUPTION BOOST FADED",
-                    "Stage 2 **Corruption Boost** has ended; +30% all stats and 5x special amplification are stripped.",
+                    "Stage 2 **Corruption Boost** has ended; +70% all stats and 5x special amplification are stripped.",
                     color=0x5C3357,
                 )
             )

@@ -161,7 +161,7 @@ class StormSprigganCSTests(unittest.TestCase):
         self.assertTrue(res_rev.ok)
         self.assertFalse(A.has_corruption_access(self.granted_id))
 
-    def test_single_bey_scope_and_five_hit_unlock_once_per_battle(self):
+    def test_single_bey_scope_and_one_hit_unlock_once_per_battle(self):
         A.grant_corruption_access(self.granted_id)
         # Storm Spriggan X does not qualify
         sx = copy.deepcopy(REGISTRY.find_bey("Storm Spriggan X"))
@@ -172,21 +172,13 @@ class StormSprigganCSTests(unittest.TestCase):
         sess_no = _DummySession(str(self.ungranted_id), _storm_spriggan())
         self.assertIsNone(C.state_for(sess_no, str(self.ungranted_id)))
 
-        # Granted Storm Spriggan unlocks at 5 total hits (dealt + received)
+        # Granted Storm Spriggan unlocks after the first qualifying battle hit
         p1 = str(self.granted_id)
         p2 = "999002"
         sess = _DummySession(p1, _storm_spriggan(), p2)
         logs: list[str] = []
-        # 2 rounds * (1 dealt + 1 received) = 4 hits -> still locked
-        for _ in range(2):
-            C.record_round_hits(sess, p1, p2, MOVE_ATTACK, MOVE_ATTACK, {p1: 50, p2: 50}, 0, 0, logs)
-        self.assertEqual(C.state_for(sess, p1)["hits_count"], 4)
-        self.assertFalse(C.can_activate_stage1(sess, p1))
-        self.assertIsNone(C.active_button_for(sess))
-
-        # 1 more hit -> 5 hits -> unlocked!
         C.record_round_hits(sess, p1, p2, MOVE_ATTACK, MOVE_DEFENSE, {p1: 20, p2: 0}, 0, 0, logs)
-        self.assertEqual(C.state_for(sess, p1)["hits_count"], 5)
+        self.assertEqual(C.state_for(sess, p1)["hits_count"], 1)
         self.assertTrue(C.can_activate_stage1(sess, p1))
         self.assertEqual(C.active_button_for(sess), (p1, "stage1"))
 
@@ -210,27 +202,27 @@ class StormSprigganCSTests(unittest.TestCase):
         self.assertEqual(sess.blades[p1]["name"], "Storm Spriggan CS")
         self.assertEqual(sess.blades[p1]["active_asset_name"], "storm_spriggan_cs")
 
-        # Repeated effective_stats ticks never compound Stage 1 (+50%)
+        # Repeated effective_stats ticks never compound Stage 1 (+100%)
         s1_a = effective_stats(sess, p1)
         s1_b = effective_stats(sess, p1)
         self.assertEqual(s1_a, s1_b)
         for stat in ("attack", "defense", "stamina"):
-            self.assertAlmostEqual(s1_a[stat], base_eff[stat] * 1.5, places=4)
+            self.assertAlmostEqual(s1_a[stat], base_eff[stat] * 2.0, places=4)
 
         # Normal Spriggan Layer heal is suppressed while corrupted
         _, _, win_logs = sess.ability.apply(p1, p2, sess.blades[p1], sess.blades[p2], MOVE_ATTACK, "win", 50, 0)
         self.assertFalse(any("Spriggan Layer" in l for l in win_logs))
 
-        # Corrupted moveset 2x power: Crimson Eclipse Launch (Attack) & Shadow Crux Overdrive (Defense counter)
+        # Corrupted moveset 4x power: Crimson Eclipse Launch (Attack) & Shadow Crux Overdrive (Defense counter)
         sess_base = _DummySession(p1, _storm_spriggan(), p2)
         dmg_norm, _, _, _ = sess_base.attack_manager.resolve_pair(
             p1, p2, MOVE_ATTACK, MOVE_ATTACK, sess_base.blades[p1], sess_base.blades[p2], base_eff, effective_stats(sess_base, p2)
         )
-        # Compare Attack power with same effective stats to isolate 2x move strength
+        # Compare Attack power with same effective stats to isolate 4x move strength
         dmg_corr, _, _, _ = sess.attack_manager.resolve_pair(
             p1, p2, MOVE_ATTACK, MOVE_ATTACK, sess.blades[p1], sess.blades[p2], base_eff, effective_stats(sess, p2)
         )
-        self.assertGreater(dmg_corr, dmg_norm * 1.8)
+        self.assertAlmostEqual(dmg_corr, dmg_norm * 4.0, places=4)
 
         # Defense counter power 2x (Shadow Crux Overdrive)
         _, ctr_norm, _, _ = sess_base.attack_manager.resolve_pair(
@@ -239,9 +231,9 @@ class StormSprigganCSTests(unittest.TestCase):
         _, ctr_corr, _, _ = sess.attack_manager.resolve_pair(
             p2, p1, MOVE_ATTACK, MOVE_DEFENSE, effective_stats(sess, p2), base_eff, effective_stats(sess, p2), base_eff
         )
-        self.assertAlmostEqual(ctr_corr, ctr_norm * 2.0, places=4)
+        self.assertAlmostEqual(ctr_corr, ctr_norm * 4.0, places=4)
 
-        # Stage 2: Corruption Boost (+30% on top -> 1.95x total, no stacking, once per battle)
+        # Stage 2: Corruption Boost (+70% on top -> 3.4x total, no stacking, once per battle)
         ok2, _, _ = C.activate_stage2(sess, p1)
         self.assertTrue(ok2)
         self.assertFalse(C.activate_stage2(sess, p1)[0])
@@ -249,7 +241,7 @@ class StormSprigganCSTests(unittest.TestCase):
         s2_b = effective_stats(sess, p1)
         self.assertEqual(s2_a, s2_b)
         for stat in ("attack", "defense", "stamina"):
-            self.assertAlmostEqual(s2_a[stat], base_eff[stat] * 1.5 * 1.3, places=4)
+            self.assertAlmostEqual(s2_a[stat], base_eff[stat] * 2.0 * 1.7, places=4)
 
         # +400% (5x) special effect scaling: Counter Break 100% reflect -> 500% reflect
         sess.ability.apply(p1, p2, sess.blades[p1], sess.blades[p2], MOVE_SPECIAL, "win", 100, 0, is_first_hit=True, is_last_hit=True)
@@ -277,32 +269,30 @@ class StormSprigganCSTests(unittest.TestCase):
 
         st = C.state_for(sess, p1)
         self.assertEqual(st["corruption_turns_remaining"], 20)
-        self.assertEqual(st["boost_turns_remaining"], 5)
+        self.assertEqual(st["boost_turns_remaining"], 10)
 
-        # 4 end_of_turn ticks -> boost at 1, corruption at 16
-        for _ in range(4):
+        # 9 end_of_turn ticks -> boost at 1, corruption at 11
+        for _ in range(9):
             C.end_of_turn(sess, p1)
         self.assertTrue(st["corruption_boost_active"])
         self.assertEqual(st["boost_turns_remaining"], 1)
-        self.assertEqual(st["corruption_turns_remaining"], 16)
+        self.assertEqual(st["corruption_turns_remaining"], 11)
 
-        # 5th tick -> boost expires and strips Stage 2 modifiers immediately
+        # 10th tick -> boost expires and strips Stage 2 modifiers immediately
         logs, embeds = C.end_of_turn(sess, p1)
         self.assertFalse(st["corruption_boost_active"])
         self.assertEqual(st["boost_turns_remaining"], 0)
-        self.assertEqual(st["corruption_turns_remaining"], 15)
+        self.assertEqual(st["corruption_turns_remaining"], 10)
         self.assertTrue(embeds)
         for stat in ("attack", "defense", "stamina"):
-            self.assertAlmostEqual(effective_stats(sess, p1)[stat], base_eff[stat] * 1.5, places=4)
+            self.assertAlmostEqual(effective_stats(sess, p1)[stat], base_eff[stat] * 2.0, places=4)
 
-        # Special move immediately drains 10 turns (15 -> 5)
+        # Special move drains 10 turns (10 -> 0) and ends the form
         sp_logs, sp_embeds = C.on_special_executed(sess, p1)
-        self.assertEqual(st["corruption_turns_remaining"], 5)
+        self.assertEqual(st["corruption_turns_remaining"], 0)
         self.assertTrue(sp_logs and sp_embeds)
-        self.assertTrue(st["is_corrupted"])
+        self.assertFalse(st["is_corrupted"])
 
-        # Second Special move drains remaining 5 -> 0 and immediately reverts to Storm Spriggan
-        sp_logs2, sp_embeds2 = C.on_special_executed(sess, p1)
         self.assertFalse(st["is_corrupted"])
         self.assertEqual(st["corruption_turns_remaining"], 0)
         self.assertEqual(sess.blades[p1]["name"], "Storm Spriggan")
@@ -415,7 +405,7 @@ class StormSprigganCSTests(unittest.TestCase):
         )
         C.state_for(bs, p1_id)["unlocked"] = True
         C.activate_stage1(bs, p1_id)
-        C.state_for(bs, p1_id)["corruption_turns_remaining"] = 10
+        C.state_for(bs, p1_id)["corruption_turns_remaining"] = 11
         bs.stamina_manager.gauge[p1_id] = 150
         bs.moves = {p1_id: MOVE_SPECIAL, p2_id: MOVE_ATTACK}
         bs._battle_card_file = AsyncMock(return_value=None)
