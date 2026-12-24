@@ -223,6 +223,11 @@ class TestWinterUpdate(unittest.TestCase):
                 else:
                     sys.modules.pop(k, None)
 
+        self.assertEqual(vote.WINTER_BOX_REWARD, 2)
+        self.assertIn("2 Winter Boxes", vote.VOTE_COMMAND_DESCRIPTION)
+        self.assertIn("+2 Winter Boxes", vote.WINTER_BOX_REWARD_COPY)
+        self.assertIn("during the Winter Event", vote.WINTER_BOX_REWARD_COPY)
+
         p_open: dict = {}
         with patch.object(C, "load_event_state", return_value={"override_phase": "active"}):
             res_open = vote._claim(p_open, C.EVENT_START_TS + 100, "2026-12-24T01:00:00Z", C.EVENT_START_TS + 43200)
