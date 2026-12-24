@@ -997,6 +997,9 @@ class BattleSession:
         if not self.avatars_enabled:
             return {}
         try:
+            if self._is_npc(player_id):
+                bbid = getattr(self.npc_controller, "bit_beast_id", None)
+                return (avatar_engine.get_avatar(bbid or "") or {}) if bbid else {}
             return self._prefetch.get(str(player_id), {}).get("bit_beast_card") or {}
         except Exception:                                # noqa: BLE001
             return {}

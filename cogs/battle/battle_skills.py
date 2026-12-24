@@ -780,6 +780,30 @@ class BattleSkillManager:
 
     # ── Round Execution Hooks ─────────────────────────────────────────────────
 
+    def _auto_select_npc_signature_skills(self, logs: list[str]) -> None:
+        """Let authored NPC loadouts use their normal Blader/Bit Beast skill slots."""
+        controller = getattr(self.s, "npc_controller", None)
+        if controller is None:
+            return
+        key = str(getattr(controller, "key", ""))
+        if not key or key not in self.states:
+            return
+        if not (getattr(controller, "avatar_id", None) or getattr(controller, "bit_beast_id", None)):
+            return
+        st = self._state_for(key)
+        if getattr(controller, "avatar_id", None) and not st.blader_pending and st.blader_used_round != self.round:
+            for slot in (3, 2, 1):
+                ok, _ = self.can_activate_blader_skill(key, slot)
+                if ok:
+                    self.select_blader_skill(key, slot)
+                    break
+        if getattr(controller, "bit_beast_id", None) and not st.bit_beast_pending and st.bit_beast_used_round != self.round:
+            for slot in (3, 2, 1):
+                ok, _ = self.can_activate_bit_beast_skill(key, slot)
+                if ok:
+                    self.select_bit_beast_skill(key, slot)
+                    break
+
     def begin_round(self, logs: list[str]) -> None:
         if self.prepared_round == self.round:
             return
@@ -787,6 +811,7 @@ class BattleSkillManager:
 
         # Ensure turn energy is charged
         self.on_turn_start(self.round)
+        self._auto_select_npc_signature_skills(logs)
 
         for key, original in list(self.sealed_bonus_snapshots.items()):
             if self.debuffs.get((key, 'skill_seal'), 0) < self.round:
@@ -962,7 +987,35 @@ class BattleSkillManager:
                     self.put(key, 'guard_def', 1, defense=bval)
 
         eff_type = raw.get("effect_type")
-        if eff_type == "dual_buff":
+        if eff_type == "cold_calculation":
+            self._signature_damage(key, other, int(raw.get("damage", 250)), "Cold Calculation", logs)
+            self.put(key, "guard_def_pct", max(1, int(raw.get("def_buff_turns", 2))), pct=float(raw.get("def_buff_pct", 0.12)))
+            self._sap_energy(other, int(raw.get("energy_sap", 10)))
+        elif eff_type == "blitzkrieg_lockdown":
+            turns = max(1, int(raw.get("turns", 1)))
+            self.put(key, "tactical_mitigate", turns, pct=float(raw.get("damage_reduction", 0.35)))
+            self._signature_damage(key, other, int(raw.get("damage", 490)), "Blitzkrieg Lockdown", logs)
+            self._drain_stamina(other, float(raw.get("stamina_drain_pct", 0.12)), key)
+            self._apply_wolborg_chill(other, raw, logs)
+        elif eff_type == "sub_zero_command_novae_rog":
+            total = int(raw.get("total_damage", 820))
+            hits = max(1, int(raw.get("hits", 2)))
+            per_hit = total // hits
+            for index in range(hits):
+                bonus = 0
+                if index == hits - 1:
+                    try:
+                        from .purification import effective_stats
+                        bonus = int(effective_stats(self.s, other).get("defense", 0) * 0.25 * float(raw.get("second_hit_def_ignore", 0.35)))
+                    except Exception:
+                        bonus = 0
+                self._signature_damage(key, other, per_hit + bonus, f"Sub-Zero Command ({index + 1}/{hits})", logs)
+            self._drain_stamina(other, float(raw.get("stamina_siphon_pct", 0.18)), key)
+            sm = getattr(self.s, "stamina_manager", None)
+            if sm and float(sm.stamina.get(key, 0)) > 0 and (not raw.get("requires_stamina_above_zero") or float(sm.stamina.get(key, 0)) > 0):
+                self.heal(key, int(raw.get("heal_hp", 200)), logs, "Sub-Zero Command")
+            self._apply_wolborg_frozen_lock(other, int(raw.get("frozen_lock_turns", 1)), logs)
+        elif eff_type == "dual_buff":
             self.action_bonus[key] = self.action_bonus.get(key, 0) + raw.get("atk_pct", 0.15)
             self.put(key, 'guard_def_pct', 1, pct=raw.get("def_pct", 0.15))
         elif eff_type == "tactical_guard":
@@ -980,7 +1033,47 @@ class BattleSkillManager:
         raw = skill.get("raw") or {}
         eff_type = raw.get("effect_type")
 
-        if eff_type == "attack_flat":
+        if eff_type == "glacial_crown_guard":
+            self.put(key, "shield", max(1, int(raw.get("turns", 2))), hp=int(raw.get("shield", 300)))
+            self.put(key, "glacial_crown_counter", max(1, int(raw.get("turns", 2))),
+                     damage=int(raw.get("counter_damage", 200)))
+            marks = self.effect(key, "wolborg_frost_marks") or {"marks": 0}
+            gained = max(0, int(raw.get("frost_mark_gain", 1)))
+            cap = max(0, int(raw.get("frost_mark_max", 3)))
+            current = min(cap, int(marks.get("marks", 0)) + gained)
+            self.put(key, "wolborg_frost_marks", 99, marks=current)
+            logs.append(f"❄️ **Glacial Crown Guard** — crystalline shield raised; Frost Marks {current}/{cap}; counter armed.")
+        elif eff_type == "cryo_gauntlet_counter":
+            turns = max(1, int(raw.get("turns", 1)))
+            self.put(key, "bb_mitigate", turns, pct=float(raw.get("damage_reduction", 0.35)))
+            self.put(key, "cryo_gauntlet_counter", turns,
+                     damage=int(raw.get("retaliation_damage", 480)),
+                     frost_bonus=int(raw.get("frost_mark_bonus", 60)))
+            self._apply_wolborg_chill(other, raw, logs)
+            logs.append("🐺 **Cryo-Gauntlet Counter** — braced for impact; retaliation armed.")
+        elif eff_type == "absolute_zero_crystal_fang_tempest":
+            mark_state = self.effect(key, "wolborg_frost_marks") or {"marks": 0}
+            marks = min(int(raw.get("frost_mark_consume_max", 3)), int(mark_state.get("marks", 0) or 0))
+            self.put(key, "wolborg_frost_marks", 99, marks=max(0, int(mark_state.get("marks", 0) or 0) - marks))
+            total = int(raw.get("total_damage", 760)) + marks * int(raw.get("frost_mark_bonus", 60))
+            hits = max(1, int(raw.get("hits", 3)))
+            base, remainder = divmod(total, hits)
+            for index in range(hits):
+                hit = base + (1 if index < remainder else 0)
+                if index == hits - 1:
+                    try:
+                        from .purification import effective_stats
+                        hit += int(effective_stats(self.s, other).get("defense", 0) * 0.25 * float(raw.get("final_hit_def_ignore", 0.30)))
+                    except Exception:
+                        pass
+                self._signature_damage(key, other, hit, f"Crystal Fang Tempest ({index + 1}/{hits})", logs)
+            self._drain_stamina(other, float(raw.get("stamina_siphon_pct", 0.15)), key)
+            sm = getattr(self.s, "stamina_manager", None)
+            if sm and float(sm.stamina.get(key, 0)) > 0 and (not raw.get("requires_stamina_above_zero") or float(sm.stamina.get(key, 0)) > 0):
+                self.heal(key, int(raw.get("heal_hp", 240)), logs, "Crystal Fang Tempest")
+            self._apply_wolborg_frozen_lock(other, int(raw.get("frozen_lock_turns", 1)), logs)
+            logs.append(f"🐺❄️ **Frost Marks consumed:** {marks}; bonus damage: {marks * int(raw.get('frost_mark_bonus', 60))}.")
+        elif eff_type == "attack_flat":
             self.action_bonus[key] = self.action_bonus.get(key, 0) + (raw.get("value", 25) / 100.0)
         elif eff_type == "attack_pct_crit":
             self.action_bonus[key] = self.action_bonus.get(key, 0) + raw.get("atk_pct", 0.35)
@@ -1074,16 +1167,62 @@ class BattleSkillManager:
 
             self.heal(key, heal_amt, logs, "Void Cataclysm")
 
+    def _signature_damage(self, key: str, other: str, amount: int, label: str, logs: list[str]) -> int:
+        from .combat_rules import damage_hp
+        before = int(self.s.hp.get(other, 0))
+        self.s.hp[other], actual = damage_hp(before, max(0, int(amount)))
+        logs.append(f"❄️ **{label}** — {actual} damage!")
+        return actual
+
+    def _sap_energy(self, key: str, amount: int) -> None:
+        st = self._state_for(key)
+        st.blader_energy = max(0, st.blader_energy - max(0, amount))
+        st.bit_beast_energy = max(0, st.bit_beast_energy - max(0, amount))
+
+    def _drain_stamina(self, target: str, pct: float, owner: str) -> float:
+        sm = getattr(self.s, "stamina_manager", None)
+        if not sm:
+            return 0.0
+        before = max(0.0, float(sm.stamina.get(target, 0.0)))
+        drained = round(before * max(0.0, min(1.0, pct)), 2)
+        sm.stamina[target] = max(0.0, before - drained)
+        if self.s.hp.get(owner, 0) > 0:
+            sm.stamina[owner] = min(sm.cap_for(owner), float(sm.stamina.get(owner, 0.0)) + drained)
+        return drained
+
+    def _apply_wolborg_chill(self, target: str, raw: dict, logs: list[str]) -> None:
+        from . import wolborg
+        turns = max(0, int(raw.get("chilled_turns", 0)))
+        if turns:
+            state = wolborg.get_state(self.s, target)
+            state["chilled_turns"] = turns
+            state["chilled_atk_mod"] = float(raw.get("chilled_atk_mod", -0.15))
+            state["chilled_drain_bonus"] = 0.0
+            self.put(target, "signature_chill", turns, pct=state["chilled_atk_mod"])
+            pct = int(round(abs(state["chilled_atk_mod"]) * 100))
+            logs.append(f"🥶 **Chilled** — target ATK reduced by {pct}% for {turns} turn(s).")
+
+    def _apply_wolborg_frozen_lock(self, target: str, turns: int, logs: list[str]) -> None:
+        if turns <= 0:
+            return
+        from . import wolborg
+        wolborg.apply_frozen_lock(self.s, target, logs=logs)
+        state = wolborg.get_state(self.s, target)
+        state["frozen_lock_turns"] = max(int(state.get("frozen_lock_turns", 0)), turns)
+
     # ── Combat Modifiers for Managers ─────────────────────────────────────────
 
     def stat_multiplier(self, key: str, stat: str) -> float:
         e = self.effect(key, 'technique_stats')
         empower = self.effect(key, 'skill_empower')
         gdef = self.effect(key, 'guard_def_pct')
+        chill = self.effect(key, 'signature_chill')
         mult = 1.0 + (e.get(stat, 0) if e else 0) + (empower.get(stat, 0) if empower else 0)
         if stat == 'defense' and gdef:
             mult += gdef.get('pct', 0)
-        return mult
+        if stat == 'attack' and chill:
+            mult += chill.get('pct', 0)
+        return max(0.0, mult)
 
     def pierce(self, key: str) -> float:
         return self.action_pierce.get(key, 0.0)
@@ -1250,6 +1389,16 @@ class BattleSkillManager:
         if actual <= 0 or move not in ('attack', 'special'):
             return
         self.incoming[other] = self.incoming.get(other, 0) + actual
+        crown = self.effect(other, "glacial_crown_counter")
+        if crown and self.s.hp.get(other, 0) > 0:
+            self.rider(other, key, float(crown.get("damage", 200)), "Glacial Crown Frost Counter", logs)
+        gauntlet = self.effect(other, "cryo_gauntlet_counter")
+        if gauntlet and self.s.hp.get(other, 0) > 0:
+            mark_state = self.effect(other, "wolborg_frost_marks") or {"marks": 0}
+            marks = int(mark_state.get("marks", 0) or 0)
+            amount = int(gauntlet.get("damage", 480)) + marks * int(gauntlet.get("frost_bonus", 60))
+            self.retaliation.append((other, key, amount, "Cryo-Gauntlet Counter"))
+            self.put(other, "wolborg_frost_marks", 99, marks=0)
         if self.split_success.pop(key, False) and self.s.hp.get(key, 0) > 0:
             self.stamina(key, 0.4)
             logs.append('🐯 **Tiger Claw** — all 3 strikes connect; +0.4 stamina!')

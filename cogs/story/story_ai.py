@@ -278,7 +278,8 @@ class LeagueOpponent:
 
     def __init__(self, member, blade: dict, difficulty: str,
                  level: int = 100, hp_gain: int = 0,
-                 rng=None, avatar_id: Optional[str] = None) -> None:
+                 rng=None, avatar_id: Optional[str] = None,
+                 bit_beast_id: Optional[str] = None) -> None:
         self.member = member
         self.key = str(member.id)
         self.blade = blade
@@ -290,6 +291,8 @@ class LeagueOpponent:
         # `BattleSession._avatar_card_for`, which looks it up straight from the
         # avatar roster — an NPC has no profile to equip anything from.
         self.avatar_id = avatar_id
+        # Optional signature Bit Beast, loaded by BattleSession from the same roster.
+        self.bit_beast_id = bit_beast_id
         # Read by `BattleSession._profile_for`. Empty on purpose: an opponent
         # has no parts, no avatar and no mastery.
         self.profile: dict = {}
