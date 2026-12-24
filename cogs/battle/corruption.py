@@ -305,7 +305,7 @@ def special_stat_for(session: Any, key: str, base_special: Optional[float]) -> O
 
 
 def special_damage_multiplier(session: Any, key: str) -> float:
-    """Return Stage 1 (1.5x) / Stage 2 (1.95x) Special multiplier dynamically."""
+    """Return Stage 1 (2x) / Stage 2 (3.4x) Special-stat multiplier dynamically."""
     st = state_for(session, key)
     if not st or not st.get("is_corrupted"):
         return 1.0
