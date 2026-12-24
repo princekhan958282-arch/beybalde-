@@ -1198,6 +1198,7 @@ class BattleSkillManager:
             state["chilled_turns"] = turns
             state["chilled_atk_mod"] = float(raw.get("chilled_atk_mod", -0.15))
             state["chilled_drain_bonus"] = 0.0
+            self.put(target, "signature_chill", turns, pct=state["chilled_atk_mod"])
             pct = int(round(abs(state["chilled_atk_mod"]) * 100))
             logs.append(f"🥶 **Chilled** — target ATK reduced by {pct}% for {turns} turn(s).")
 
@@ -1215,10 +1216,13 @@ class BattleSkillManager:
         e = self.effect(key, 'technique_stats')
         empower = self.effect(key, 'skill_empower')
         gdef = self.effect(key, 'guard_def_pct')
+        chill = self.effect(key, 'signature_chill')
         mult = 1.0 + (e.get(stat, 0) if e else 0) + (empower.get(stat, 0) if empower else 0)
         if stat == 'defense' and gdef:
             mult += gdef.get('pct', 0)
-        return mult
+        if stat == 'attack' and chill:
+            mult += chill.get('pct', 0)
+        return max(0.0, mult)
 
     def pierce(self, key: str) -> float:
         return self.action_pierce.get(key, 0.0)
