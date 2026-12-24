@@ -171,42 +171,51 @@ class TestWinterUpdate(unittest.TestCase):
 
     def test_vote_grants_2_winter_boxes_only_when_event_open(self):
         # Stub discord/aiohttp minimally to import _claim without discord.py
-        if "discord" not in sys.modules:
-            class _FakeCog:
-                def __init_subclass__(cls, **kw):
-                    pass
+        stub_keys = ("discord", "discord.app_commands", "discord.ext", "discord.ext.commands", "discord.ext.tasks", "aiohttp")
+        saved = {k: sys.modules[k] for k in stub_keys if k in sys.modules}
+        try:
+            if "discord" not in sys.modules:
+                class _FakeCog:
+                    def __init_subclass__(cls, **kw):
+                        pass
 
-            fake_discord = types.ModuleType("discord")
-            fake_app = types.ModuleType("discord.app_commands")
-            fake_app.command = lambda **kw: (lambda fn: fn)
-            fake_ext = types.ModuleType("discord.ext")
-            fake_cmds = types.ModuleType("discord.ext.commands")
-            fake_cmds.Cog = _FakeCog
-            fake_cmds.Bot = object
-            fake_tasks = types.ModuleType("discord.ext.tasks")
-            fake_tasks.loop = lambda **kw: (lambda fn: type("_L", (), {"before_loop": lambda self, f: f, "start": lambda self: None, "cancel": lambda self: None})())
-            fake_discord.app_commands = fake_app
-            fake_discord.ext = fake_ext
-            fake_discord.ui = types.SimpleNamespace(View=object, Button=object)
-            fake_discord.ButtonStyle = types.SimpleNamespace(link=5)
-            fake_discord.Embed = object
-            fake_discord.Color = types.SimpleNamespace(orange=lambda: 0, blurple=lambda: 0, green=lambda: 0)
-            sys.modules["discord"] = fake_discord
-            sys.modules["discord.app_commands"] = fake_app
-            sys.modules["discord.ext"] = fake_ext
-            sys.modules["discord.ext.commands"] = fake_cmds
-            sys.modules["discord.ext.tasks"] = fake_tasks
-        if "aiohttp" not in sys.modules:
-            fake_aio = types.ModuleType("aiohttp")
-            fake_aio.ClientTimeout = lambda **kw: None
-            fake_aio.ClientSession = object
-            fake_aio.ContentTypeError = Exception
-            fake_aio.ClientError = Exception
-            sys.modules["aiohttp"] = fake_aio
+                fake_discord = types.ModuleType("discord")
+                fake_app = types.ModuleType("discord.app_commands")
+                fake_app.command = lambda **kw: (lambda fn: fn)
+                fake_ext = types.ModuleType("discord.ext")
+                fake_cmds = types.ModuleType("discord.ext.commands")
+                fake_cmds.Cog = _FakeCog
+                fake_cmds.Bot = object
+                fake_tasks = types.ModuleType("discord.ext.tasks")
+                fake_tasks.loop = lambda **kw: (lambda fn: type("_L", (), {"before_loop": lambda self, f: f, "start": lambda self: None, "cancel": lambda self: None})())
+                fake_discord.app_commands = fake_app
+                fake_discord.ext = fake_ext
+                fake_discord.ui = types.SimpleNamespace(View=object, Button=object)
+                fake_discord.ButtonStyle = types.SimpleNamespace(link=5)
+                fake_discord.Embed = object
+                fake_discord.Color = types.SimpleNamespace(orange=lambda: 0, blurple=lambda: 0, green=lambda: 0)
+                sys.modules["discord"] = fake_discord
+                sys.modules["discord.app_commands"] = fake_app
+                sys.modules["discord.ext"] = fake_ext
+                sys.modules["discord.ext.commands"] = fake_cmds
+                sys.modules["discord.ext.tasks"] = fake_tasks
+            if "aiohttp" not in sys.modules:
+                fake_aio = types.ModuleType("aiohttp")
+                fake_aio.ClientTimeout = lambda **kw: None
+                fake_aio.ClientSession = object
+                fake_aio.ContentTypeError = Exception
+                fake_aio.ClientError = Exception
+                sys.modules["aiohttp"] = fake_aio
 
-        spec = importlib.util.spec_from_file_location("_vote_test_mod", ROOT / "cogs" / "vote.py")
-        vote = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(vote)
+            spec = importlib.util.spec_from_file_location("_vote_test_mod", ROOT / "cogs" / "vote.py")
+            vote = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(vote)
+        finally:
+            for k in stub_keys:
+                if k in saved:
+                    sys.modules[k] = saved[k]
+                else:
+                    sys.modules.pop(k, None)
 
         p_open: dict = {}
         with patch.object(C, "load_event_state", return_value={"override_phase": "active"}):

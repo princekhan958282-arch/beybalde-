@@ -71,10 +71,20 @@ def _grant_booster_pack_sync(profile: dict, user_id: int) -> str:
         return "📦 Booster Pack unavailable — granted **+12,000** 🪙"
 
 
-def _grant_avatar_pack_sync(profile: dict, tier: str, *, channel_id: int | None = None, tag: str = "xmas") -> str:
+def _grant_avatar_pack_sync(
+    profile: dict,
+    tier: str,
+    *,
+    channel_id: int | None = None,
+    tag: str = "xmas",
+    seq: int = 0,
+) -> tuple[str, dict | None]:
     """Roll 1 Avatar from the requested pack tier and enqueue in ;avatarrewards."""
     try:
+        from uuid import uuid4
+
         from cogs.avatar import avatar_engine
+        from cogs.avatar.avatar_engine import avatar_is_available
         from cogs.avatar.avatar_rewards import enqueue
         from cogs.avatar.avatar_shop import PACK_GUARANTEE, PACK_POOL, _pull_from_pool
 
@@ -82,7 +92,7 @@ def _grant_avatar_pack_sync(profile: dict, tier: str, *, channel_id: int | None 
         all_avatars = avatar_engine.get_all_avatars()
         by_rarity: dict[str, list[dict]] = {}
         for av in all_avatars:
-            if not avatar_engine.avatar_is_available(av):
+            if not avatar_is_available(av):
                 continue
             by_rarity.setdefault(str(av.get("rarity") or "Common"), []).append(av)
         pool = list(PACK_POOL.get(t, ("Common", "Rare")))
@@ -92,18 +102,44 @@ def _grant_avatar_pack_sync(profile: dict, tier: str, *, channel_id: int | None 
             av = _pull_from_pool(t, list(by_rarity.keys()), by_rarity)
         if not av:
             profile["coins"] = int(profile.get("coins", 0) or 0) + 6_000
-            return f"🖼️ {t.title()} Avatar Pack unavailable — granted **+6,000** 🪙"
-        enqueue(
+            return f"🖼️ {t.title()} Avatar Pack unavailable — granted **+6,000** 🪙", None
+        reward = enqueue(
             profile,
             av["id"],
-            reward_id=f"{tag}:{time.time_ns()}",
+            reward_id=f"{tag}:{time.time_ns()}:{seq}:{uuid4().hex[:6]}",
             channel_id=channel_id,
         )
-        return f"🖼️ **{av.get('name', av['id'])}** (*{av.get('rarity', t.title())}*) queued in `;avatarrewards`"
+        return f"🖼️ **{av.get('name', av['id'])}** (*{av.get('rarity', t.title())}*) queued in `;avatarrewards`", reward
     except Exception:
         log.exception("christmas avatar pack grant failed")
         profile["coins"] = int(profile.get("coins", 0) or 0) + 6_000
-        return f"🖼️ {tier.title()} Avatar Pack fallback — granted **+6,000** 🪙"
+        return f"🖼️ {tier.title()} Avatar Pack fallback — granted **+6,000** 🪙", None
+
+
+async def _present_avatar_rewards(
+    bot: commands.Bot,
+    user_id: int,
+    rewards: list[dict],
+    channel=None,
+) -> None:
+    """Best-effort immediate Keep/Sell prompt for already-persisted avatar rewards."""
+    if not rewards:
+        return
+    try:
+        from cogs.avatar.avatar_rewards import present
+    except Exception:
+        log.exception("failed to import avatar_rewards.present")
+        return
+    for reward in rewards:
+        try:
+            await present(bot, user_id, reward, channel)
+        except Exception:
+            log.warning(
+                "Could not immediately present avatar reward %s for %s; recoverable via ;avatarrewards",
+                reward.get("id"),
+                user_id,
+                exc_info=True,
+            )
 
 
 async def _player_attack_stat(user_id: int) -> tuple[int, str] | None:
@@ -322,18 +358,21 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
         self, user_id: int, item_key: str, *, channel_id: int | None = None
     ) -> tuple[discord.Embed, bool]:
         override = self._override()
-        extra_lines: list[str] = []
-
         def txn(profile: dict):
+            extra_lines: list[str] = []
+            pending_rewards: list[dict] = []
             res = C.buy_shop_item(profile, item_key, override=override)
             item = res["item"]
             kind = item["kind"]
             if kind == "booster_pack":
                 extra_lines.append(_grant_booster_pack_sync(profile, user_id))
             elif kind == "avatar_pack":
-                extra_lines.append(
-                    _grant_avatar_pack_sync(profile, str(item["value"]), channel_id=channel_id, tag="xmas_shop")
+                note, reward = _grant_avatar_pack_sync(
+                    profile, str(item["value"]), channel_id=channel_id, tag="xmas_shop"
                 )
+                extra_lines.append(note)
+                if reward:
+                    pending_rewards.append(reward)
             elif kind == "profile_theme":
                 extra_lines.append("✨ Equipped automatically! Run `;profile` to see it.")
             elif kind == "info_theme":
@@ -344,6 +383,8 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
                 extra_lines.append(f"⚡ 10× EXP Surge extended by **+{item['value']}m**!")
             elif kind == "coins":
                 extra_lines.append(f"🪙 **+{int(item['value']):,}** Beycoins added!")
+            res["extra_lines"] = extra_lines
+            res["pending_rewards"] = pending_rewards
             return res
 
         try:
@@ -354,6 +395,12 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
                 False,
             )
 
+        pending_rewards = res.get("pending_rewards") or []
+        if pending_rewards:
+            channel = self.bot.get_channel(int(channel_id)) if channel_id else None
+            await _present_avatar_rewards(self.bot, user_id, pending_rewards, channel)
+
+        extra_lines = res.get("extra_lines") or []
         item = res["item"]
         desc = (
             f"Purchased **{item['emoji']} {item['name']}** for **{res['spent']:,} ❄️**!\n"
@@ -470,7 +517,11 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
                     style=discord.ButtonStyle.blurple,
                 )
                 async def btn_challenge(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-                    boss_cog = self.bot.get_cog("Bosses") or self.bot.get_cog("BossBattle")
+                    boss_cog = (
+                        self.bot.get_cog("Boss")
+                        or self.bot.get_cog("Bosses")
+                        or self.bot.get_cog("BossBattle")
+                    )
                     if boss_cog is None or not hasattr(boss_cog, "launch"):
                         return await interaction.response.send_message(
                             "⚠️ Boss battle system is unavailable right now.", ephemeral=True
@@ -612,15 +663,19 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
     async def xmas_claim(self, ctx: commands.Context) -> None:
         """Claim your daily 5-day Advent Calendar reward."""
         override = self._override()
-        pack_note = ""
 
         def txn(profile: dict):
-            nonlocal pack_note
+            pack_note = ""
+            pending_rewards: list[dict] = []
             res = C.claim_advent(profile, override=override)
             if res.get("avatar_pack"):
-                pack_note = _grant_avatar_pack_sync(
+                pack_note, reward = _grant_avatar_pack_sync(
                     profile, str(res["avatar_pack"]), channel_id=ctx.channel.id, tag="xmas_advent"
                 )
+                if reward:
+                    pending_rewards.append(reward)
+            res["pack_note"] = pack_note
+            res["pending_rewards"] = pending_rewards
             return res
 
         try:
@@ -628,6 +683,9 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
         except C.EventError as exc:
             return await ctx.send(f"❄️ {exc}")
 
+        await _present_avatar_rewards(self.bot, ctx.author.id, res.get("pending_rewards") or [], ctx.channel)
+
+        pack_note = res.get("pack_note") or ""
         lines = [
             f"❄️ **+{res['base_snowflakes']:,}** Snowflakes",
             f"🎁 **+{res['presents']}** Mystery Present Box(es)",
@@ -658,16 +716,22 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
     @xmas.command(name="open", aliases=["unbox"])
     async def xmas_open(self, ctx: commands.Context, count: int = 1) -> None:
         """Open 1–10 Winter Boxes."""
-        pack_notes: list[str] = []
 
         def txn(profile: dict):
+            pack_notes: list[str] = []
+            pending_rewards: list[dict] = []
             res = C.open_presents(profile, count)
-            for tier in res["avatar_packs"]:
-                pack_notes.append(
-                    _grant_avatar_pack_sync(profile, tier, channel_id=ctx.channel.id, tag="xmas_box")
+            for idx, tier in enumerate(res["avatar_packs"]):
+                note, reward = _grant_avatar_pack_sync(
+                    profile, tier, channel_id=ctx.channel.id, tag="xmas_box", seq=idx
                 )
+                pack_notes.append(note)
+                if reward:
+                    pending_rewards.append(reward)
             for _ in range(res["booster_packs"]):
                 pack_notes.append(_grant_booster_pack_sync(profile, ctx.author.id))
+            res["pack_notes"] = pack_notes
+            res["pending_rewards"] = pending_rewards
             return res
 
         try:
@@ -675,6 +739,9 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
         except C.EventError as exc:
             return await ctx.send(f"🎁 {exc}")
 
+        await _present_avatar_rewards(self.bot, ctx.author.id, res.get("pending_rewards") or [], ctx.channel)
+
+        pack_notes = res.get("pack_notes") or []
         body = "\n".join(res["lines"])
         if pack_notes:
             body += "\n\n**Pack Pulls:**\n" + "\n".join(pack_notes)
