@@ -19,7 +19,7 @@ BASE = {
     "id": "STORY_UNKNOWN_REVENANT", "name": "Unknown",
     "rarity": "Exclusive", "type": "Balance", "spin_direction": "Left",
     "story_unknown": True,
-    "description": "Unknown copies the opposing Bey's abilities and deals 50% more damage.",
+    "description": "Unknown copies the opposing Bey's abilities, deals 50% more damage, and steals 3 battle stamina every third turn.",
     "image_url": "https://cdn.discordapp.com/attachments/1510856884943454208/1585919316535156826/unknown.png?ex=6b2f69f6&is=6b2e1876&hm=9a100f3fd189e9245e976f9382162b76d5519e4d064b3c7998c2c4a2d8af5b34&",
     "stats": {"hp": 410, "attack": 360, "defense": 400, "stamina": 320, "special": 280},
     "abilities": [],
@@ -30,7 +30,7 @@ BASE = {
 CORRUPTED = {
     **BASE, "id": "STORY_UNKNOWN_REVENANT_ABYSS", "name": "Unknown CM",
     "story_corrupted": True,
-    "description": "Unknown fully unleashes the darkness. All base core stats are doubled.",
+    "description": "Unknown fully unleashes the darkness. All base core stats are doubled; Abyssal Siphon steals 3 battle stamina every third turn.",
     "image_url": "https://cdn.discordapp.com/attachments/1510856884943454208/1585919354380357755/unknown_CM.png?ex=6b2f69ff&is=6b2e187f&hm=6befaf317e271660459422ea3363f8f460e779d7ccede69f392c70cb490ca6ed&",
     "stats": {stat: value * 2 for stat, value in BASE["stats"].items()},
 }
@@ -299,7 +299,7 @@ class UnknownView(discord.ui.View):
             description="Complete the Trial of the Abyss: Power → Endurance → Will.\n"
                         "Defeat Unknown in both phases to inherit Corruption for your equipped Bey.\n\n"
                         "⚠️ **Risk:** a loss or forfeit against Unknown (either phase) permanently destroys the exact Bey you used. Trials and draws do not destroy it.\n"
-                        "🌑 After turn 10 of either Unknown phase, all your HP recovery is sealed. Battle Stamina recovery remains available.",
+                        "🌑 After every third turn, Unknown steals up to 3 battle stamina. After turn 10 of either phase, all your HP recovery is sealed. Battle Stamina recovery remains available.",
             colour=0x452758)
 
     @discord.ui.button(label="Accept Risk & Enter Trial", style=discord.ButtonStyle.danger)

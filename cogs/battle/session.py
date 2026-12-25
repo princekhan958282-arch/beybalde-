@@ -1792,6 +1792,10 @@ class BattleSession:
         # Applied before the Stamina-KO check so a blade drained to 0 this
         # round is resolved immediately rather than a round late.
         round_log.extend(self.attrition.apply_round(self.round))
+        # Unknown's end-of-turn siphon must resolve before the shared
+        # stamina-KO check, including a drain of the opponent's last point.
+        for key, other in ((k1, k2), (k2, k1)):
+            unknown_rules.end_round_siphon(self, key, other, round_log)
 
         # ── Stamina KO ────────────────────────────────────────────────────────
         for key in (k1, k2):
