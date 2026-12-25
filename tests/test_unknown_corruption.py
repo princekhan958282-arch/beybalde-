@@ -201,6 +201,9 @@ async def test_story_entry_runs_normal_sessions_and_destroys_only_losing_unknown
                 st.blader_energy = bs["cost"]
                 st.bit_beast_energy = bb["cost"]
                 st.last_charged_turn = session.round
+                # Validate the authored slots independently of the AI policy.
+                assert manager.select_blader_skill(nk, slot)[0]
+                assert manager.select_bit_beast_skill(nk, slot)[0]
                 logs = []
                 manager.begin_round(logs)
                 assert st.last_skill == slot and st.blader_energy == 0
@@ -684,3 +687,69 @@ def test_corruption_counts_individual_landed_hits_not_projected_counters():
     C.record_round_hits(s,"1","2","special","defense",{"1":80,"2":0},99,99,[],
                      landed_hits={"1":2,"2":0},landed_counters={"1":0,"2":0})
     assert C.state_for(s,"1")["hits_count"]==2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("equipped", [True, False])
+async def test_iq5_chooses_both_skill_pools_in_normal_combat(monkeypatch, tmp_path, equipped):
+    from cogs.battle.session import BattleSession
+    from cogs.story.story_ai import LeagueOpponent
+    from cogs.story.story_match import NPCFighter
+    from cogs.core.constants import MOVE_ATTACK, MOVE_SPECIAL, MOVE_STAMINA, MOVE_DEFENSE
+    from utils import database as DB
+    from utils.userstore import UserStore
+
+    store = UserStore(str(tmp_path / "iq5.db"))
+    store.ensure_ready()
+    monkeypatch.setattr(DB, "USER_STORE", store)
+    monkeypatch.setattr(BattleSession, "_battle_card_file", AsyncMock(return_value=None))
+    p = DB._default_profile("55")
+    p.update(active_beyblade="Victory Valkyrie", inventory=["Victory Valkyrie"])
+    store.put_one("55", p)
+    player = SimpleNamespace(id=55, display_name="Tester", mention="<@55>", bot=False)
+    npc = NPCFighter(9017, "Trial")
+    blade = DB.get_beyblade("Void Longinus")
+    ctrl = LeagueOpponent(npc, blade, "nightmare",
+                          avatar_id="avatar_x003" if equipped else None,
+                          bit_beast_id="avatar_bb_dragoon" if equipped else None)
+    session = await BattleSession.create(
+        bot=SimpleNamespace(dispatch=lambda *a: None),
+        channel=SimpleNamespace(send=AsyncMock()), p1=player, p2=npc,
+        blade1=DB.get_beyblade("Victory Valkyrie"), blade2=blade,
+        npc_controller=ctrl, payout=False, avatars_enabled=True)
+    nk, pk = "9017", "55"
+    try:
+        manager = session.skills_manager
+        st = manager.states[nk]
+        # The signature Special buff shouldn't fire on Stamina. The choice
+        # is blind to the player's current move.
+        session.moves = {nk: MOVE_STAMINA, pk: MOVE_ATTACK}
+        if equipped:
+            assert manager._iq5_skill_slot(nk, bit_beast=False) != 3
+            session.moves[nk] = MOVE_SPECIAL
+            assert manager._iq5_skill_slot(nk, bit_beast=False) == 3
+            session.moves[nk] = MOVE_ATTACK
+            st.bit_beast_energy = 30
+            assert manager._iq5_skill_slot(nk, bit_beast=True) is None
+            session.hp[nk] = int(session.max_hp_per_player[nk] * .3)
+            assert manager._iq5_skill_slot(nk, bit_beast=True) == 1
+            session.hp[nk] = session.max_hp_per_player[nk]
+        session.moves = {nk: MOVE_ATTACK, pk: MOVE_DEFENSE}
+        st.bit_beast_energy = 100
+        st.last_charged_turn = session.round
+        choice = manager._iq5_skill_slot(nk, bit_beast=False)
+        bb_choice = manager._iq5_skill_slot(nk, bit_beast=True)
+        session.moves[pk] = MOVE_ATTACK
+        assert choice == manager._iq5_skill_slot(nk, bit_beast=False)
+        assert bb_choice == manager._iq5_skill_slot(nk, bit_beast=True)
+        assert choice and bb_choice
+        session.moves[pk] = MOVE_DEFENSE
+        logs = []
+        manager.begin_round(logs)
+        assert st.last_skill == choice and st.blader_energy < 100
+        assert st.bit_beast_energy < 100
+        assert manager.get_blader_skills(nk)[choice-1]["name"] in " ".join(logs)
+        assert manager.get_bit_beast_skills(nk)[bb_choice-1]["name"] in " ".join(logs)
+        assert manager.states[pk].blader_energy == 100
+    finally:
+        store.close()
