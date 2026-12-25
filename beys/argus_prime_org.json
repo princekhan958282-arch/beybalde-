@@ -15,13 +15,13 @@
   "abilities": [
     {
       "name": "Hundred-Eyed Vigil",
-      "description": "Gain one Eye each round, up to 6. Each Eye grants 10% base ATK and 10% critical chance. Taking damage closes two Eyes.",
+      "description": "Gain one Eye each round, up to 6. Each Eye grants +10% base ATK, +10 percentage points Critical Strike chance and +10 percentage points Critical Hit chance. Both crit chances start at 5% and reach 65% at six Eyes. Taking damage closes two Eyes. Critical Hit applies to Attack and Special, deals 1.5x damage and ignores 60% DEF.",
       "trigger": "passive",
       "chain": [],
       "crit_chance": 60,
       "rules": [
         {
-          "when": "passive",
+          "when": "on_round_start",
           "do": [
             {
               "op": "add_counter",
@@ -32,7 +32,7 @@
           ]
         },
         {
-          "when": "passive",
+          "when": "on_round_start",
           "if": [
             {
               "cond": "counter_at_least",
@@ -53,13 +53,15 @@
               "turns": 1
             },
             {
-              "op": "crit_chance",
-              "value": 10
+              "op": "gimmick_chance",
+              "gimmick": "critical_strike",
+              "value": 10,
+              "turns": 1
             }
           ]
         },
         {
-          "when": "passive",
+          "when": "on_round_start",
           "if": [
             {
               "cond": "counter_at_least",
@@ -80,13 +82,15 @@
               "turns": 1
             },
             {
-              "op": "crit_chance",
-              "value": 20
+              "op": "gimmick_chance",
+              "gimmick": "critical_strike",
+              "value": 20,
+              "turns": 1
             }
           ]
         },
         {
-          "when": "passive",
+          "when": "on_round_start",
           "if": [
             {
               "cond": "counter_at_least",
@@ -107,13 +111,15 @@
               "turns": 1
             },
             {
-              "op": "crit_chance",
-              "value": 30
+              "op": "gimmick_chance",
+              "gimmick": "critical_strike",
+              "value": 30,
+              "turns": 1
             }
           ]
         },
         {
-          "when": "passive",
+          "when": "on_round_start",
           "if": [
             {
               "cond": "counter_at_least",
@@ -134,13 +140,15 @@
               "turns": 1
             },
             {
-              "op": "crit_chance",
-              "value": 40
+              "op": "gimmick_chance",
+              "gimmick": "critical_strike",
+              "value": 40,
+              "turns": 1
             }
           ]
         },
         {
-          "when": "passive",
+          "when": "on_round_start",
           "if": [
             {
               "cond": "counter_at_least",
@@ -161,13 +169,15 @@
               "turns": 1
             },
             {
-              "op": "crit_chance",
-              "value": 50
+              "op": "gimmick_chance",
+              "gimmick": "critical_strike",
+              "value": 50,
+              "turns": 1
             }
           ]
         },
         {
-          "when": "passive",
+          "when": "on_round_start",
           "if": [
             {
               "cond": "counter_at_least",
@@ -188,8 +198,10 @@
               "turns": 1
             },
             {
-              "op": "crit_chance",
-              "value": 60
+              "op": "gimmick_chance",
+              "gimmick": "critical_strike",
+              "value": 60,
+              "turns": 1
             }
           ]
         },
@@ -205,10 +217,179 @@
         },
         {
           "when": "passive",
+          "if": [
+            {
+              "cond": "counter_below",
+              "name": "argus_eyes",
+              "value": 1
+            }
+          ],
           "do": [
             {
               "op": "critical_hit",
               "chance": 0.05,
+              "dmg_mult": 1.5,
+              "def_ignore": 0.6,
+              "moves": [
+                "attack",
+                "special"
+              ]
+            }
+          ]
+        },
+        {
+          "when": "passive",
+          "if": [
+            {
+              "cond": "counter_at_least",
+              "name": "argus_eyes",
+              "value": 1
+            },
+            {
+              "cond": "counter_below",
+              "name": "argus_eyes",
+              "value": 2
+            }
+          ],
+          "do": [
+            {
+              "op": "critical_hit",
+              "chance": 0.15,
+              "dmg_mult": 1.5,
+              "def_ignore": 0.6,
+              "moves": [
+                "attack",
+                "special"
+              ]
+            }
+          ]
+        },
+        {
+          "when": "passive",
+          "if": [
+            {
+              "cond": "counter_at_least",
+              "name": "argus_eyes",
+              "value": 2
+            },
+            {
+              "cond": "counter_below",
+              "name": "argus_eyes",
+              "value": 3
+            }
+          ],
+          "do": [
+            {
+              "op": "critical_hit",
+              "chance": 0.25,
+              "dmg_mult": 1.5,
+              "def_ignore": 0.6,
+              "moves": [
+                "attack",
+                "special"
+              ]
+            }
+          ]
+        },
+        {
+          "when": "passive",
+          "if": [
+            {
+              "cond": "counter_at_least",
+              "name": "argus_eyes",
+              "value": 3
+            },
+            {
+              "cond": "counter_below",
+              "name": "argus_eyes",
+              "value": 4
+            }
+          ],
+          "do": [
+            {
+              "op": "critical_hit",
+              "chance": 0.35,
+              "dmg_mult": 1.5,
+              "def_ignore": 0.6,
+              "moves": [
+                "attack",
+                "special"
+              ]
+            }
+          ]
+        },
+        {
+          "when": "passive",
+          "if": [
+            {
+              "cond": "counter_at_least",
+              "name": "argus_eyes",
+              "value": 4
+            },
+            {
+              "cond": "counter_below",
+              "name": "argus_eyes",
+              "value": 5
+            }
+          ],
+          "do": [
+            {
+              "op": "critical_hit",
+              "chance": 0.45,
+              "dmg_mult": 1.5,
+              "def_ignore": 0.6,
+              "moves": [
+                "attack",
+                "special"
+              ]
+            }
+          ]
+        },
+        {
+          "when": "passive",
+          "if": [
+            {
+              "cond": "counter_at_least",
+              "name": "argus_eyes",
+              "value": 5
+            },
+            {
+              "cond": "counter_below",
+              "name": "argus_eyes",
+              "value": 6
+            }
+          ],
+          "do": [
+            {
+              "op": "critical_hit",
+              "chance": 0.55,
+              "dmg_mult": 1.5,
+              "def_ignore": 0.6,
+              "moves": [
+                "attack",
+                "special"
+              ]
+            }
+          ]
+        },
+        {
+          "when": "passive",
+          "if": [
+            {
+              "cond": "counter_at_least",
+              "name": "argus_eyes",
+              "value": 6
+            },
+            {
+              "cond": "counter_below",
+              "name": "argus_eyes",
+              "value": 7
+            }
+          ],
+          "do": [
+            {
+              "op": "critical_hit",
+              "chance": 0.65,
               "dmg_mult": 1.5,
               "def_ignore": 0.6,
               "moves": [
@@ -273,13 +454,13 @@
   },
   "ability": {
     "name": "Hundred-Eyed Vigil",
-    "description": "Gain one Eye each round, up to 6. Each Eye grants 10% base ATK and 10% critical chance. Taking damage closes two Eyes.",
+    "description": "Gain one Eye each round, up to 6. Each Eye grants +10% base ATK, +10 percentage points Critical Strike chance and +10 percentage points Critical Hit chance. Both crit chances start at 5% and reach 65% at six Eyes. Taking damage closes two Eyes. Critical Hit applies to Attack and Special, deals 1.5x damage and ignores 60% DEF.",
     "trigger": "passive",
     "chain": [],
     "crit_chance": 60,
     "rules": [
       {
-        "when": "passive",
+        "when": "on_round_start",
         "do": [
           {
             "op": "add_counter",
@@ -290,7 +471,7 @@
         ]
       },
       {
-        "when": "passive",
+        "when": "on_round_start",
         "if": [
           {
             "cond": "counter_at_least",
@@ -311,13 +492,15 @@
             "turns": 1
           },
           {
-            "op": "crit_chance",
-            "value": 10
+            "op": "gimmick_chance",
+            "gimmick": "critical_strike",
+            "value": 10,
+            "turns": 1
           }
         ]
       },
       {
-        "when": "passive",
+        "when": "on_round_start",
         "if": [
           {
             "cond": "counter_at_least",
@@ -338,13 +521,15 @@
             "turns": 1
           },
           {
-            "op": "crit_chance",
-            "value": 20
+            "op": "gimmick_chance",
+            "gimmick": "critical_strike",
+            "value": 20,
+            "turns": 1
           }
         ]
       },
       {
-        "when": "passive",
+        "when": "on_round_start",
         "if": [
           {
             "cond": "counter_at_least",
@@ -365,13 +550,15 @@
             "turns": 1
           },
           {
-            "op": "crit_chance",
-            "value": 30
+            "op": "gimmick_chance",
+            "gimmick": "critical_strike",
+            "value": 30,
+            "turns": 1
           }
         ]
       },
       {
-        "when": "passive",
+        "when": "on_round_start",
         "if": [
           {
             "cond": "counter_at_least",
@@ -392,13 +579,15 @@
             "turns": 1
           },
           {
-            "op": "crit_chance",
-            "value": 40
+            "op": "gimmick_chance",
+            "gimmick": "critical_strike",
+            "value": 40,
+            "turns": 1
           }
         ]
       },
       {
-        "when": "passive",
+        "when": "on_round_start",
         "if": [
           {
             "cond": "counter_at_least",
@@ -419,13 +608,15 @@
             "turns": 1
           },
           {
-            "op": "crit_chance",
-            "value": 50
+            "op": "gimmick_chance",
+            "gimmick": "critical_strike",
+            "value": 50,
+            "turns": 1
           }
         ]
       },
       {
-        "when": "passive",
+        "when": "on_round_start",
         "if": [
           {
             "cond": "counter_at_least",
@@ -446,8 +637,10 @@
             "turns": 1
           },
           {
-            "op": "crit_chance",
-            "value": 60
+            "op": "gimmick_chance",
+            "gimmick": "critical_strike",
+            "value": 60,
+            "turns": 1
           }
         ]
       },
@@ -463,10 +656,179 @@
       },
       {
         "when": "passive",
+        "if": [
+          {
+            "cond": "counter_below",
+            "name": "argus_eyes",
+            "value": 1
+          }
+        ],
         "do": [
           {
             "op": "critical_hit",
             "chance": 0.05,
+            "dmg_mult": 1.5,
+            "def_ignore": 0.6,
+            "moves": [
+              "attack",
+              "special"
+            ]
+          }
+        ]
+      },
+      {
+        "when": "passive",
+        "if": [
+          {
+            "cond": "counter_at_least",
+            "name": "argus_eyes",
+            "value": 1
+          },
+          {
+            "cond": "counter_below",
+            "name": "argus_eyes",
+            "value": 2
+          }
+        ],
+        "do": [
+          {
+            "op": "critical_hit",
+            "chance": 0.15,
+            "dmg_mult": 1.5,
+            "def_ignore": 0.6,
+            "moves": [
+              "attack",
+              "special"
+            ]
+          }
+        ]
+      },
+      {
+        "when": "passive",
+        "if": [
+          {
+            "cond": "counter_at_least",
+            "name": "argus_eyes",
+            "value": 2
+          },
+          {
+            "cond": "counter_below",
+            "name": "argus_eyes",
+            "value": 3
+          }
+        ],
+        "do": [
+          {
+            "op": "critical_hit",
+            "chance": 0.25,
+            "dmg_mult": 1.5,
+            "def_ignore": 0.6,
+            "moves": [
+              "attack",
+              "special"
+            ]
+          }
+        ]
+      },
+      {
+        "when": "passive",
+        "if": [
+          {
+            "cond": "counter_at_least",
+            "name": "argus_eyes",
+            "value": 3
+          },
+          {
+            "cond": "counter_below",
+            "name": "argus_eyes",
+            "value": 4
+          }
+        ],
+        "do": [
+          {
+            "op": "critical_hit",
+            "chance": 0.35,
+            "dmg_mult": 1.5,
+            "def_ignore": 0.6,
+            "moves": [
+              "attack",
+              "special"
+            ]
+          }
+        ]
+      },
+      {
+        "when": "passive",
+        "if": [
+          {
+            "cond": "counter_at_least",
+            "name": "argus_eyes",
+            "value": 4
+          },
+          {
+            "cond": "counter_below",
+            "name": "argus_eyes",
+            "value": 5
+          }
+        ],
+        "do": [
+          {
+            "op": "critical_hit",
+            "chance": 0.45,
+            "dmg_mult": 1.5,
+            "def_ignore": 0.6,
+            "moves": [
+              "attack",
+              "special"
+            ]
+          }
+        ]
+      },
+      {
+        "when": "passive",
+        "if": [
+          {
+            "cond": "counter_at_least",
+            "name": "argus_eyes",
+            "value": 5
+          },
+          {
+            "cond": "counter_below",
+            "name": "argus_eyes",
+            "value": 6
+          }
+        ],
+        "do": [
+          {
+            "op": "critical_hit",
+            "chance": 0.55,
+            "dmg_mult": 1.5,
+            "def_ignore": 0.6,
+            "moves": [
+              "attack",
+              "special"
+            ]
+          }
+        ]
+      },
+      {
+        "when": "passive",
+        "if": [
+          {
+            "cond": "counter_at_least",
+            "name": "argus_eyes",
+            "value": 6
+          },
+          {
+            "cond": "counter_below",
+            "name": "argus_eyes",
+            "value": 7
+          }
+        ],
+        "do": [
+          {
+            "op": "critical_hit",
+            "chance": 0.65,
             "dmg_mult": 1.5,
             "def_ignore": 0.6,
             "moves": [
