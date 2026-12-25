@@ -185,8 +185,28 @@ async def test_story_entry_runs_normal_sessions_and_destroys_only_losing_unknown
             nk, pk = str(session.players[1].id), str(player.id)
             assert session.blades[pk]["component_snapshot"]["instance_id"] == iid
             assert session.npc_controller.key == nk
-            if idx == 2:
-                assert not session.avatars_enabled
+            if idx < 3:
+                assert session.avatars_enabled
+                assert session.npc_controller.iq == 5
+                _, _, _, avatar_id, bit_beast_id = unknown.TRIALS[idx]
+                assert session.avatar_cards[nk]["id"] == avatar_id
+                assert session.bit_beast_cards[nk]["id"] == bit_beast_id
+                manager = session.skills_manager
+                st = manager.states[nk]
+                slot = {None: 1, 0: 1, 3: 2, 4: 3}[lose_at]
+                bs = manager.get_blader_skills(nk)[slot - 1]
+                bb = manager.get_bit_beast_skills(nk)[slot - 1]
+                assert bs["name"] == session.avatar_cards[nk]["skills"][slot - 1]["name"]
+                assert bb["name"] == session.bit_beast_cards[nk]["skills"][slot - 1]["name"]
+                st.blader_energy = bs["cost"]
+                st.bit_beast_energy = bb["cost"]
+                st.last_charged_turn = session.round
+                logs = []
+                manager.begin_round(logs)
+                assert st.last_skill == slot and st.blader_energy == 0
+                assert st.bit_beast_energy == 0
+                assert bs["name"] in " ".join(logs)
+                assert bb["name"] in " ".join(logs)
             if idx == 3:
                 assert session.npc_controller.iq == 6 and session.npc_controller.iq_label == "Grandmaster Pro"
                 assert session.blades[nk]["name"] == unknown.BASE["name"]
