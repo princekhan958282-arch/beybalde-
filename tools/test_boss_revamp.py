@@ -102,14 +102,17 @@ class Originals(unittest.TestCase):
             self.assertEqual(ability.crit_chance_bonus.get(P, 0), 0)
             engine.end_round()
         ability._fire('on_take_damage', P, E, blade, 'attack', 'loss', 0, 100, [])
-        self.assertEqual(ability.counters[P, 'argus_eyes'], 4)
+        self.assertEqual(ability.counters[P, 'argus_eyes'], 5)
         specs = ability.genetic.critical_hit_specs(P, blade, 'special')
-        self.assertAlmostEqual(specs[0]['chance'], .45)
+        self.assertAlmostEqual(specs[0]['chance'], .55)
         s.round += 1
         engine.start_round()
         ability._fire('on_round_start', P, E, blade, 'attack', 'mirror', 0, 0, [])
-        self.assertEqual(engine._values(P, 'critical_strike', 'gimmick_chance'), [.5])
-        self.assertEqual(ability.counters[P, 'argus_eyes'], 5)
+        self.assertEqual(engine._values(P, 'critical_strike', 'gimmick_chance'), [.6])
+        self.assertEqual(ability.counters[P, 'argus_eyes'], 6)
+        s.hp[P] = int(s.max_hp_per_player[P] * .60)
+        ability._fire('passive', P, E, blade, 'attack', 'win', 100, 0, [])
+        self.assertEqual(s.status.invulnerable_turns[P], 4)
 
     def test_argus_and_lionheart_reward_abilities_execute(self):
         s, _ = build('Dranzer')
@@ -124,7 +127,7 @@ class Originals(unittest.TestCase):
         self.assertEqual([sp['chance'] for sp in specs], [.15])
         s.hp[P] = 500
         s.ability._fire('passive', P, E, blade, 'attack', 'win', 100, 0, [])
-        self.assertEqual(s.status.invulnerable_turns[P], 5)
+        self.assertEqual(s.status.invulnerable_turns[P], 4)
         s.status.invulnerable_turns[P] = 0
         s.ability._fire('passive', P, E, blade, 'attack', 'win', 100, 0, [])
         self.assertEqual(s.status.invulnerable_turns[P], 0)  # Once per battle.

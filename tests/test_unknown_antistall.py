@@ -290,3 +290,53 @@ async def test_iq6_models_siphon_but_trials_do_not(monkeypatch, tmp_path):
         assert not logs and s.stamina_manager.stamina[pk] == 8
     finally:
         store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", [1, 2])
+async def test_unknown_true_special_and_defense_break(monkeypatch, tmp_path, phase):
+    s, store = await make_session(monkeypatch, tmp_path, phase, "Victory Valkyrie")
+    pk, nk = "55", "9017"
+    try:
+        s.round = 4
+        s.blades[nk]["abilities"] = []
+        s.status.set_invulnerable(pk, 5)
+        s.status.shield_hp[pk] = 1000
+        s.hp[nk] = s.max_hp_per_player[nk] - 500
+        s.moves = {nk: MOVE_SPECIAL, pk: MOVE_DEFENSE}
+        original_def = purification.effective_stats(s, pk)["defense"]
+        assert s.blades[nk]["special_move"]["true_damage"]
+        before_player = story_ai.project(s, pk, nk)
+        before_boss = story_ai.project(s, nk, pk)
+        assert before_boss.special_true_damage
+        assert not before_player.special_true_damage
+        simulated_boss, simulated_player = before_boss.clone(), before_player.clone()
+        report = boss_ai.resolve(simulated_boss, simulated_player, MOVE_SPECIAL, MOVE_DEFENSE, simulate=True)
+        assert report["dmg_to_b"] > 0
+        assert simulated_player.eff_defense == pytest.approx(before_player.eff_defense * .5)
+        assert simulated_player.unknown_defense_break_until == 7
+        assert U.defense_break_until(s, pk) == 0
+        damage, _, _, logs = s.attack_manager.resolve_pair(
+            nk, pk, MOVE_SPECIAL, MOVE_DEFENSE, s.blades[nk], s.blades[pk],
+            purification.effective_stats(s, nk), purification.effective_stats(s, pk))
+        assert damage > 0
+        assert s.status.get_shield(pk) == 1000
+        assert any("50%" in line and "DEF" in line for line in logs)
+        assert s.hp[nk] == s.max_hp_per_player[nk] - 201
+        assert U.defense_break_until(s, pk) == 7
+        for turn in (5, 6, 7, 8):
+            s.round = turn
+            factor = .5 if turn < 8 else 1
+            assert purification.effective_stats(s, pk)["defense"] == pytest.approx(original_def * factor)
+            projected = story_ai.project(s, pk, nk)
+            assert projected.eff_defense == pytest.approx(original_def * factor)
+        # Recast refreshes rather than stacking.
+        s.round = 8
+        U.special_cast(s, nk, pk, [])
+        s.round = 9
+        U.special_cast(s, nk, pk, [])
+        assert U.defense_break_until(s, pk) == 12
+        assert purification.effective_stats(s, pk)["defense"] == pytest.approx(original_def * .5)
+        assert U.defense_break_factor(s, nk) == 1
+    finally:
+        store.close()

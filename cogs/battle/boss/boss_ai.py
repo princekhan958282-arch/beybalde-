@@ -207,6 +207,7 @@ class Fighter:
     gimmick_once: set = field(default_factory=set)
     ability_blade: Optional[dict] = None
     combat_round: int = 0
+    unknown_defense_break_until: int = 0
     avatar_card: dict = field(default_factory=dict)
     avatar_bonuses: object = None
     avatar_bonus_state: dict = field(default_factory=dict)
@@ -361,6 +362,7 @@ class Fighter:
                        gimmick_once=set(self.gimmick_once),
                        ability_blade=copy.deepcopy(self.ability_blade),
                        combat_round=self.combat_round,
+                       unknown_defense_break_until=self.unknown_defense_break_until,
                        avatar_card=copy.deepcopy(self.avatar_card),
                        avatar_bonuses=copy.deepcopy(self.avatar_bonuses),
                        avatar_bonus_state=copy.deepcopy(self.avatar_bonus_state),
@@ -399,9 +401,13 @@ class Fighter:
     @property
     def eff_defense(self) -> float:
         base = self.defense + self.avatar_rule_stats.get('defense', 0)
-        if not self.state:
-            return self.phoenix_stat('defense', base * self.stat_factor("defense"))
-        return self.phoenix_stat('defense', (base + self.state.defense_bonus()) * self.state.stat_multiplier() * self.stat_factor("defense"))
+        if self.state:
+            base = (base + self.state.defense_bonus()) * self.state.stat_multiplier()
+        result = self.phoenix_stat('defense', base * self.stat_factor("defense"))
+        if 0 < self.combat_round + 1 <= self.unknown_defense_break_until:
+            from ..unknown_rules import DEFENSE_BREAK_FACTOR
+            result *= DEFENSE_BREAK_FACTOR
+        return result
 
 
 # Blade type had NO mechanical effect in boss fights — only raw stats mattered,
@@ -953,6 +959,12 @@ def resolve(a: Fighter, b: Fighter, move_a: str, move_b: str, *, simulate=False)
             if stolen:
                 ability_logs.append(
                     f"🌑 **{unknown_rules.SIPHON_NAME}** — stole {stolen:g} STA; recovered {gained:g} STA!")
+
+    for src, dst, move in ((a, b, move_a), (b, a, move_b)):
+        if move == MOVE_SPECIAL and unknown_rules.is_unknown_blade(src.ability_blade):
+            dst.unknown_defense_break_until = max(
+                dst.unknown_defense_break_until,
+                dst.combat_round + 1 + unknown_rules.DEFENSE_BREAK_TURNS)
 
     engine.end_round()
     for key, fighter in (("a", a), ("b", b)):

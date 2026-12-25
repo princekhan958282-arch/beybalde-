@@ -6,6 +6,8 @@ import math
 IDS = frozenset({"STORY_UNKNOWN_REVENANT", "STORY_UNKNOWN_REVENANT_ABYSS"})
 HEAL_LOCK_AFTER_TURN = 10
 HEAL_LOCK_NAME = "Abyssal Dominion"
+DEFENSE_BREAK_TURNS = 3
+DEFENSE_BREAK_FACTOR = 0.5
 SIPHON_INTERVAL = 3
 SIPHON_STAMINA = 3.0
 SIPHON_NAME = "Abyssal Siphon"
@@ -87,11 +89,30 @@ def arm_stamina_lock(session, key, target):
     locks[target] = max(locks.get(target, 0), session.round + 2)
 
 
+def defense_break_until(session, key):
+    if not faces_unknown(session, key):
+        return 0
+    return getattr(session, "_unknown_defense_break_until", {}).get(key, 0)
+
+
+def defense_break_factor(session, key):
+    return (DEFENSE_BREAK_FACTOR if 0 < getattr(session, "round", 1)
+            <= defense_break_until(session, key) else 1.0)
+
+
 def special_cast(session, key, target, logs):
     if not is_unknown(session, key):
         return
     session.ability._heal(key, 299, logs, "Abyssal Restoration")
     arm_stamina_lock(session, key, target)
+    if faces_unknown(session, target):
+        breaks = getattr(session, "_unknown_defense_break_until", None)
+        if breaks is None:
+            breaks = session._unknown_defense_break_until = {}
+        # Damage stats for the current exchange are already snapshotted.
+        # The next three rounds are affected; another Special refreshes.
+        breaks[target] = max(breaks.get(target, 0), session.round + DEFENSE_BREAK_TURNS)
+        logs.append("🌑 **Abyssal Restoration** — enemy DEF broken by 50% for the next 3 turns!")
     logs.append("🌑 **Abyssal Restoration** — enemy Stamina HP healing blocked for 3 turns!")
 
 
