@@ -230,6 +230,7 @@ async def test_story_entry_runs_normal_sessions_and_destroys_only_losing_unknown
         await asyncio.wait_for(task, 5)
         current = await DB.get_user(55)
         state = P.owned_record(current, iid)
+        assert not P.risk_instance(current)
         assert others <= {e["instance_id"] for e in current["bey_instances"]}
         if lose_at is not None:
             assert state is None
@@ -516,3 +517,148 @@ def test_unknown_destroy_exact_copy_is_idempotent_and_deck_safe():
     assert any(s["name"] == "Vanish Fafnir" for s in slots)
     assert p["part_instances"] == parts
     assert p[P.REVISION] == 1
+
+
+@pytest.mark.asyncio
+async def test_unknown_risk_lock_blocks_trade_and_stale_inventory_writes(monkeypatch, tmp_path):
+    from utils import database as DB
+    from utils.userstore import UserStore
+    from utils.bey_components import EquipmentError, detach_bey
+    store = UserStore(str(tmp_path/"risk.db"))
+    store.ensure_ready()
+    monkeypatch.setattr(DB, "USER_STORE", store)
+    p = DB._default_profile("55")
+    p["inventory"] = ["Victory Valkyrie", "Victory Valkyrie"]
+    p["active_beyblade"] = "Victory Valkyrie"
+    store.put_one("55", p)
+    try:
+        stale = await DB.get_user(55)
+        iid = stale["active_bey_instance"]
+        other = next(e["instance_id"] for e in stale["bey_instances"] if e["instance_id"] != iid)
+        bid = P.bey_id({"name": "Victory Valkyrie"})
+        await DB.mutate_user(55, lambda p: P.reserve_risk(p, iid, bid, "attempt"))
+        with pytest.raises(EquipmentError):
+            await DB.mutate_user(55, lambda p: detach_bey(p, iid))
+        # Species-based sell can remove the spare, never the locked copy.
+        removed = await DB.mutate_user(55, lambda p: detach_bey(p, "Victory Valkyrie"))
+        assert removed["bey_instance"]["instance_id"] == other
+        with pytest.raises(EquipmentError):
+            await DB.mutate_user(55, lambda p: detach_bey(p, "Victory Valkyrie"))
+        before = await DB.get_user(55)
+        stale["inventory"] = []
+        with pytest.raises(EquipmentError):
+            await DB.update_user(55, stale)
+        current = await DB.get_user(55)
+        assert current["inventory"] == before["inventory"] and P.risk_instance(current) == iid
+        with pytest.raises(P.CorruptionError):
+            await DB.mutate_user(55, lambda p: P.destroy_losing_bey(p, iid, bid, token="wrong"))
+        assert await DB.mutate_user(55, lambda p: P.destroy_losing_bey(p, iid, bid, token="attempt"))
+        current = await DB.get_user(55)
+        assert not current["inventory"] and not P.risk_instance(current)
+        assert P.destroy_losing_bey(current, iid, bid, token="attempt") is None
+    finally:
+        store.close()
+
+
+def test_generic_duplicate_removal_preserves_fused_physical_identity_and_expired_lock():
+    p, iid = profile_with(count=2)
+    st = mature(p, iid, now=0)
+    p["inventory"].pop()
+    BC.reconcile(p)
+    assert P.owned_record(p, iid) is st
+    # A crashed encounter cannot lock a copy forever.
+    q, qid = profile_with()
+    P.reserve_risk(q, qid, P.bey_id({"name":"Victory Valkyrie"}), "expired", now=0)
+    assert P.risk_instance(q, now=P.RISK_SECONDS+1) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source_name,kit", [
+    ("Dranzer G","dranzer"), ("Draciel V2","draciel"), ("Wolborg (ウルボーグ)","wolborg"),
+    ("Prime Whisper","evolve"), ("Ace Dragon","burst"),
+])
+async def test_unknown_copies_native_passives_without_stealing_special_or_identity(monkeypatch, tmp_path, source_name, kit):
+    from cogs.battle.session import BattleSession
+    from cogs.battle import wolborg
+    from cogs.story.story_ai import LeagueOpponent
+    from cogs.story.story_match import NPCFighter
+    from cogs.battle.purification import effective_stats
+    from utils import database as DB
+    from utils.userstore import UserStore
+    from cogs.core.constants import MOVE_ATTACK, MOVE_DEFENSE, MOVE_SPECIAL, MOVE_STAMINA
+    store = UserStore(str(tmp_path/"native.db"))
+    store.ensure_ready()
+    monkeypatch.setattr(DB, "USER_STORE", store)
+    source = get_beyblade(source_name)
+    assert source
+    p = DB._default_profile("55")
+    p["inventory"] = [source["name"]]
+    p["active_beyblade"] = source["name"]
+    store.put_one("55", p)
+    player = SimpleNamespace(id=55, display_name="Tester", mention="<@55>", bot=False)
+    npc = NPCFighter(9017, "Unknown")
+    boss, gain = unknown.original_bey(2, source)
+    try:
+        s = await BattleSession.create(bot=SimpleNamespace(dispatch=lambda *a: None),
+            channel=SimpleNamespace(send=AsyncMock()), p1=player, p2=npc, blade1=source,
+            blade2=boss, npc_controller=LeagueOpponent(npc,boss,difficulty="nightmare",level=100,hp_gain=gain),
+            payout=False, avatars_enabled=False)
+        pk,nk="55","9017"
+        s.moves = {pk:MOVE_ATTACK,nk:MOVE_DEFENSE}
+        s.ability.draciel.begin(s.moves,[])
+        s.ability.dranzer.begin(s.moves,[])
+        if kit == "dranzer":
+            assert s.ability.dranzer.owned(nk) == "G"
+            s.moves[nk] = MOVE_ATTACK
+            s.ability.dranzer.committed(nk,pk,MOVE_ATTACK,100)
+            s.ability.dranzer.end(s.moves,[])
+            assert s.ability.dranzer.states[nk]["gravity"] == 1
+        elif kit == "draciel":
+            assert s.ability.draciel.owned(nk) == "V2"
+            s.ability.draciel.committed(pk,nk,MOVE_ATTACK,100)
+            s.ability.draciel.end(s.moves,[])
+            assert s.ability.draciel.states[nk]["shell"] == 1
+        elif kit == "wolborg":
+            assert wolborg.owned(s,nk) and not wolborg.is_wolborg(s.blades[nk])
+            for _ in range(4):
+                wolborg.add_stack(s,nk,[])
+            assert wolborg.get_state(s,nk)["permafrost_stacks"] == 4
+            assert not wolborg.can_awaken(s,nk)
+        elif kit == "evolve":
+            s.hp[nk] = int(s.max_hp_per_player[nk]*.3)
+            s.ability.check_awakening_thresholds([])
+            assert s.status.get_buff_bonus(nk,"attack") >= 100
+            assert s.blades[nk]["name"] == unknown.CORRUPTED["name"]
+            assert s.blades[nk]["image_url"] == unknown.CORRUPTED["image_url"]
+        else:
+            assert not any(op.get("op")=="burst_finisher"
+                for ab in s.blades[nk]["abilities"] for r in ab.get("rules",[]) for op in r.get("do",[]))
+            assert any(op.get("op")=="burst_finisher"
+                for ab in source["abilities"] for r in ab.get("rules",[]) for op in r.get("do",[]))
+        s.round = 2
+        s.moves = {pk:MOVE_STAMINA,nk:MOVE_SPECIAL}
+        s.ability.draciel.begin(s.moves,[]);s.ability.dranzer.begin(s.moves,[])
+        assert not s.ability.draciel.active(nk) and nk not in s.ability.dranzer.specials
+        s.hp[nk] = s.max_hp_per_player[nk]-500
+        damage, _, _, logs = s.attack_manager.resolve_pair(nk,pk,MOVE_SPECIAL,MOVE_STAMINA,
+            s.blades[nk],s.blades[pk],effective_stats(s,nk),effective_stats(s,pk))
+        assert damage>0 and any("Abyssal Restoration" in l for l in logs)
+        assert s.blades[nk]["name"]=="Unknown CM"
+        assert s.blades[nk]["special_move"]["name"]=="Abyssal Restoration"
+    finally:
+        store.close()
+
+
+def test_corruption_counts_individual_landed_hits_not_projected_counters():
+    from cogs.battle.attack_manager import AttackManager
+    p,iid=profile_with()
+    mature(p,iid,now=0)
+    blade=get_beyblade("Victory Valkyrie")
+    blade["component_snapshot"]={"instance_id":iid}
+    s=SimpleNamespace(blades={"1":blade},_prefetch={"1":{"profile":p}},_is_npc=lambda k:False)
+    C.init_session(s)
+    assert AttackManager._landed_hit_count(80,[40,40,40])==2
+    assert AttackManager._landed_hit_count(0,[40,40])==0
+    C.record_round_hits(s,"1","2","special","defense",{"1":80,"2":0},99,99,[],
+                     landed_hits={"1":2,"2":0},landed_counters={"1":0,"2":0})
+    assert C.state_for(s,"1")["hits_count"]==2

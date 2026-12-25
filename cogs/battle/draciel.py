@@ -5,12 +5,13 @@ absolute rounds; multi-hit moves aggregate actual HP damage once per action.
 Terminal retaliation never dispatches crit, lifesteal or reactive abilities.
 """
 import math
+from . import unknown_rules
 
 VERSIONS = {'F', 'V', 'V2', 'G', 'MS'}
 
 
 def version(blade):
-    value = (blade or {}).get('draciel_kit')
+    value = unknown_rules.copied_kit(blade, 'draciel_kit') or (blade or {}).get('draciel_kit')
     return value if value in VERSIONS else None
 
 
@@ -70,7 +71,8 @@ class DracielRuntime:
         # Open both Specials before any effective stats or damage are read.
         activated = set()
         for key, move in moves.items():
-            if move != 'special' or not self.enabled(key) or self.cooldown_left(key):
+            if (move != 'special' or not self.enabled(key) or self.cooldown_left(key)
+                    or unknown_rules.is_unknown(self.s, key)):
                 continue
             d = self.states[key]
             activated.add(key)
@@ -189,6 +191,7 @@ class DracielRuntime:
     def counter_damage(self, key, other, raw, logs):
         from .purification import effective_stats
         damage = raw * 100 / max(1, effective_stats(self.s, other)['defense'])
+        damage = unknown_rules.outgoing(self.s, key, damage)
         damage, _ = self.s.attack_manager._apply_passive_reduction(other, self.s.blades[other], damage, [])
         damage = self.s.type_gimmicks.mitigate(key, other, 'special', damage)
         if self.s.status.is_invulnerable(other): return 0

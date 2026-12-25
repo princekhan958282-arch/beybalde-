@@ -1,6 +1,7 @@
 """The Trial of the Abyss. All five fights use the standard BattleSession."""
 from __future__ import annotations
 
+import asyncio
 import copy
 import logging
 import math
@@ -52,6 +53,26 @@ def original_bey(phase, opponent=None):
         if not abilities and isinstance(opponent.get("ability"), dict):
             abilities = [opponent["ability"]]
         blade["abilities"] = copy.deepcopy(abilities)
+        # Some roster abilities are native Python providers, not DSL rules.
+        # Copy their passive kit selector, without their identity or Special.
+        blade["unknown_copied_kit"] = {
+            k: opponent[k] for k in ("dranzer_kit", "draciel_kit", "wolborg_kit")
+            if opponent.get(k)
+        }
+        for ab in blade["abilities"]:
+            if not isinstance(ab.get("rules"), list):
+                continue
+            # Burst finisher rules are the source Bey's actual Special (stored
+            # in its second ability for legacy reasons), not a copied passive.
+            kept = []
+            for rule in ab["rules"]:
+                ops = rule.get("do") or []
+                if any(isinstance(op, dict) and op.get("op") == "burst_finisher" for op in ops):
+                    rule["do"] = [op for op in ops if not isinstance(op, dict) or op.get("op") != "burst_finisher"]
+                    if not rule["do"]:
+                        continue
+                kept.append(rule)
+            ab["rules"] = kept
     return blade, 0
 
 
@@ -116,15 +137,28 @@ async def _release(cog, battle, uid):
     await avatar_skills.end_match_for(uid)
 
 
-async def settle_unknown_defeat(channel, uid, iid, winning_id, session):
+async def settle_unknown_defeat(channel, uid, iid, winning_id, session, token=None):
     # A draw/technical failure is not a loss. An awarded NPC win, including
     # forfeit, is; no escaping the risk by forfeiting after seeing the opponent.
     if session.winner_id != int(session.npc_controller.key):
         return await channel.send("Unknown disappears. No Corruption inherited; your Bey survives.")
-    destroyed = await mutate_user(uid, lambda p: P.destroy_losing_bey(p, iid, winning_id))
+    destroyed = await mutate_user(uid, lambda p: P.destroy_losing_bey(p, iid, winning_id, token=token))
     if destroyed:
         return await channel.send(f"💀 **{destroyed}** was destroyed by Unknown. No Corruption inherited.")
     return await channel.send("Unknown wins. The battle's exact Bey is no longer in your inventory.")
+
+
+async def _keep_risk_lease(uid, token):
+    # A running encounter refreshes its lease; a process crash cannot reserve
+    # an inventory copy forever. No player input is required to clear it.
+    while True:
+        await asyncio.sleep(60)
+        try:
+            await mutate_user(uid, lambda p: P.refresh_risk(p, token), touch=False)
+        except P.CorruptionError:
+            return
+        except Exception:
+            log.exception("Could not refresh Unknown risk lease")
 
 
 async def run_unknown(cog, interaction):
@@ -139,6 +173,8 @@ async def run_unknown(cog, interaction):
     battle = await _reserve(cog, interaction)
     if not battle:
         return
+    token = uuid4().hex
+    lease_task = None
     try:
         profile = await get_user(uid)
         iid = profile.get("active_bey_instance")
@@ -150,6 +186,11 @@ async def run_unknown(cog, interaction):
         winning_id = P.bey_id(blade)
         if not winning_id or P.bey_id({"name": entry["name"]}) != winning_id or P.owned_record(profile, iid):
             return await interaction.followup.send("Choose an official Bey that has not inherited Corruption.", ephemeral=True)
+        try:
+            await mutate_user(uid, lambda p: P.reserve_risk(p, iid, winning_id, token), touch=False)
+        except P.CorruptionError as exc:
+            return await interaction.followup.send(str(exc), ephemeral=True)
+        lease_task = asyncio.create_task(_keep_risk_lease(uid, token))
         await interaction.followup.send("The Trial of the Abyss begins.", ephemeral=True)
         for title, opponent_name, difficulty, avatars in TRIALS:
             opponent, gain = build_opponent_blade(opponent_name)
@@ -170,7 +211,7 @@ async def run_unknown(cog, interaction):
         first = await _session(cog.bot, channel, player, blade, profile, opponent, gain,
                                name="Unknown", difficulty="nightmare")
         if not _clean_win(first, uid):
-            return await settle_unknown_defeat(channel, uid, iid, winning_id, first)
+            return await settle_unknown_defeat(channel, uid, iid, winning_id, first, token)
         await channel.send(embed=discord.Embed(title="Unknown — The Abyss Unleashed",
             description="Impressive. But that was merely the power I chose to restrain.\n"
                         "Your Bey recovers half of its missing HP, stamina and stability.",
@@ -179,7 +220,7 @@ async def run_unknown(cog, interaction):
         final = await _session(cog.bot, channel, player, blade, profile, opponent, gain,
                                name="Unknown CM", difficulty="grandmaster", previous=first)
         if not _clean_win(final, uid):
-            return await settle_unknown_defeat(channel, uid, iid, winning_id, final)
+            return await settle_unknown_defeat(channel, uid, iid, winning_id, final, token)
         record, created = await mutate_user(uid, lambda p: P.begin_fusion(p, iid, winning_id))
         if created:
             await channel.send(embed=discord.Embed(title="Corruption inherited",
@@ -191,6 +232,13 @@ async def run_unknown(cog, interaction):
         log.exception("Unknown encounter failed")
         await channel.send("The Trial of the Abyss ended unexpectedly.")
     finally:
+        if lease_task:
+            lease_task.cancel()
+            await asyncio.gather(lease_task, return_exceptions=True)
+            try:
+                await mutate_user(uid, lambda p: P.release_risk(p, token), touch=False)
+            except Exception:
+                log.exception("Could not release Unknown risk lease; it will expire")
         await _release(cog, battle, uid)
 
 

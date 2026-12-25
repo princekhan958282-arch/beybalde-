@@ -144,6 +144,9 @@ def build_corrupted_info_blade(base_blade: Optional[dict] = None) -> dict:
 # ── Session state helpers ────────────────────────────────────────────────────
 
 def states(session: Any) -> dict[str, dict]:
+    # Static ability validation/compilation intentionally has no battle.
+    if session is None:
+        return {}
     st = getattr(session, "corruption_states", None)
     if st is None:
         st = {}
@@ -296,8 +299,11 @@ def record_round_hits(
     counter_p1: int,
     counter_p2: int,
     logs: list[str],
+    *,
+    landed_hits=None,
+    landed_counters=None,
 ) -> None:
-    """Count attacks/hits dealt or received for eligible Storm Spriggan players."""
+    """Count committed contacts for earned forms; preserve legacy CS rules."""
     dodged = getattr(session, "_dodged_this_round", {}) or {}
     for key, other, my_move, their_move, my_counter, their_counter in (
         (k1, k2, m1, m2, counter_p2, counter_p1),
@@ -306,22 +312,26 @@ def record_round_hits(
         st = state_for(session, key)
         if not st or st.get("corruption_used") or st.get("is_corrupted"):
             continue
-        delta = 0
-        # Hits dealt by user
-        if committed_damage.get(key, 0) > 0:
-            delta += 1
-        elif is_legacy(session, key) and my_move in (MOVE_ATTACK, MOVE_SPECIAL) and not dodged.get(other, False):
-            delta += 1
-        if my_counter > 0:
-            delta += 1
-        # Hits received from enemy
-        if committed_damage.get(other, 0) > 0:
-            delta += 1
-        elif is_legacy(session, key) and their_move in (MOVE_ATTACK, MOVE_SPECIAL) and not dodged.get(key, False):
-            delta += 1
-        if their_counter > 0:
-            delta += 1
-
+        if not is_legacy(session, key) and landed_hits is not None:
+            counters = landed_counters or {}
+            delta = sum(int(landed_hits.get(k, 0)) + int(counters.get(k, 0))
+                        for k in (key, other))
+        else:
+            delta = 0
+            # Hits dealt by user
+            if committed_damage.get(key, 0) > 0:
+                delta += 1
+            elif is_legacy(session, key) and my_move in (MOVE_ATTACK, MOVE_SPECIAL) and not dodged.get(other, False):
+                delta += 1
+            if my_counter > 0:
+                delta += 1
+            # Hits received from enemy
+            if committed_damage.get(other, 0) > 0:
+                delta += 1
+            elif is_legacy(session, key) and their_move in (MOVE_ATTACK, MOVE_SPECIAL) and not dodged.get(key, False):
+                delta += 1
+            if their_counter > 0:
+                delta += 1
         if delta <= 0:
             continue
         st["hits_count"] += delta

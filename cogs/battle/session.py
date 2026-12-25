@@ -1627,6 +1627,13 @@ class BattleSession:
                 continue
             round_log.extend(sm.apply_passive_regen(key, self.hp))
 
+        # Unknown's Special and Stamina actions resolve simultaneously. Arm
+        # the heal block before either player's move so player-1 Stamina
+        # ability healing cannot sneak in before Unknown's Special.
+        from . import unknown_rules
+        for key, target, move in ((k1, k2, m1), (k2, k1, m2)):
+            if move == MOVE_SPECIAL:
+                unknown_rules.arm_stamina_lock(self, key, target)
         # ── Damage resolution (delegated to AttackManager) ──────────────────
         am = self.attack_manager
         self.defer_landed_hit_effects = True
@@ -1684,6 +1691,8 @@ class BattleSession:
         corruption.record_round_hits(
             self, k1, k2, m1, m2,
             am.committed_damage, counter_p1, counter_p2, round_log,
+            landed_hits=getattr(am, "committed_hits", None),
+            landed_counters=getattr(am, "committed_counters", None),
         )
         for key, move in ((k1, m1), (k2, m2)):
             if move == MOVE_SPECIAL:

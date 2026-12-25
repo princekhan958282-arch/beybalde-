@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 from typing import Any, Optional
+from . import unknown_rules
 
 WOLBORG_ID = "wolborg_silver"
 WOLBORG_KIT = "silver_v2"
@@ -113,11 +114,12 @@ def get_state(session, key: str) -> dict[str, Any]:
 
 
 def owned(session, key: str) -> bool:
-    return is_wolborg((getattr(session, "blades", {}) or {}).get(key))
+    blade = (getattr(session, "blades", {}) or {}).get(key)
+    return is_wolborg(blade) or unknown_rules.copied_kit(blade, "wolborg_kit") == WOLBORG_KIT
 
 
 def any_in_match(session) -> bool:
-    return any(is_wolborg(b) for b in ((getattr(session, "blades", {}) or {}).values()))
+    return any(owned(session, k) for k in (getattr(session, "blades", {}) or {}))
 
 
 def is_frozen_locked(session, key: str) -> bool:
@@ -174,7 +176,7 @@ def add_stack(session, key: str, logs: list[str], reason: str = "clash") -> bool
         f"(**{new_val}/{MAX_STACKS}**: +{new_val * STACK_DEF_BONUS} DEF, "
         f"+{new_val * STACK_ATK_BONUS} ATK, +{new_val * STACK_DRAIN_BONUS:.1f} enemy drain)!"
     )
-    if new_val == MAX_STACKS and st.get("state") == "base":
+    if new_val == MAX_STACKS and st.get("state") == "base" and not unknown_rules.is_unknown(session, key):
         logs.append(
             "💠 **Absolute Zero Ready (4/4)!** Press **Awaken: Absolute Zero (4/4)** "
             "or attack normally for **Sub-Zero Counter**!"
@@ -184,7 +186,7 @@ def add_stack(session, key: str, logs: list[str], reason: str = "clash") -> bool
 
 def can_awaken(session, key: str) -> bool:
     """True strictly when owner can press Awaken: Absolute Zero (4/4)."""
-    if getattr(session, "finished", False):
+    if getattr(session, "finished", False) or unknown_rules.is_unknown(session, key):
         return False
     if not owned(session, key) or not _alive(session, key):
         return False
@@ -442,7 +444,8 @@ def resolve_special(
         st.get("state") == "awakened"
         and int(st.get("permafrost_stacks", 0) or 0) >= MAX_STACKS
     )
-    scale = special_scale(mblade, special_stat)
+    from . import corruption
+    scale = special_scale(mblade, special_stat) * corruption.special_damage_multiplier(session, mkey)
     sm = getattr(session, "stamina_manager", None)
 
     if is_awakened:
@@ -471,6 +474,7 @@ def resolve_special(
     if is_awakened:
         base5 = AWAKENED_HIT5_DMG * scale * CRIT_MULT  # forced crit
         finisher_dmg = _mitigate_with_def_ignore(base5, defender_def, AWAKENED_HIT5_DEF_IGNORE)
+        finisher_dmg = unknown_rules.vulnerability(session, okey, finisher_dmg, critical_strike=True)
         hit_damages.append(finisher_dmg)
         total_dmg += finisher_dmg
         logs.append(
