@@ -153,11 +153,16 @@ print("\n── the version string ───────────────
 import re                                                          # noqa: E402
 from utils.buildinfo import VERSION, selfcheck                     # noqa: E402
 
-m = re.fullmatch(r"v?(\d+)\.(\d+)(?:\s+Phase\s+\d+)?", VERSION, re.IGNORECASE)
-check(f"VERSION is vMAJOR.MINOR with optional Phase ({VERSION})", bool(m),
+version_pattern = re.compile(r"v?(\d+)\.(\d{1,2})(?:\s+(?:Phase\s+\d+|Complete))?", re.IGNORECASE)
+m = version_pattern.fullmatch(VERSION)
+check(f"VERSION is vMAJOR.MINOR with optional Phase or Complete ({VERSION})", bool(m),
       VERSION)
 check("...and has valid version numbering",
       bool(m) and (len(m.group(2)) in (1, 2)))
+check("bare, Phase and Complete versions are accepted",
+      all(version_pattern.fullmatch(v) for v in ("v1.06", "v1.6 Phase 2", "v1.6 Complete")))
+check("arbitrary suffixes and invalid numbering are rejected",
+      not any(version_pattern.fullmatch(v) for v in ("v1.6 Beta", "v1.6 Complete 2", "v1.123 Complete", "v1.6.1")))
 check("selfcheck reports that exact string — it is the one a player sees",
       selfcheck(verbose=False)["version"] == VERSION)
 check("nothing in the tree parses or compares the version",
