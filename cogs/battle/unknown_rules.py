@@ -6,6 +6,9 @@ import math
 IDS = frozenset({"STORY_UNKNOWN_REVENANT", "STORY_UNKNOWN_REVENANT_ABYSS"})
 HEAL_LOCK_AFTER_TURN = 10
 HEAL_LOCK_NAME = "Abyssal Dominion"
+SIPHON_INTERVAL = 3
+SIPHON_STAMINA = 3.0
+SIPHON_NAME = "Abyssal Siphon"
 
 
 def is_unknown_blade(blade):
@@ -116,3 +119,35 @@ def stamina_heal_block_reason(session, key):
     if stamina_heal_blocked(session, key):
         return "Unknown's Abyssal Restoration"
     return None
+
+
+def siphon_values(turn, own, enemy, cap):
+    """Shared normal-battle/AI stamina arithmetic; no resurrection or overfill."""
+    if turn <= 0 or turn % SIPHON_INTERVAL or own <= 0 or enemy <= 0:
+        return own, enemy, 0.0, 0.0
+    stolen = min(SIPHON_STAMINA, enemy)
+    # A full stamina bar does not protect the opponent from the drain.
+    recovered = min(stolen, max(0.0, cap - own))
+    return round(own + recovered, 2), round(enemy - stolen, 2), stolen, recovered
+
+
+def end_round_siphon(session, key, target, logs):
+    """Steal after ordinary recovery/attrition, before the stamina KO check."""
+    if not is_unknown(session, key) or not faces_unknown(session, target):
+        return
+    turn = session.round
+    if turn <= 0 or turn % SIPHON_INTERVAL or session.finished:
+        return
+    if session.hp.get(key, 0) <= 0 or session.hp.get(target, 0) <= 0:
+        return
+    applied = getattr(session, "_unknown_siphon_turn", None)
+    if applied == turn:
+        return
+    session._unknown_siphon_turn = turn
+    sm = session.stamina_manager
+    own, enemy, stolen, recovered = siphon_values(
+        turn, sm.stamina[key], sm.stamina[target], sm.cap_for(key))
+    if stolen <= 0:
+        return
+    sm.stamina[key], sm.stamina[target] = own, enemy
+    logs.append(f"🌑 **{SIPHON_NAME}** — stole **{stolen:g} STA** and recovered **{recovered:g} STA**!")

@@ -941,6 +941,19 @@ def resolve(a: Fighter, b: Fighter, move_a: str, move_b: str, *, simulate=False)
             f.state.ascend()
             log["ascended"] = f.name
 
+    # Unknown's IQ 6 search must price the same scheduled stamina drain
+    # as normal combat, without changing ordinary story or raid matchups.
+    for src, dst in ((a, b), (b, a)):
+        if (unknown_rules.is_unknown_blade(src.ability_blade)
+                and not unknown_rules.is_unknown_blade(dst.ability_blade)
+                and src.alive() and dst.alive()
+                and src.stability > 0 and dst.stability > 0):
+            src.sp, dst.sp, stolen, gained = unknown_rules.siphon_values(
+                src.combat_round + 1, src.sp, dst.sp, src.sp_max)
+            if stolen:
+                ability_logs.append(
+                    f"🌑 **{unknown_rules.SIPHON_NAME}** — stole {stolen:g} STA; recovered {gained:g} STA!")
+
     engine.end_round()
     for key, fighter in (("a", a), ("b", b)):
         fighter.gimmick_controls = engine.export_controls(key)

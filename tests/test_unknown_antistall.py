@@ -199,3 +199,94 @@ async def test_pro_runs_real_grandmaster_search_with_copied_native_kit(monkeypat
         assert move in story_ai.legal_moves(s, nk)
     finally:
         store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", [1, 2])
+async def test_siphon_uses_round_boundary_and_exact_stamina(monkeypatch, tmp_path, phase):
+    s, store = await make_session(monkeypatch, tmp_path, phase, "Victory Valkyrie")
+    pk, nk = "55", "9017"
+    sm = s.stamina_manager
+    try:
+        sm.max_stamina[nk] = 15.0
+        for turn in (1, 2, 3, 4, 5, 6, 9):
+            s.round = turn
+            sm.stamina[pk], sm.stamina[nk] = 10.0, 5.0
+            logs = []
+            U.end_round_siphon(s, nk, pk, logs)
+            U.end_round_siphon(s, nk, pk, logs)  # duplicate dispatch cannot double-steal
+            expected = 3 if turn % 3 == 0 else 0
+            assert (sm.stamina[pk], sm.stamina[nk]) == (10 - expected, 5 + expected)
+            assert len(logs) == bool(expected)
+        s.round = 12
+        sm.stamina[pk], sm.stamina[nk] = 1.25, 14.5
+        U.end_round_siphon(s, nk, pk, [])
+        assert (sm.stamina[pk], sm.stamina[nk]) == (0, 15)
+        s.round = 15
+        sm.stamina[pk], sm.stamina[nk] = 5, 15
+        U.end_round_siphon(s, nk, pk, [])
+        assert (sm.stamina[pk], sm.stamina[nk]) == (2, 15)
+        s.round = 18
+        sm.stamina[pk], sm.stamina[nk] = 5, 0
+        U.end_round_siphon(s, nk, pk, [])
+        assert (sm.stamina[pk], sm.stamina[nk]) == (5, 0)
+        s.round = 21
+        sm.stamina[nk] = 5
+        s.hp[nk] = 0
+        U.end_round_siphon(s, nk, pk, [])
+        assert (sm.stamina[pk], sm.stamina[nk]) == (5, 5)
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", [1, 2])
+async def test_siphon_can_end_live_normal_battle_by_spin_finish(monkeypatch, tmp_path, phase):
+    s, store = await make_session(monkeypatch, tmp_path, phase, "Victory Valkyrie")
+    pk, nk = "55", "9017"
+    try:
+        monkeypatch.setattr(BattleSession, "_battle_card_file", AsyncMock(return_value=None))
+        s.round = 3
+        s.stamina_manager.stamina[pk] = 2
+        s.stamina_manager.max_stamina[pk] = 2
+        s.stamina_manager.stamina[nk] = 5
+        s.moves = {pk: MOVE_CHARGE, nk: MOVE_CHARGE}
+        await s._resolve_round()
+        assert s.finished and s.winner_id == 9017
+        assert s.finish_for(pk) == "survival"
+        assert s.stamina_manager.stamina[pk] == 0
+        assert s._unknown_siphon_turn == 3
+        sent = " ".join(str(c.kwargs["embed"].to_dict()) for c in s.channel.send.call_args_list
+                        if c.kwargs.get("embed"))
+        assert U.SIPHON_NAME in sent
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_iq6_models_siphon_but_trials_do_not(monkeypatch, tmp_path):
+    s, store = await make_session(monkeypatch, tmp_path, 1, "Victory Valkyrie")
+    pk, nk = "55", "9017"
+    try:
+        s.round = 3
+        s.stamina_manager.stamina[pk] = 8
+        s.stamina_manager.stamina[nk] = 5
+        npc = story_ai.project(s, nk, pk)
+        player = story_ai.project(s, pk, nk)
+        baseline_n, baseline_p = npc.clone(), player.clone()
+        # Isolate the siphon from ordinary charge/regeneration.
+        with patch.object(U, "siphon_values", side_effect=lambda turn, own, enemy, cap: (own, enemy, 0, 0)):
+            boss_ai.resolve(baseline_n, baseline_p, MOVE_CHARGE, MOVE_CHARGE, simulate=True)
+        n, p = npc.clone(), player.clone()
+        boss_ai.resolve(n, p, MOVE_CHARGE, MOVE_CHARGE, simulate=True)
+        assert p.sp == pytest.approx(baseline_p.sp - 3, abs=.01)
+        assert n.sp == pytest.approx(min(n.sp_max, baseline_n.sp + 3), abs=.01)
+        # A preliminary trial is a normal opponent, not the siphoning boss.
+        s.blades[nk] = DB.get_beyblade("Void Longinus")
+        s.stamina_manager.stamina[nk] = 5
+        s.stamina_manager.stamina[pk] = 8
+        logs = []
+        U.end_round_siphon(s, nk, pk, logs)
+        assert not logs and s.stamina_manager.stamina[pk] == 8
+    finally:
+        store.close()
