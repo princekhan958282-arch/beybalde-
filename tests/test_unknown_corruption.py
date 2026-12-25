@@ -188,11 +188,13 @@ async def test_story_entry_runs_normal_sessions_and_destroys_only_losing_unknown
             if idx == 2:
                 assert not session.avatars_enabled
             if idx == 3:
+                assert session.npc_controller.iq == 6 and session.npc_controller.iq_label == "Grandmaster Pro"
                 assert session.blades[nk]["name"] == unknown.BASE["name"]
                 assert session.blades[nk]["stats"] == unknown.BASE["stats"]
                 assert session.max_hp_per_player[nk] == int(6150 * 1.033)
                 assert session.blades[nk]["abilities"] == session.blades[pk]["abilities"]
             if idx == 4:
+                assert session.npc_controller.iq == 6 and session.npc_controller.iq_label == "Grandmaster Pro"
                 assert session.blades[nk]["name"] == unknown.CORRUPTED["name"]
                 assert session.blades[nk]["stats"] == unknown.CORRUPTED["stats"]
                 assert session.max_hp_per_player[nk] == int(12300 * 1.033)

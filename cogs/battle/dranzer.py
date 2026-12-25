@@ -207,7 +207,8 @@ class DranzerRuntime:
 
     def after_incoming(self, key, logs):
         d = self.states.setdefault(key, {})
-        if self.s.hp[key] <= 0 and self.secondary(key) and self.owned(key) == 'V2' and not d.get('rebirth_used'):
+        if (self.s.hp[key] <= 0 and self.secondary(key) and self.owned(key) == 'V2'
+                and not d.get('rebirth_used') and not unknown_rules.healing_locked(self.s, key)):
             d['rebirth_used'], d['rebirth_until'] = True, self.s.round + 2
             self.s.hp[key] = max(1, math.floor(self.s.max_hp_per_player[key] * .20))
             protected = [b for b in self.s.status.active_buffs.get(key, [])
@@ -327,7 +328,7 @@ class DranzerRuntime:
                     if not unknown_rules.stamina_heal_blocked(self.s, key):
                         self.heal(key, (self.s.max_hp_per_player[key] - self.s.hp[key]) * .06, logs, 'Phoenix Rotation')
                     else:
-                        logs.append("🌑 **Abyssal Restoration** prevents Phoenix Rotation healing!")
+                        logs.append(f"🌑 **{unknown_rules.stamina_heal_block_reason(self.s, key)}** prevents Phoenix Rotation healing!")
                     d['rotation_until'], d['rotation_ready'] = self.s.round + 2, self.s.round + 4
             if kind == 'Black' and actual > 0:
                 self.heal(key, actual * .20, logs, 'Dark Absorption')

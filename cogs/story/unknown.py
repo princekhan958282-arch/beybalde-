@@ -101,11 +101,13 @@ def carry_over(previous, current, key):
 async def _session(bot, channel, player, blade, profile, opponent, hp_gain,
                    *, name, difficulty, avatars=True, previous=None):
     from cogs.battle.session import BattleSession
-    from cogs.story.story_ai import LeagueOpponent
+    from cogs.story.story_ai import LeagueOpponent, UnknownOpponent
+    from cogs.battle.unknown_rules import is_unknown_blade
     from cogs.story.story_match import NPCFighter
 
     npc = NPCFighter(9017, name)
-    controller = LeagueOpponent(npc, opponent, difficulty=difficulty, level=100, hp_gain=hp_gain)
+    controller_type = UnknownOpponent if is_unknown_blade(opponent) else LeagueOpponent
+    controller = controller_type(npc, opponent, difficulty=difficulty, level=100, hp_gain=hp_gain)
     session = await BattleSession.create(
         bot=bot, channel=channel, p1=player, p2=npc, blade1=blade, blade2=opponent,
         ranked=False, npc_controller=controller, payout=False, spend_energy=True,
@@ -293,7 +295,8 @@ class UnknownView(discord.ui.View):
         return discord.Embed(title="🌑 Unknown's Return",
             description="Complete the Trial of the Abyss: Power → Endurance → Will.\n"
                         "Defeat Unknown in both phases to inherit Corruption for your equipped Bey.\n\n"
-                        "⚠️ **Risk:** a loss or forfeit against Unknown (either phase) permanently destroys the exact Bey you used. Trials and draws do not destroy it.",
+                        "⚠️ **Risk:** a loss or forfeit against Unknown (either phase) permanently destroys the exact Bey you used. Trials and draws do not destroy it.\n"
+                        "🌑 After turn 10 of either Unknown phase, all your HP recovery is sealed. Battle Stamina recovery remains available.",
             colour=0x452758)
 
     @discord.ui.button(label="Accept Risk & Enter Trial", style=discord.ButtonStyle.danger)
