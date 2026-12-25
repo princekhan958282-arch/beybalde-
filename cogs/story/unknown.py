@@ -13,49 +13,25 @@ from utils.database import get_user, mutate_user
 
 log = logging.getLogger(__name__)
 
-# NPC-only definitions intentionally stay OUT of the collectible roster.
-# Abilities use existing AbilityEngine triggers and operations.
+# Story-only definitions; never enter the collectible registry.
 BASE = {
-    "id": "STORY_UNKNOWN_REVENANT", "name": "Abyss Revenant",
+    "id": "STORY_UNKNOWN_REVENANT", "name": "Unknown",
     "rarity": "Exclusive", "type": "Balance", "spin_direction": "Left",
-    "description": "Unknown's sealed dark side Bey. Its eclipse core feeds on lost balance.",
-    "stats": {"hp": 90, "attack": 148, "defense": 142, "stamina": 140, "special": 165},
-    "abilities": [
-        {"name": "Eclipse Pressure", "trigger": "on_attack_hit", "rules": [
-            {"when": "on_attack_hit", "do": [{"op": "enemy_lose_stability", "amount": 5}]}
-        ], "description": "Successful attacks remove 5 opponent stability."},
-        {"name": "Unbroken Will", "trigger": "on_low_hp", "rules": [
-            {"when": "on_low_hp", "once": "battle", "if": [{"cond": "hp_below_pct", "value": 50}],
-             "do": [{"op": "reduce_damage_pct_turns", "value": 20, "turns": 3},
-                    {"op": "heal_pct", "value": 5}]}
-        ], "description": "Below half HP, restore 5% HP and reduce damage 20% for 3 turns once."},
-    ],
-    "special_move": {"name": "Eclipse Reckoning", "hits": 2, "damage_per_hit": [95, 70],
-                     "total_damage": 165, "flavour_texts": ["The sealed eclipse tears open."]},
+    "story_unknown": True,
+    "description": "Unknown copies the opposing Bey's abilities and deals 50% more damage.",
+    "image_url": "https://cdn.discordapp.com/attachments/1510856884943454208/1585919316535156826/unknown.png?ex=6b2f69f6&is=6b2e1876&hm=9a100f3fd189e9245e976f9382162b76d5519e4d064b3c7998c2c4a2d8af5b34&",
+    "stats": {"hp": 410, "attack": 360, "defense": 400, "stamina": 320, "special": 280},
+    "abilities": [],
+    "special_move": {"name": "Abyssal Restoration", "hits": 1, "damage_per_hit": 280,
+                     "total_damage": 280,
+                     "description": "Heal 299 HP and prevent enemy Stamina HP healing for 3 turns."},
 }
 CORRUPTED = {
-    **BASE, "id": "STORY_UNKNOWN_REVENANT_ABYSS", "name": "Abyss Revenant — Unleashed",
+    **BASE, "id": "STORY_UNKNOWN_REVENANT_ABYSS", "name": "Unknown CM",
     "story_corrupted": True,
-    "description": "The eclipse seal is broken; its full corrupted power is unleashed.",
-    "stats": {"hp": 94, "attack": 175, "defense": 160, "stamina": 165, "special": 210},
-    "abilities": [
-        {"name": "Abyssal Collapse", "trigger": "on_attack_hit", "rules": [
-            {"when": "on_attack_hit", "do": [{"op": "enemy_lose_stability", "amount": 8},
-                                           {"op": "drain_stamina", "value": 1}]}
-        ], "description": "Each successful attack drains stability and stamina."},
-        {"name": "Devouring Darkness", "trigger": "on_take_damage", "rules": [
-            {"when": "on_take_damage", "if": [{"cond": "counter_below", "name": "abyss_devour", "value": 3}],
-             "do": [{"op": "gain_counter", "name": "abyss_devour", "amount": 1, "max": 3},
-                    {"op": "buff", "stat": "attack", "pct": 8, "turns": 99},
-                    {"op": "buff", "stat": "defense", "pct": 8, "turns": 99}]}
-        ], "description": "The first three damaging hits received each grant +8% ATK/DEF."},
-        {"name": "End of Light", "trigger": "on_special", "rules": [
-            {"when": "on_special", "do": [{"op": "enemy_lose_stability", "amount": 10}]}
-        ], "description": "Special removes 10 additional stability."},
-    ],
-    "special_move": {"name": "End of Light", "hits": 3, "damage_per_hit": [80, 70, 85],
-                     "total_damage": 235, "pierce_defense_pct": 15,
-                     "flavour_texts": ["Unknown's darkness devours the stadium."]},
+    "description": "Unknown fully unleashes the darkness. All base core stats are doubled.",
+    "image_url": "https://cdn.discordapp.com/attachments/1510856884943454208/1585919354380357755/unknown_CM.png?ex=6b2f69ff&is=6b2e187f&hm=6befaf317e271660459422ea3363f8f460e779d7ccede69f392c70cb490ca6ed&",
+    "stats": {stat: value * 2 for stat, value in BASE["stats"].items()},
 }
 
 TRIALS = (
@@ -65,12 +41,18 @@ TRIALS = (
 )
 
 
-def original_bey(phase):
-    from utils.bey_levels import stats_at
+def original_bey(phase, opponent=None):
+    # These are the authored level-100 boss stats, not collectible level-1 stats.
     blade = copy.deepcopy(BASE if phase == 1 else CORRUPTED)
-    printed = blade["stats"]["hp"]
-    blade["stats"] = stats_at(blade, 100, {})
-    return blade, max(0, blade["stats"]["hp"] - printed)
+    if opponent:
+        # Compile the opponent's independent DSL/legacy abilities on Unknown's
+        # own side, with his stats and counters. Do not copy special moves,
+        # the opponent's owner/profile, or mutate the source definition.
+        abilities = opponent.get("abilities") or []
+        if not abilities and isinstance(opponent.get("ability"), dict):
+            abilities = [opponent["ability"]]
+        blade["abilities"] = copy.deepcopy(abilities)
+    return blade, 0
 
 
 def phase_recovery(previous, maximum, new_max):
@@ -134,6 +116,17 @@ async def _release(cog, battle, uid):
     await avatar_skills.end_match_for(uid)
 
 
+async def settle_unknown_defeat(channel, uid, iid, winning_id, session):
+    # A draw/technical failure is not a loss. An awarded NPC win, including
+    # forfeit, is; no escaping the risk by forfeiting after seeing the opponent.
+    if session.winner_id != int(session.npc_controller.key):
+        return await channel.send("Unknown disappears. No Corruption inherited; your Bey survives.")
+    destroyed = await mutate_user(uid, lambda p: P.destroy_losing_bey(p, iid, winning_id))
+    if destroyed:
+        return await channel.send(f"💀 **{destroyed}** was destroyed by Unknown. No Corruption inherited.")
+    return await channel.send("Unknown wins. The battle's exact Bey is no longer in your inventory.")
+
+
 async def run_unknown(cog, interaction):
     from cogs.story.story_cog import player_blade
     from cogs.story.story_match import build_opponent_blade
@@ -171,22 +164,22 @@ async def run_unknown(cog, interaction):
             await avatar_skills.end_match_for(uid)
 
         await channel.send(embed=discord.Embed(title="Unknown — The Fallen Blader",
-            description="You have proven your strength. Now let us see whether your soul can endure the darkness.",
-            colour=0x22002E))
-        opponent, gain = original_bey(1)
+            description="You have proven your strength. Now let us see whether your soul can endure the darkness.\nYour Bey is at risk: lose against Unknown and the exact equipped copy is destroyed.",
+            colour=0x22002E).set_image(url=BASE["image_url"]))
+        opponent, gain = original_bey(1, blade)
         first = await _session(cog.bot, channel, player, blade, profile, opponent, gain,
                                name="Unknown", difficulty="nightmare")
         if not _clean_win(first, uid):
-            return await channel.send("Unknown disappears into the shadows. No Corruption inherited.")
+            return await settle_unknown_defeat(channel, uid, iid, winning_id, first)
         await channel.send(embed=discord.Embed(title="Unknown — The Abyss Unleashed",
             description="Impressive. But that was merely the power I chose to restrain.\n"
                         "Your Bey recovers half of its missing HP, stamina and stability.",
-            colour=0x79001D))
-        opponent, gain = original_bey(2)
+            colour=0x79001D).set_image(url=CORRUPTED["image_url"]))
+        opponent, gain = original_bey(2, blade)
         final = await _session(cog.bot, channel, player, blade, profile, opponent, gain,
-                               name="Unknown", difficulty="grandmaster", previous=first)
+                               name="Unknown CM", difficulty="grandmaster", previous=first)
         if not _clean_win(final, uid):
-            return await channel.send("The darkness rejects your Bey. No Corruption inherited.")
+            return await settle_unknown_defeat(channel, uid, iid, winning_id, final)
         record, created = await mutate_user(uid, lambda p: P.begin_fusion(p, iid, winning_id))
         if created:
             await channel.send(embed=discord.Embed(title="Corruption inherited",
@@ -246,10 +239,11 @@ class UnknownView(discord.ui.View):
     def embed(self):
         return discord.Embed(title="🌑 Unknown's Return",
             description="Complete the Trial of the Abyss: Power → Endurance → Will.\n"
-                        "Defeat Unknown in both phases to inherit Corruption for your equipped Bey.",
+                        "Defeat Unknown in both phases to inherit Corruption for your equipped Bey.\n\n"
+                        "⚠️ **Risk:** a loss or forfeit against Unknown (either phase) permanently destroys the exact Bey you used. Trials and draws do not destroy it.",
             colour=0x452758)
 
-    @discord.ui.button(label="Enter Trial of the Abyss", style=discord.ButtonStyle.danger)
+    @discord.ui.button(label="Accept Risk & Enter Trial", style=discord.ButtonStyle.danger)
     async def enter(self, interaction, button):
         if interaction.user.id != self.user.id:
             return await interaction.response.send_message("Not your menu.", ephemeral=True)

@@ -88,9 +88,16 @@ def apply_defence_break(session, key: str, ostats: dict) -> tuple[dict, list[str
     frac = av.roll_defence_break(round_no)
     if frac <= 0.0:
         return ostats, []
-    out = dict(ostats)
-    before = int(out.get("defense", 0))
-    out["defense"] = max(0, int(round(before * (1.0 - frac))))
+    from . import unknown_rules
+    target = next((k for k in getattr(session, "blades", {}) if k != key), None)
+    before = int(ostats.get("defense", 0))
+    if unknown_rules.is_unknown(session, target):
+        out = unknown_rules.shred_stats(session, target, ostats, frac)
+        out["defense"] = max(0, int(round(out["defense"])))
+        frac = unknown_rules.resist_fraction(session, target, frac)
+    else:
+        out = dict(ostats)
+        out["defense"] = max(0, int(round(before * (1.0 - frac))))
     if before <= 0 or out["defense"] == before:
         return ostats, []
     return out, [f"  🗡️ **Avatar** — Guard Breaker shreds {frac:.0%} DEF "

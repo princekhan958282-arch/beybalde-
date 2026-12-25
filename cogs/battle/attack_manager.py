@@ -64,7 +64,7 @@ from .constants import (
 )
 from .damage_rules import calc_damage, resolve_special
 from . import avatar_combat as AVC
-from . import button_profile
+from . import button_profile, unknown_rules
 from cogs.abilities.special_moves import SELF_MANAGED_HITS
 from cogs.ui.log_formatter import format_battle_logs  # NEW: Import log formatter
 
@@ -145,7 +145,10 @@ class AttackManager:
     def _apply_def_ignore_to_ostats(
         self, okey: str, ostats: dict, def_ignore: float
     ) -> dict:
-        if def_ignore <= 0 or ostats.get("_ignore_defense", False) or self._negates_crit(okey):
+        if self._negates_crit(okey):
+            return ostats
+        ostats = unknown_rules.bypass_resistance(self.session, okey, ostats)
+        if def_ignore <= 0 or ostats.get("_ignore_defense", False):
             return ostats
         out = dict(ostats)
         def_before = float(out.get("defense", 50))
@@ -198,6 +201,7 @@ class AttackManager:
         if ab_eng is not None and hasattr(ab_eng, "mitigate_crit_multiplier"):
             dmg_mult = ab_eng.mitigate_crit_multiplier(okey, dmg_mult)
         dmg_dealt *= dmg_mult
+        dmg_dealt = unknown_rules.vulnerability(self.session, okey, dmg_dealt, critical_hit=True)
         self.session.ability.last_hit_was_crit = True
         if log_hit and dmg_dealt > 0:
             dmg_pct = int(round(dmg_mult * 100))
@@ -294,6 +298,7 @@ class AttackManager:
         )
         logs.extend(pre_logs)
 
+        ostats = unknown_rules.with_full_skill_debuffs(self.session, okey, ostats)
         # ── Avatar: Guard Breaker shreds DEF for the opening rounds ──────────
         ostats, _avc_logs = AVC.apply_defence_break(self.session, mkey, ostats)
         logs.extend(_avc_logs)
@@ -515,7 +520,8 @@ class AttackManager:
         )
         logs.extend(ab_logs)
         crit_pending = self._active_crit_hits.pop(mkey, None)
-        if crit_pending is not None:
+        if crit_pending is not None and (not unknown_rules.is_unknown(self.session, okey)
+                                        or not getattr(self.session, "type_gimmicks", None)):
             hit1_dmg = self._apply_crit_fallback(
                 mkey, okey, mblade, hit1_dmg, logs, crit_pending
             )
@@ -634,6 +640,7 @@ class AttackManager:
                 enemy_type = enemy_mod.btype if enemy_mod else ""
                 logs.extend(self._type_signature_attack(mkey, okey, enemy_type, atk_type_mod))
 
+        dmg_taken = unknown_rules.outgoing(self.session, okey, dmg_taken)
         return dmg_dealt, dmg_taken, matchup, logs
 
     # =========================================================================
@@ -1338,6 +1345,7 @@ class AttackManager:
 
         from . import requiem
         requiem.cast(self.session, mkey, mblade, logs)
+        unknown_rules.special_cast(self.session, mkey, okey, logs)
 
         return total_dmg, logs
 

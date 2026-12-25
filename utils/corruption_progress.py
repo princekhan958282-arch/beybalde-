@@ -101,6 +101,29 @@ def begin_fusion(profile, iid, expected_bey_id, *, now=None):
     return records[iid], True
 
 
+def destroy_losing_bey(profile, iid, expected_bey_id):
+    """Consume only the exact losing physical copy; replay is harmless."""
+    from .bey_components import reconcile
+    from .bey_deck import reconcile_deck
+    reconcile(profile)
+    item = instance(profile, iid)
+    if not item or bey_id({"name": item["name"]}) != expected_bey_id:
+        return None
+    index = next(i for i, e in enumerate(profile["bey_instances"]) if e["instance_id"] == iid)
+    profile["inventory"].pop(index)
+    profile["bey_instances"].pop(index)
+    (profile.get(KEY) or {}).pop(iid, None)
+    if profile.get("active_bey_instance") == iid:
+        # Clear the destroyed selection. The game's usual inventory fallback
+        # may equip another copy; its identity and species XP remain intact.
+        profile["active_bey_instance"] = None
+        profile["active_beyblade"] = None
+    reconcile(profile)
+    reconcile_deck(profile)
+    profile[REVISION] = int(profile.get(REVISION, 0)) + 1
+    return item["name"]
+
+
 def _require_ready(profile, iid, now=None):
     state = owned_record(profile, iid)
     if not state:

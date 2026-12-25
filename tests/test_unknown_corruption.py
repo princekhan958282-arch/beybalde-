@@ -128,8 +128,8 @@ def test_c_runtime_hits_multiplier_boost_lock_and_expiry(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("lose_final", [False, True])
-async def test_story_entry_runs_five_real_sessions_and_only_final_win_grants(monkeypatch, tmp_path, lose_final):
+@pytest.mark.parametrize("lose_at", [None, 0, 3, 4])
+async def test_story_entry_runs_normal_sessions_and_destroys_only_losing_unknown_copy(monkeypatch, tmp_path, lose_at):
     from cogs.story.story_cog import StoryCog
     from cogs.battle.session import BattleSession
     from cogs.battle import session as S
@@ -151,12 +151,13 @@ async def test_story_entry_runs_five_real_sessions_and_only_final_win_grants(mon
             return SimpleNamespace(edit=AsyncMock(), delete=AsyncMock())
 
     p = DB._default_profile("55")
-    p["inventory"] = ["Void Longinus"]
+    p["inventory"] = ["Void Longinus", "Void Longinus", "Victory Valkyrie"]
     p["active_beyblade"] = "Void Longinus"
     store.put_one("55", p)
     player = SimpleNamespace(id=55, display_name="Tester", mention="<@55>", bot=False)
     profile = await DB.get_user(55)
     iid = profile["active_bey_instance"]
+    others = {e["instance_id"] for e in profile["bey_instances"] if e["instance_id"] != iid}
     channel = Channel()
     battle = SimpleNamespace(active_battles={}, pending_picks=set())
     boss = SimpleNamespace(launch=AsyncMock())
@@ -168,7 +169,7 @@ async def test_story_entry_runs_five_real_sessions_and_only_final_win_grants(mon
     task = asyncio.create_task(view.children[0].callback(interaction))
     seen = []
     try:
-        for idx in range(5):
+        for idx in range(5 if lose_at is None else lose_at+1):
             for _ in range(500):
                 session = battle.active_battles.get(55)
                 if session and session not in seen and session.panel_msg is not None:
@@ -188,30 +189,39 @@ async def test_story_entry_runs_five_real_sessions_and_only_final_win_grants(mon
                 assert not session.avatars_enabled
             if idx == 3:
                 assert session.blades[nk]["name"] == unknown.BASE["name"]
+                assert session.blades[nk]["stats"] == unknown.BASE["stats"]
+                assert session.max_hp_per_player[nk] == int(6150 * 1.033)
+                assert session.blades[nk]["abilities"] == session.blades[pk]["abilities"]
             if idx == 4:
                 assert session.blades[nk]["name"] == unknown.CORRUPTED["name"]
+                assert session.blades[nk]["stats"] == unknown.CORRUPTED["stats"]
+                assert session.max_hp_per_player[nk] == int(12300 * 1.033)
+                assert session.blades[nk]["abilities"] == session.blades[pk]["abilities"]
                 assert session.hp[pk] == pytest.approx(session.max_hp_per_player[pk]*.75, abs=2)
                 assert session.stamina_manager.stamina[pk] == pytest.approx(session.stamina_manager.cap_for(pk)*.75, abs=.01)
                 assert session.stability_manager.stability[pk] == pytest.approx(session.stability_manager.max[pk]*.75, abs=1)
                 assert not P.owned_record(await DB.get_user(55), iid)
-            if idx >= 3:
+            if idx == 3:
                 # Normal attack hits trigger the authored rule through the
                 # shared AbilityEngine. Avoid randomness from NPC move choice.
                 from cogs.core.constants import MOVE_STAMINA
+                before_hp = session.hp[pk]
+                session.hp[pk] = 50_000  # isolate the copied rule from Unknown's lethal raw attack
                 session.moves[pk] = MOVE_STAMINA
                 session.moves[nk] = MOVE_ATTACK
                 with patch.object(session.stability_manager, "_apply",
                                   wraps=session.stability_manager._apply) as apply:
                     await session._resolve_round()
-                    assert call(pk, -5 if idx == 3 else -8) in apply.call_args_list
-                assert not session.finished
+                    assert call(pk, -15) in apply.call_args_list
+                assert not session.finished, (idx, session.hp, session.stamina_manager.stamina, session.stability_manager.stability, session.winner_id, session.finish_for(pk), session.finish_for(nk))
+                session.hp[pk] = before_hp
             if idx == 3:
                 session.hp[pk] = session.max_hp_per_player[pk]//2
                 session.stamina_manager.stamina[pk] = session.stamina_manager.cap_for(pk)/2
                 session.stability_manager.stability[pk] = session.stability_manager.max[pk]//2
             # A normal ring-out via the real resolver proves it uses the
             # actual stability/finish path, not a separate boss simulator.
-            target = pk if lose_final and idx == 4 else nk
+            target = pk if lose_at == idx else nk
             session.stability_manager.stability[target] = 0
             session.moves[pk] = MOVE_DEFENSE
             session.moves[nk] = MOVE_ATTACK
@@ -220,9 +230,17 @@ async def test_story_entry_runs_five_real_sessions_and_only_final_win_grants(mon
         await asyncio.wait_for(task, 5)
         current = await DB.get_user(55)
         state = P.owned_record(current, iid)
-        if lose_final:
+        assert others <= {e["instance_id"] for e in current["bey_instances"]}
+        if lose_at is not None:
             assert state is None
+            if lose_at >= 3:
+                assert P.instance(current, iid) is None
+                assert current["inventory"].count("Void Longinus") == 1
+                assert current["active_bey_instance"] != iid
+            else:
+                assert P.instance(current, iid) is not None
         else:
+            assert P.instance(current, iid) is not None
             assert state and state["ready_at"] >= time.time()+P.FUSION_SECONDS-5
             assert P.form(state).code == "C"
         boss.launch.assert_not_awaited()
@@ -390,3 +408,111 @@ async def test_hidden_corruption_shortcut_only_replies_privately(monkeypatch):
     menu = user.send.await_args.kwargs["view"]
     assert menu.feed.disabled and menu.boost.disabled
     assert user.send.await_args.kwargs["embed"].fields[0].name == "Fusion"
+
+
+@pytest.mark.asyncio
+async def test_unknown_special_critical_resistance_and_damage_in_normal_engine(monkeypatch, tmp_path):
+    from cogs.battle.session import BattleSession
+    from cogs.battle import unknown_rules as U
+    from cogs.story.story_ai import LeagueOpponent
+    from cogs.story.story_match import NPCFighter
+    from utils import database as DB
+    from utils.userstore import UserStore
+    from cogs.core.constants import MOVE_ATTACK, MOVE_STAMINA, MOVE_SPECIAL
+    from utils.image_generator import _blade_art
+    import random
+    monkeypatch.setattr(random, "random", lambda: 1.0)
+
+    store = UserStore(str(tmp_path/"kit.db"))
+    store.ensure_ready()
+    monkeypatch.setattr(DB, "USER_STORE", store)
+    p = DB._default_profile("55")
+    p["inventory"] = ["Victory Valkyrie"]
+    p["active_beyblade"] = "Victory Valkyrie"
+    store.put_one("55", p)
+    player = SimpleNamespace(id=55, display_name="Tester", mention="<@55>", bot=False)
+    npc = NPCFighter(9017, "Unknown")
+    blade = copy.deepcopy(get_beyblade("Victory Valkyrie"))
+    blade["abilities"] = []
+    boss, gain = unknown.original_bey(1, blade)
+    try:
+        s = await BattleSession.create(bot=SimpleNamespace(dispatch=lambda *a: None),
+            channel=SimpleNamespace(send=AsyncMock()), p1=player, p2=npc, blade1=blade,
+            blade2=boss, npc_controller=LeagueOpponent(npc, boss, difficulty="nightmare", level=100, hp_gain=gain),
+            payout=False, avatars_enabled=False)
+        pk, nk = "55", "9017"
+        s.moves[pk] = s.moves[nk] = MOVE_ATTACK
+        eng = s.ability
+        # Main engine (not a unit-only duplicate calculator).
+        def hit(actor, target):
+            return eng.apply(actor, target, s.blades[actor], s.blades[target],
+                             MOVE_ATTACK, "win", 100, 0)[0]
+        assert hit(nk, pk) == 150
+        assert hit(pk, nk) == 100
+        s.type_gimmicks.states[pk].critical_strike_active = True
+        assert hit(pk, nk) == 300
+        s.type_gimmicks.states[pk].critical_strike_active = False
+        s.attack_manager._active_crit_hits[pk] = (2.0, .30, False)
+        assert hit(pk, nk) == 340
+
+        # Skill-specific resistance: 30% becomes 15%; exclusive Crit Hit
+        # restores the full 30% before its own defense ignore.
+        stats = U.shred_stats(s, nk, {"defense": 400}, .30)
+        assert stats["defense"] == pytest.approx(340)
+        assert s.attack_manager._apply_def_ignore_to_ostats(nk, stats, .30)["defense"] == pytest.approx(196)
+        assert U.shred_stats(s, pk, {"defense": 400}, .30)["defense"] == pytest.approx(280)
+        s.status.add_buff(nk, "defense", -10, 3, avatar_skill=True)
+        assert s.status.get_buff_bonus(nk, "defense") == -5
+        assert U.with_full_skill_debuffs(s, nk, {"defense": 395})["_unknown_full_defense"] == 390
+        s.status.add_buff(nk, "defense", -10, 3)  # ordinary Bey ability not resisted
+        assert s.status.get_buff_bonus(nk, "defense") == -15
+
+        s.round = 5
+        s.hp[nk] = s.max_hp_per_player[nk]-500
+        before = s.hp[nk]
+        s.moves[nk], s.moves[pk] = MOVE_SPECIAL, MOVE_STAMINA
+        # The normal Balance-type/round modifiers still apply to the printed
+        # 280 damage; compare the same engine hit without Unknown's boost.
+        s.blades[nk]["story_unknown"] = False
+        normal_damage, _, _, _ = s.attack_manager.resolve_pair(nk, pk, MOVE_SPECIAL, MOVE_STAMINA,
+            s.blades[nk], s.blades[pk], s.battle_stats[nk], s.battle_stats[pk])
+        s.blades[nk]["story_unknown"] = True
+        damage, _, _, logs = s.attack_manager.resolve_pair(nk, pk, MOVE_SPECIAL, MOVE_STAMINA,
+            s.blades[nk], s.blades[pk], s.battle_stats[nk], s.battle_stats[pk])
+        assert damage == pytest.approx(normal_damage * 1.5, abs=1), logs
+        assert s.hp[nk] == before+299
+        assert any("3 turns" in line for line in logs)
+        for turn in (5, 6, 7, 8):
+            s.round = turn
+            blocked = U.stamina_heal_blocked(s, pk)
+            assert blocked == (turn < 8)
+            s.hp[pk] = 100
+            s.stamina_manager.apply_stamina_action(pk, s.hp, s.type_mods[pk],
+                max_hp=s.max_hp_per_player[pk], gimmicks=s.type_gimmicks,
+                no_hp_heal=blocked)
+            assert (s.hp[pk] == 100) == blocked
+        assert _blade_art("Unknown", 420) is not None
+        assert _blade_art("Unknown CM", 420) is not None
+        assert get_beyblade("Unknown") is None
+    finally:
+        store.close()
+
+
+def test_unknown_destroy_exact_copy_is_idempotent_and_deck_safe():
+    from utils.bey_deck import get_deck_slots, set_deck_slot
+    p, iid = profile_with(count=3)
+    p["inventory"].append("Vanish Fafnir")
+    BC.reconcile(p)
+    spare = {e["instance_id"] for e in p["bey_instances"] if e["instance_id"] != iid}
+    set_deck_slot(p, 1, bey_name="Vanish Fafnir")
+    parts = copy.deepcopy(p["part_instances"])
+    bid = P.bey_id({"name": "Victory Valkyrie"})
+    assert P.destroy_losing_bey(p, iid, "wrong") is None
+    assert P.destroy_losing_bey(p, iid, bid) == "Victory Valkyrie"
+    assert P.destroy_losing_bey(p, iid, bid) is None
+    assert {e["instance_id"] for e in p["bey_instances"]} == spare
+    slots = [s for s in get_deck_slots(p) if s]
+    assert all(s["id"] != iid for s in slots)
+    assert any(s["name"] == "Vanish Fafnir" for s in slots)
+    assert p["part_instances"] == parts
+    assert p[P.REVISION] == 1
