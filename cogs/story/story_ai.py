@@ -301,8 +301,12 @@ class LeagueOpponent:
 
     # ── the IQ dial ──────────────────────────────────────────────────────────
     @property
+    def decision_difficulty(self) -> str:
+        return self.difficulty
+
+    @property
     def iq(self) -> int:
-        return int((ai.DIFFICULTY.get(self.difficulty) or {}).get("iq", 1))
+        return int((ai.DIFFICULTY.get(self.decision_difficulty) or {}).get("iq", 1))
 
     @property
     def iq_label(self) -> str:
@@ -337,7 +341,7 @@ class LeagueOpponent:
         try:
             move, values = ai.choose_move(
                 me, foe, self.model,
-                rng=self.rng, difficulty=self.difficulty)
+                rng=self.rng, difficulty=self.decision_difficulty)
         except Exception:                                # noqa: BLE001
             move = None
 

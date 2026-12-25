@@ -1010,12 +1010,14 @@ class BattleSession:
         # through `get_battle_bonuses` (which starts from a profile) and
         # without slot narrowing — all three of its skills are live.
         if self._is_npc(player_id):
-            card = self._avatar_card_for(player_id)
-            if not card:
-                return NULL_BONUSES
             try:
                 from cogs.avatar.avatar_config import avatar_bonus_cap
-                return avatar_engine.bonuses_from_block(card.get("bonuses"), stat_bonus_cap=avatar_bonus_cap(card))
+                from cogs.avatar.avatar_engine import combine_avatar_bonuses
+                cards = (self._avatar_card_for(player_id), self._bit_beast_card_for(player_id))
+                bonuses = [avatar_engine.bonuses_from_block(card.get("bonuses"),
+                            stat_bonus_cap=avatar_bonus_cap(card)) if card else NULL_BONUSES
+                           for card in cards]
+                return combine_avatar_bonuses(*bonuses)
             except Exception:                            # noqa: BLE001
                 return NULL_BONUSES
         return self._prefetch.get(str(player_id), {}).get("bonuses") or NULL_BONUSES

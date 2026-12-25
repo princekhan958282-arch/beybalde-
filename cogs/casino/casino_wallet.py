@@ -73,6 +73,20 @@ async def credit(user_id: int, amount: int):
         _save(data)
 
 
+async def credit_once(user_id: int, amount: int, receipt: str) -> bool:
+    """Credit and persist the receipt in the same wallet write."""
+    async with _lock:
+        data = _load()
+        wallet = data.setdefault(str(user_id), {})
+        receipts = wallet.setdefault("reward_receipts", [])
+        if receipt in receipts:
+            return False
+        wallet["balance"] = wallet.get("balance", 0) + amount
+        receipts.append(receipt)
+        _save(data)
+        return True
+
+
 async def can_afford(user_id: int, amount: int) -> bool:
     return await get_balance(user_id) >= amount
 

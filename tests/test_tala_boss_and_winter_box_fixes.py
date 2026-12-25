@@ -185,46 +185,13 @@ def _make_interaction(user_id=101, channel_id=555):
 
 # ── 1. Tala Boss Cog Lookup & Launch ──────────────────────────────────────────
 
-@pytest.mark.parametrize("registered_name", ["Boss", "Bosses", "BossBattle"])
-def test_tala_boss_button_finds_registered_cog_and_launches(monkeypatch, registered_name):
+def test_tala_button_delegates_to_normal_encounter(monkeypatch):
     xmas, _store = _install_discord_stubs(monkeypatch)
-    fake_tala = types.ModuleType("cogs.battle.boss.tala")
-    fake_tala.TALA_IMAGE_URL = "https://example.com/tala.png"
-    boss_pkg = types.ModuleType("cogs.battle.boss")
-    boss_pkg.tala = fake_tala
-    monkeypatch.setitem(sys.modules, "cogs.battle.boss", boss_pkg)
-    monkeypatch.setitem(sys.modules, "cogs.battle.boss.tala", fake_tala)
-
+    from cogs.events import tala_encounter
+    challenge = AsyncMock()
+    monkeypatch.setattr(tala_encounter, "challenge", challenge)
     boss_cog = types.SimpleNamespace(launch=AsyncMock())
-    bot = types.SimpleNamespace(get_cog=lambda name: boss_cog if name == registered_name else None)
-    cog = xmas.ChristmasCog(bot)
-
-    sent = {}
-
-    async def fake_send(*args, **kwargs):
-        sent.update(kwargs)
-
-    channel = types.SimpleNamespace(send=fake_send)
-    asyncio.run(cog._post_tala_boss_challenge(channel))
-
-    view = sent["view"]
-    interaction = _make_interaction()
-    asyncio.run(view.btn_challenge(interaction, None))
-
-    boss_cog.launch.assert_awaited_once_with(interaction, "tala")
-    interaction.response.send_message.assert_not_awaited()
-
-
-def test_tala_boss_button_handles_missing_cog_gracefully(monkeypatch):
-    xmas, _store = _install_discord_stubs(monkeypatch)
-    fake_tala = types.ModuleType("cogs.battle.boss.tala")
-    fake_tala.TALA_IMAGE_URL = "https://example.com/tala.png"
-    boss_pkg = types.ModuleType("cogs.battle.boss")
-    boss_pkg.tala = fake_tala
-    monkeypatch.setitem(sys.modules, "cogs.battle.boss", boss_pkg)
-    monkeypatch.setitem(sys.modules, "cogs.battle.boss.tala", fake_tala)
-
-    bot = types.SimpleNamespace(get_cog=lambda _name: None)
+    bot = types.SimpleNamespace(get_cog=lambda name: boss_cog)
     cog = xmas.ChristmasCog(bot)
     sent = {}
 
@@ -232,13 +199,12 @@ def test_tala_boss_button_handles_missing_cog_gracefully(monkeypatch):
         sent.update(kwargs)
 
     asyncio.run(cog._post_tala_boss_challenge(types.SimpleNamespace(send=fake_send)))
-    view = sent["view"]
     interaction = _make_interaction()
-    asyncio.run(view.btn_challenge(interaction, None))
-
-    interaction.response.send_message.assert_awaited_once()
-    msg = interaction.response.send_message.await_args.args[0]
-    assert "unavailable" in msg.lower()
+    asyncio.run(sent["view"].btn_challenge(interaction, None))
+    challenge.assert_awaited_once_with(bot, interaction)
+    boss_cog.launch.assert_not_awaited()
+    assert "IQ" not in sent["embed"].description
+    assert "Difficulty" not in sent["embed"].description
 
 
 def test_boss_cog_source_registers_as_boss():

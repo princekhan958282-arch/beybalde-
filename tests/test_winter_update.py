@@ -120,60 +120,10 @@ class TestWinterUpdate(unittest.TestCase):
         self.assertEqual(p["xmas_2026"]["presents"], boxes_before + 1)
 
     def test_tala_reward_includes_winter_champion_title(self):
-        pkg = types.ModuleType("_tala_title_pkg")
-        pkg.__path__ = [str(ROOT / "cogs" / "battle" / "boss")]
-        sys.modules.setdefault("_tala_title_pkg", pkg)
-        spec_ab = importlib.util.spec_from_file_location(
-            "_tala_title_pkg.boss_abilities",
-            ROOT / "cogs" / "battle" / "boss" / "boss_abilities.py",
-        )
-        mod_ab = importlib.util.module_from_spec(spec_ab)
-        sys.modules["_tala_title_pkg.boss_abilities"] = mod_ab
-        spec_ab.loader.exec_module(mod_ab)
-        spec_tl = importlib.util.spec_from_file_location(
-            "_tala_title_pkg.tala",
-            ROOT / "cogs" / "battle" / "boss" / "tala.py",
-        )
-        tl = importlib.util.module_from_spec(spec_tl)
-        sys.modules["_tala_title_pkg.tala"] = tl
-        spec_tl.loader.exec_module(tl)
-        self.assertEqual(tl.TALA["reward"]["title"], "Winter Champion")
-
-    def test_tala_boss_total_hp_includes_bey_avatar_and_bit_beast(self):
-        import json
-
-        pkg = types.ModuleType("_tala_hp_pkg")
-        pkg.__path__ = [str(ROOT / "cogs" / "battle" / "boss")]
-        sys.modules.setdefault("_tala_hp_pkg", pkg)
-        spec_ab = importlib.util.spec_from_file_location(
-            "_tala_hp_pkg.boss_abilities",
-            ROOT / "cogs" / "battle" / "boss" / "boss_abilities.py",
-        )
-        mod_ab = importlib.util.module_from_spec(spec_ab)
-        sys.modules["_tala_hp_pkg.boss_abilities"] = mod_ab
-        spec_ab.loader.exec_module(mod_ab)
-        spec_tl = importlib.util.spec_from_file_location(
-            "_tala_hp_pkg.tala",
-            ROOT / "cogs" / "battle" / "boss" / "tala.py",
-        )
-        tl = importlib.util.module_from_spec(spec_tl)
-        sys.modules["_tala_hp_pkg.tala"] = tl
-        spec_tl.loader.exec_module(tl)
-
-        bey = json.loads((ROOT / "beys" / "wolborg_silver.json").read_text(encoding="utf-8"))
-        av = json.loads((ROOT / "avatars" / "tala.json").read_text(encoding="utf-8"))
-        bb = json.loads((ROOT / "avatars" / "wolborg.json").read_text(encoding="utf-8"))
-
-        expected_bey = int(bey["stats"]["hp"]) * 15
-        expected_av = int(av["bonuses"]["hp_flat"]) * 15
-        expected_bb = int(bb["bonuses"]["hp_flat"]) * 15
-        expected_total = expected_bey + expected_av + expected_bb
-
-        self.assertEqual(tl.TALA["hp"], expected_total)
-        self.assertEqual(tl.TALA["hp_breakdown"]["bey_hp"], expected_bey)
-        self.assertEqual(tl.TALA["hp_breakdown"]["avatar_hp"], expected_av)
-        self.assertEqual(tl.TALA["hp_breakdown"]["bit_beast_hp"], expected_bb)
-        self.assertEqual(tl.compute_tala_total_hp(), expected_total)
+        from cogs.events.tala_encounter import REWARD
+        self.assertEqual(REWARD["title"], "Winter Champion")
+        self.assertEqual(REWARD["winter_boxes"], 1)
+        self.assertEqual(REWARD["winter_coupons"], 1)
 
     def test_vote_grants_2_winter_boxes_only_when_event_open(self):
         # Stub discord/aiohttp minimally to import _claim without discord.py
