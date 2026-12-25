@@ -74,6 +74,7 @@ class LeagueMatch:
         self.rounds = 0
         self.won: Optional[bool] = None
         self.forfeited = False
+        self.corruption_winning_session = None
 
     # ── result ───────────────────────────────────────────────────────────────
     @property
@@ -162,6 +163,8 @@ class LeagueMatch:
             kind = session.finish_for(loser_key)
             gained = RK.finish_points(kind)
             side = "player" if str(winner_id) == pkey else "npc"
+            if side == "player" and not getattr(session, "corruption_forfeit", False):
+                self.corruption_winning_session = session
             self.points[side] += gained
 
             # `finish_label` returns one formatted string ("💥 Burst Finish"),

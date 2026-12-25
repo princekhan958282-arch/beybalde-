@@ -199,7 +199,7 @@ class StatusManager:
     # =========================================================================
 
     def add_buff(self, key: str, stat: str, amount: int, rounds: int,
-                 source: str = "", hostile: bool = True) -> None:
+                 source: str = "", hostile: bool = True, avatar_skill: bool = False) -> None:
         """Add a timed stat buff for *key*.
 
         `source` optionally tags where the buff came from, so it can be
@@ -218,10 +218,15 @@ class StatusManager:
         extra = runtime(self.session)
         if extra is not None and amount < 0 and hostile:
             amount = int(extra.reduce_debuff(key, amount, stat))
-        self.active_buffs.setdefault(key, []).append(
-            {"stat": stat, "amount": amount, "rounds_left": rounds,
-             "source": source, "hostile": hostile}
-        )
+        entry = {"stat": stat, "amount": amount, "rounds_left": rounds,
+                 "source": source, "hostile": hostile}
+        if avatar_skill and hostile and stat == "defense" and amount < 0:
+            from .unknown_rules import is_unknown
+            if is_unknown(self.session, key):
+                resisted = -round(abs(amount) * .5)
+                entry["unknown_extra_def_loss"] = resisted - amount
+                entry["amount"] = resisted
+        self.active_buffs.setdefault(key, []).append(entry)
 
     def clear_source(self, key: str, source: str) -> int:
         """Remove every buff on *key* tagged with *source*. Returns how many.

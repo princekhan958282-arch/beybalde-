@@ -33,6 +33,8 @@ Architecture & Mechanics:
 
 from __future__ import annotations
 
+from . import unknown_rules
+
 import math
 import random
 from typing import Any, Dict, List, Optional, Tuple
@@ -1006,7 +1008,7 @@ class BattleSkillManager:
                 if index == hits - 1:
                     try:
                         from .purification import effective_stats
-                        bonus = int(effective_stats(self.s, other).get("defense", 0) * 0.25 * float(raw.get("second_hit_def_ignore", 0.35)))
+                        bonus = int(effective_stats(self.s, other).get("defense", 0) * 0.25 * unknown_rules.resist_fraction(self.s, other, float(raw.get("second_hit_def_ignore", 0.35))))
                     except Exception:
                         bonus = 0
                 self._signature_damage(key, other, per_hit + bonus, f"Sub-Zero Command ({index + 1}/{hits})", logs)
@@ -1063,7 +1065,7 @@ class BattleSkillManager:
                 if index == hits - 1:
                     try:
                         from .purification import effective_stats
-                        hit += int(effective_stats(self.s, other).get("defense", 0) * 0.25 * float(raw.get("final_hit_def_ignore", 0.30)))
+                        hit += int(effective_stats(self.s, other).get("defense", 0) * 0.25 * unknown_rules.resist_fraction(self.s, other, float(raw.get("final_hit_def_ignore", 0.30))))
                     except Exception:
                         pass
                 self._signature_damage(key, other, hit, f"Crystal Fang Tempest ({index + 1}/{hits})", logs)
@@ -1299,8 +1301,7 @@ class BattleSkillManager:
             self._state_for(key).effects.pop('tempest', None)
         pierce = self.pierce(key)
         if pierce:
-            stats = dict(stats)
-            stats['defense'] = max(0.0, stats.get('defense', 0) * (1.0 - pierce))
+            stats = unknown_rules.shred_stats(self.s, other, stats, pierce)
         return stats
 
     def shield(self, key: str, other: str, damage: int, logs: list[str]) -> Tuple[int, int]:

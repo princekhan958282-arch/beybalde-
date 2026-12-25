@@ -323,7 +323,7 @@ class StaminaManager:
 
     def apply_stamina_action(self, key: str, hp: dict[str, int], type_mod, type_active: bool = False,
                              attacked: bool = False, max_hp: int | None = None, gimmicks=None,
-                             no_hp_heal: bool = False) -> list[str]:
+                             no_hp_heal: bool = False, heal_block_reason: str | None = None) -> list[str]:
         """Process the 'Use Stamina' action: recover stamina + heal HP.
 
         Legacy arguments remain accepted for external callers. Type healing and
@@ -343,7 +343,7 @@ class StaminaManager:
         self.stamina[key] = recover_resource(self.stamina[key], self.cap_for(key), recovery)
         is_overdrive = getattr(getattr(engine, "states", {}).get(key), "overdrive_active", False)
         if no_hp_heal:
-            return [f"⚡ **{blade['name']}** recovers **+{recovery:g} Battle Stamina**! (HP heal disabled during Requiem Whip!)"]
+            return [f"⚡ **{blade['name']}** recovers **+{recovery:g} Battle Stamina**! (HP heal disabled during {heal_block_reason or 'Requiem Whip'}!)"]
         if attacked and not is_overdrive:
             heal = 0
         else:

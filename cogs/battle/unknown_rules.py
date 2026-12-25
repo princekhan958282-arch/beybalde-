@@ -1,0 +1,80 @@
+"""Encounter-only rules for Unknown and Unknown CM in normal BattleSession."""
+from __future__ import annotations
+
+import math
+
+IDS = frozenset({"STORY_UNKNOWN_REVENANT", "STORY_UNKNOWN_REVENANT_ABYSS"})
+
+
+def is_unknown(session, key):
+    blade = getattr(session, "blades", {}).get(key, {})
+    # The story definition is never a collectible; require the actual NPC
+    # marker as well so player/custom names cannot activate these mechanics.
+    return blade.get("id") in IDS and bool(blade.get("story_unknown"))
+
+
+def outgoing(session, key, damage):
+    return math.ceil(damage * 1.5) if damage > 0 and is_unknown(session, key) else damage
+
+
+def vulnerability(session, target, damage, *, critical_hit=False, critical_strike=False):
+    if damage <= 0 or not is_unknown(session, target):
+        return damage
+    if critical_hit:
+        return math.ceil(damage * 1.7)
+    if critical_strike:
+        return math.ceil(damage * 1.5)
+    return damage
+
+
+def resist_fraction(session, target, fraction):
+    """Only Blader/Bit Beast defense reduction is resisted."""
+    return fraction * .5 if is_unknown(session, target) else fraction
+
+
+def shred_stats(session, target, stats, fraction):
+    """Keep the full skill-shredded value for an exclusive Critical Hit."""
+    result = dict(stats)
+    current = float(stats.get("defense", 0))
+    full = float(stats.get("_unknown_full_defense", current))
+    if is_unknown(session, target):
+        result["_unknown_full_defense"] = max(0., full * (1 - fraction))
+    result["defense"] = max(0., current * (1 - resist_fraction(session, target, fraction)))
+    return result
+
+
+def bypass_resistance(session, target, stats):
+    if not is_unknown(session, target) or "_unknown_full_defense" not in stats:
+        return stats
+    out = dict(stats)
+    out["defense"] = out.pop("_unknown_full_defense")
+    return out
+
+
+def with_full_skill_debuffs(session, key, stats):
+    """Carry the unresisted amount of active DSL Avatar stat debuffs."""
+    if not is_unknown(session, key):
+        return stats
+    extra = sum(b.get("unknown_extra_def_loss", 0)
+                for b in getattr(session.status, "active_buffs", {}).get(key, [])
+                if b.get("stat") == "defense")
+    if not extra:
+        return stats
+    return dict(stats, _unknown_full_defense=max(0., stats.get("defense", 0) - extra))
+
+
+def special_cast(session, key, target, logs):
+    if not is_unknown(session, key):
+        return
+    session.ability._heal(key, 299, logs, "Abyssal Restoration")
+    locks = getattr(session, "_unknown_stamina_heal_until", None)
+    if locks is None:
+        locks = session._unknown_stamina_heal_until = {}
+    # The cast's round counts: Stamina heals after both moves; the next
+    # two rounds remain blocked. Recasting refreshes rather than stacks.
+    locks[target] = max(locks.get(target, 0), session.round + 2)
+    logs.append("🌑 **Abyssal Restoration** — enemy Stamina HP healing blocked for 3 turns!")
+
+
+def stamina_heal_blocked(session, key):
+    return getattr(session, "_unknown_stamina_heal_until", {}).get(key, -1) >= getattr(session, "round", 1)

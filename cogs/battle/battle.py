@@ -28,6 +28,7 @@ The cog is responsible only for:
   5. Exposing ;forfeit and ;battlestats
 """
 
+import asyncio
 import inspect
 from typing import Literal, Optional
 
@@ -500,6 +501,8 @@ class BattleCog(commands.Cog, name="Battle"):
                 self.active_battles[ctx.author.id] = session
                 self.active_battles[opponent.id] = session
                 await session.run()
+                if isinstance(getattr(session, "corruption_settled", None), asyncio.Event):
+                    await session.corruption_settled.wait()
         except Exception as e:
             import traceback
             print(f"Battle session error: {e}")
@@ -625,11 +628,12 @@ class BattleCog(commands.Cog, name="Battle"):
 
     async def _ranked_rounds(self, ctx, me, them, blade1, blade2,
                              pts: dict, history: list, max_rounds: int,
-                             *, profiles: dict = None) -> None:
+                             *, profiles: dict = None) -> list:
         """Play rounds until somebody reaches the target or the cap is hit."""
         from utils import ranked as RK
 
         round_no = 0
+        sessions = []
         while (max(pts.values()) < RK.MATCH_TARGET) and round_no < max_rounds:
             round_no += 1
             await ctx.send(embed=discord.Embed(
@@ -652,6 +656,9 @@ class BattleCog(commands.Cog, name="Battle"):
                 self.active_battles.pop(me.id, None)
                 self.active_battles.pop(them.id, None)
 
+            if isinstance(getattr(session, "corruption_settled", None), asyncio.Event):
+                await session.corruption_settled.wait()
+                sessions.append(session)
             winner_id = getattr(session, "winner_id", None)
             if not winner_id:
                 history.append(f"R{round_no}: 🤝 draw — no points")
@@ -663,6 +670,7 @@ class BattleCog(commands.Cog, name="Battle"):
             who = me if winner_id == me.id else them
             history.append(f"R{round_no}: {RK.finish_label(kind)} — "
                            f"**{who.display_name}** +{gained}")
+        return sessions
 
     async def _run_ranked_match(self, ctx, opponent, blade1, blade2,
                                 *, profiles: dict = None) -> None:
@@ -678,7 +686,7 @@ class BattleCog(commands.Cog, name="Battle"):
         MAX_ROUNDS = 9
 
         try:
-            await self._ranked_rounds(ctx, me, them, blade1, blade2,
+            sessions = await self._ranked_rounds(ctx, me, them, blade1, blade2,
                                       pts, history, MAX_ROUNDS, profiles=profiles)
         finally:
             pass
@@ -709,6 +717,14 @@ class BattleCog(commands.Cog, name="Battle"):
                               f"**{loser.display_name}** −{LOSS_SCORE}",
                         inline=False)
 
+        if winner and sessions and not any(getattr(s, "corruption_forfeit", False) for s in sessions):
+            from utils.corruption_progress import settle_session_win
+            winning_round = next((s for s in reversed(sessions) if s.winner_id == winner.id), None)
+            if winning_round:
+                essence = await settle_session_win(winning_round, mode="ranked")
+                if essence:
+                    e.add_field(name="Dark Essence", value=f"+{essence}", inline=False)
+
         for a, b in ((me, them), (them, me)):
             try:
                 await mutate_user(a.id, lambda p, _b=b: RK.record_pair_match(p, _b.id))
@@ -738,6 +754,7 @@ class BattleCog(commands.Cog, name="Battle"):
         MAX_ROUNDS = 9
 
         round_no = 0
+        sessions = []
         while (max(pts.values()) < RK.MATCH_TARGET) and round_no < MAX_ROUNDS:
             round_no += 1
             slot_idx = (round_no - 1) % 3
@@ -781,6 +798,9 @@ class BattleCog(commands.Cog, name="Battle"):
                 self.active_battles.pop(me.id, None)
                 self.active_battles.pop(them.id, None)
 
+            if isinstance(getattr(session, "corruption_settled", None), asyncio.Event):
+                await session.corruption_settled.wait()
+                sessions.append(session)
             winner_id = getattr(session, "winner_id", None)
             if not winner_id:
                 history.append(f"R{round_no} [Slot {slot_idx + 1}]: 🤝 Draw (`{b1['name']}` vs `{b2['name']}`) — 0 pts")
@@ -867,6 +887,15 @@ class BattleCog(commands.Cog, name="Battle"):
                     inline=False,
                 )
 
+        if winner and sessions and not any(getattr(s, "corruption_forfeit", False) for s in sessions):
+            from utils.corruption_progress import settle_session_win
+            essence = 0
+            for winning_round in reversed(sessions):
+                if winning_round.winner_id == winner.id:
+                    essence += await settle_session_win(winning_round, mode="ranked" if ranked else "pvp")
+            if essence:
+                embed.add_field(name="Dark Essence", value=f"+{essence}", inline=False)
+
         if ranked:
             for a, b in ((me, them), (them, me)):
                 try:
@@ -907,6 +936,7 @@ class BattleCog(commands.Cog, name="Battle"):
             return await ctx.send("❌ The battle is already over!")
 
         key = str(ctx.author.id)
+        session.corruption_forfeit = True
         session.hp[key] = 0
         await ctx.send(f"🏳️ **{ctx.author.display_name}** forfeits the battle!")
         try:

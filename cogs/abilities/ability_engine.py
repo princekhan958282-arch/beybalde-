@@ -412,7 +412,7 @@ class AbilityEngine:
                     rule['_cooldown_name'] = f'rule:{name}:{rid}'
             self._compiled[name] = list(enumerate(rules))
         out = self._compiled[name]
-        if key and corruption.is_corrupted(self.session, key):
+        if key and (corruption.is_legacy(self.session, key) and corruption.is_corrupted(self.session, key)):
             out = [(i, r) for i, r in out if r.get("_name") != "Spriggan Layer"]
         # honour ability_2 disable for rule sets too (rules tagged with _ab_index)
         if key and self.ability_2_disabled.get(key):
@@ -959,6 +959,8 @@ class AbilityEngine:
                 continue
             for kind, value, label in entries:
                 amount = math.ceil(landed * value / 100) if kind == 'reflect_pct' else int(value)
+                from cogs.battle import unknown_rules
+                amount = unknown_rules.outgoing(self.session, self._other_key(key), amount)
                 reflected = self.dranzer.terminal(key, amount, logs)
                 if reflected > 0:
                     logs.append(f'🪞 **{label}** — reflected **{reflected} actual HP damage**!')
@@ -1005,6 +1007,8 @@ class AbilityEngine:
             return val
 
     def _special_true_damage(self, rule, move, key, damage, logs):
+        from cogs.battle import unknown_rules
+        damage = unknown_rules.outgoing(self.session, key, damage)
         # Only damage authored on the owner's Special is amplified here.
         # Counters/DoTs remain independent; flat and full-ATK riders belong to
         # the returned Special hit and must not be paid again per direct op.
@@ -1028,6 +1032,7 @@ class AbilityEngine:
     def _run_ops(self, rule: dict, ab_name: str, key: str, okey: str,
                  move: str, dmg_dealt: int, dmg_taken: int,
                  logs: list[str], matchup: str = "") -> tuple[int, int]:
+        from cogs.battle import unknown_rules
         for op_index, op in enumerate(rule.get("do") or []):
             if not isinstance(op, dict):
                 continue
@@ -1165,7 +1170,7 @@ class AbilityEngine:
                 at    = int(op.get("at", 3))
                 cur   = self.counters.get((key, cname), 0)
                 if at > 0 and cur >= at:
-                    dmg = int(op.get("damage", val or 0))
+                    dmg = unknown_rules.outgoing(self.session, key, int(op.get("damage", val or 0)))
                     if dmg > 0:
                         self.dranzer.terminal(okey, dmg, logs)
                         logs.append(f"🐉 **{ab_name}** — BURST! {dmg} TRUE damage!")
@@ -1178,8 +1183,9 @@ class AbilityEngine:
             elif kind == "execute":
                 thr = float(op.get("enemy_hp_below_pct", 0.25))
                 if self._hp_pct(okey) < thr:
-                    self.dranzer.terminal(okey, int(val), logs)
-                    logs.append(f"☠️ **{ab_name}** — execute! {int(val)} TRUE damage!")
+                    damage = unknown_rules.outgoing(self.session, key, int(val))
+                    self.dranzer.terminal(okey, damage, logs)
+                    logs.append(f"☠️ **{ab_name}** — execute! {damage} TRUE damage!")
             elif kind == "recoil":
                 amt = self._apply_self_recoil(key, int(val))
                 if amt > 0:
@@ -1277,7 +1283,7 @@ class AbilityEngine:
                 eff_val = float(val) * corruption.special_effect_multiplier(self.session, key)
                 eff_label = (
                     corruption.CORRUPTED_MOVES[MOVE_SPECIAL]
-                    if corruption.is_corrupted(self.session, key) and ab_name == "Counter Break"
+                    if (corruption.is_legacy(self.session, key) and corruption.is_corrupted(self.session, key)) and ab_name == "Counter Break"
                     else ab_name
                 )
                 if (getattr(self.session, 'defer_landed_hit_effects', False)
@@ -1292,7 +1298,7 @@ class AbilityEngine:
                 eff_val = int(round(float(val) * corruption.special_effect_multiplier(self.session, key)))
                 eff_label = (
                     corruption.CORRUPTED_MOVES[MOVE_SPECIAL]
-                    if corruption.is_corrupted(self.session, key) and ab_name == "Counter Break"
+                    if (corruption.is_legacy(self.session, key) and corruption.is_corrupted(self.session, key)) and ab_name == "Counter Break"
                     else ab_name
                 )
                 if (getattr(self.session, 'defer_landed_hit_effects', False)
@@ -1514,10 +1520,13 @@ class AbilityEngine:
                 if self._debuff_blocked(okey, ab_name, logs):
                     pass
                 else:
-                    self.st.add_buff(okey, op.get("stat", "attack"),
-                                     -abs(int(op.get("amount", val))), int(op.get("turns", 2)))
-                    logs.append(f"📉 **{ab_name}** — enemy {op.get('stat','attack')} "
-                                f"-{abs(int(op.get('amount', val)))}!")
+                    stat = op.get("stat", "attack")
+                    amt = abs(int(op.get("amount", val)))
+                    if rule.get("_avatar") and stat == "defense":
+                        self.st.add_buff(okey, stat, -amt, int(op.get("turns", 2)), avatar_skill=True)
+                    else:
+                        self.st.add_buff(okey, stat, -amt, int(op.get("turns", 2)))
+                    logs.append(f"📉 **{ab_name}** — enemy {stat} -{amt}!")
             elif kind == "enemy_lose_stability":
                 # Stability damage dealt TO the opponent — the burst pressure a
                 # blade applies rather than the wobble it suffers.
@@ -1550,7 +1559,10 @@ class AbilityEngine:
                         amt = int(round(float(base.get(stat, 0)) * pct))
                         if amt > 0:
                             turns = int(op.get("turns", 2 if kind == "enemy_debuff_pct" else 99))
-                            self.st.add_buff(okey, stat, -amt, turns)
+                            if rule.get("_avatar") and stat == "defense":
+                                self.st.add_buff(okey, stat, -amt, turns, avatar_skill=True)
+                            else:
+                                self.st.add_buff(okey, stat, -amt, turns)
                             if kind == "shatter":
                                 self.st.shatter_stacks[okey] = self.st.shatter_stacks.get(okey, 0) + 1
                             label = op.get("label", ab_name)
@@ -1645,7 +1657,7 @@ class AbilityEngine:
                     per = float(op.get("per_stack", val or 0))
                     pct = min(100.0, per * cur)
                     enemy_hp = max(0, self.session.hp.get(okey, 0))
-                    dmg = math.ceil(enemy_hp * pct / 100)
+                    dmg = unknown_rules.outgoing(self.session, key, math.ceil(enemy_hp * pct / 100))
                     if dmg > 0:
                         self.dranzer.terminal(okey, dmg, logs)
                         logs.append(f"🌸💥 **{ab_name}** — {cur} layer(s) burst "
@@ -1757,7 +1769,7 @@ class AbilityEngine:
                     continue
                 b_logs = self.st.apply_burn(okey, {
                     "name":                 ab_name,
-                    "burn_damage_per_turn": int(op.get("dmg", val)),
+                    "burn_damage_per_turn": unknown_rules.outgoing(self.session, key, int(op.get("dmg", val))),
                     "burn_duration":        int(op.get("turns", 2)),
                     "max_burn_stacks":      int(op.get("max_stacks", 3)),
                 })
@@ -2009,8 +2021,8 @@ class AbilityEngine:
                     # and the total being whatever falls out. 4 x 45 x 1.25 is
                     # 225; rounding 56.25 per hit and multiplying gives 224,
                     # so the card would promise a number the zone never deals.
-                    "total":  int(round(float(op.get("dmg", 45)) * hits
-                                        * float(op.get("mult", 1.0)))),
+                    "total":  unknown_rules.outgoing(self.session, key, int(round(float(op.get("dmg", 45)) * hits
+                                        * float(op.get("mult", 1.0))))),
                     "emoji":  op.get("emoji", "🌩️"),
                 })
                 logs.append(f"{op.get('emoji', '🌩️')} **{ab_name}** — the zone "
@@ -2053,7 +2065,8 @@ class AbilityEngine:
                     logs.append(f"{op.get('emoji', '✨')} **{ab_name}** — "
                                 f"{label} {new_c - cur:+d} ({new_c}{suffix})!")
             elif kind == "steal_hp":
-                take = min(int(val), max(0, self.session.hp.get(okey, 0)))
+                take = min(unknown_rules.outgoing(self.session, key, int(val)),
+                           max(0, self.session.hp.get(okey, 0)))
                 take = self.dranzer.terminal(okey, take, logs)
                 self._heal(key, take, logs, ab_name)
 
@@ -2222,7 +2235,7 @@ class AbilityEngine:
                 logs.append(f"🚫 **{ab_name}** — enemy's 2nd ability disabled!")
             elif kind == "log":
                 txt = str(op.get("text", ""))
-                if corruption.is_corrupted(self.session, key) and "Counter Break" in txt:
+                if (corruption.is_legacy(self.session, key) and corruption.is_corrupted(self.session, key)) and "Counter Break" in txt:
                     txt = txt.replace("Counter Break", corruption.CORRUPTED_MOVES[MOVE_SPECIAL])
                 logs.append(txt)
             # unknown op: skip silently (forward-compat for new ops)
@@ -2620,6 +2633,17 @@ class AbilityEngine:
                     self.guaranteed_crit_turns[mover_key] = max(0, forced - 1)
                 if forced_special and is_last_hit:
                     self.special_guaranteed_crit.pop(mover_key, None)
+            from cogs.battle import unknown_rules
+            exclusive_crit = bool(crit_hit and not negate_crit and not natural and not (
+                move == MOVE_ATTACK and (forced or forced_hit or avatar_crit)) and not forced_special)
+            before_unknown = dmg_dealt
+            dmg_dealt = unknown_rules.outgoing(self.session, mover_key, dmg_dealt)
+            dmg_dealt = unknown_rules.vulnerability(
+                self.session, other_key, dmg_dealt,
+                critical_hit=exclusive_crit and self.last_hit_was_crit,
+                critical_strike=self.last_hit_was_crit and not exclusive_crit)
+            if dmg_dealt > before_unknown and self.last_hit_was_crit and unknown_rules.is_unknown(self.session, other_key):
+                logs.append(f"🌑 **Unknown weakness** — critical damage +{70 if exclusive_crit else 50}%!")
             true = self.st.get_duration("true_damage_turns", mover_key) > 0
             # A nullified normal hit must not consume shields or invoke reflects.
             if engine.nullifies(mover_key, other_key, hit_move, true_damage=true):

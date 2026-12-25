@@ -14,6 +14,7 @@ from typing import Any, Optional
 import discord
 
 from .constants import MOVE_ATTACK, MOVE_DEFENSE, MOVE_SPECIAL
+from utils import corruption_progress as progress
 
 CORRUPTED_NAME = "Storm Spriggan CS"
 CORRUPTED_ASSET_KEY = "storm_spriggan_cs"
@@ -162,9 +163,24 @@ def init_session(session: Any) -> None:
     for key, blade in blades.items():
         if is_npc(key):
             continue
-        if not has_corruption_access(key) or not is_storm_spriggan(blade):
+        legacy = is_storm_spriggan(blade) and has_corruption_access(key)
+        iid = (blade.get("component_snapshot") or {}).get("instance_id")
+        profile = getattr(session, "_prefetch", {}).get(str(key), {}).get("profile") or {}
+        record = progress.owned_record(profile, iid) if iid else None
+        earned = record if progress.ready(record) else None
+        if not legacy and not earned:
             continue
+        config = progress.form(earned) if not legacy else None
         session.corruption_states[str(key)] = {
+            "legacy": legacy,
+            "instance_id": iid if not legacy else None,
+            "form": config.code if config else "CS",
+            "hit_threshold": config.hits if config else HIT_UNLOCK_THRESHOLD,
+            "form_turns": config.turns if config else STAGE1_TURNS,
+            "stat_mult": config.stat_mult if config else STAGE1_STAT_MULT,
+            "move_mult": config.move_mult if config else CORRUPTED_MOVE_MULT,
+            "boost_level": progress.boost_level(earned) if config else progress.BOOST_MAX,
+            "boost_mult": (1 + progress.BOOST_STEP * progress.boost_level(earned)) if config else STAGE2_STAT_MULT,
             "hits_count": 0,
             "unlocked": False,
             "corruption_used": False,
@@ -211,6 +227,7 @@ def can_activate_stage2(session: Any, key: str) -> bool:
         and st.get("is_corrupted")
         and not st.get("corruption_boost_active")
         and not st.get("corruption_boost_used")
+        and st.get("boost_level", progress.BOOST_MAX) > 0
     )
 
 
@@ -230,7 +247,41 @@ def active_button_for(session: Any) -> Optional[tuple[str, str]]:
 def move_display_name(session: Any, key: str, move: str) -> Optional[str]:
     if not is_corrupted(session, key):
         return None
-    return CORRUPTED_MOVES.get(move)
+    if is_legacy(session, key):
+        return CORRUPTED_MOVES.get(move)
+    if move == MOVE_SPECIAL:
+        return "Corrupted " + str((session.blades[key].get("special_move") or {}).get("name", "Special"))
+    return {MOVE_ATTACK: "Corrupted Attack", MOVE_DEFENSE: "Corrupted Defense"}.get(move)
+
+
+def is_legacy(session, key):
+    st = state_for(session, key)
+    return bool(st and st.get("legacy", True))
+
+
+def move_multiplier(session, key):
+    st = state_for(session, key)
+    return float(st.get("move_mult", CORRUPTED_MOVE_MULT)) if is_corrupted(session, key) else 1.0
+
+
+def stat_multiplier(session, key):
+    st = state_for(session, key)
+    if not is_corrupted(session, key):
+        return 1.0
+    return float(st.get("stat_mult", STAGE1_STAT_MULT)) * (
+        float(st.get("boost_mult", STAGE2_STAT_MULT)) if is_boost_active(session, key) else 1.0)
+
+
+def hp_multiplier(session, key):
+    # Legacy CS never altered the HP capacity; keep it unchanged.
+    return stat_multiplier(session, key) if not is_legacy(session, key) else 1.0
+
+
+def _display(session, key):
+    st = state_for(session, key)
+    if is_legacy(session, key):
+        return CORRUPTED_NAME
+    return f"{st['base_snapshot']['name']} {st['form']}"
 
 
 # ── Hit tracking ─────────────────────────────────────────────────────────────
@@ -259,14 +310,14 @@ def record_round_hits(
         # Hits dealt by user
         if committed_damage.get(key, 0) > 0:
             delta += 1
-        elif my_move in (MOVE_ATTACK, MOVE_SPECIAL) and not dodged.get(other, False):
+        elif is_legacy(session, key) and my_move in (MOVE_ATTACK, MOVE_SPECIAL) and not dodged.get(other, False):
             delta += 1
         if my_counter > 0:
             delta += 1
         # Hits received from enemy
         if committed_damage.get(other, 0) > 0:
             delta += 1
-        elif their_move in (MOVE_ATTACK, MOVE_SPECIAL) and not dodged.get(key, False):
+        elif is_legacy(session, key) and their_move in (MOVE_ATTACK, MOVE_SPECIAL) and not dodged.get(key, False):
             delta += 1
         if their_counter > 0:
             delta += 1
@@ -274,11 +325,11 @@ def record_round_hits(
         if delta <= 0:
             continue
         st["hits_count"] += delta
-        if not st["unlocked"] and st["hits_count"] >= HIT_UNLOCK_THRESHOLD:
+        if not st["unlocked"] and st["hits_count"] >= st.get("hit_threshold", HIT_UNLOCK_THRESHOLD):
             st["unlocked"] = True
             logs.append(
-                f"⚡ **Dark Resonance!** Storm Spriggan absorbed **{st['hits_count']}** battle clashes — "
-                f"**{CORRUPTED_NAME}** transformation unlocked!"
+                f"⚡ **Dark Resonance!** {st['base_snapshot']['name']} absorbed **{st['hits_count']}** battle clashes — "
+                f"**{_display(session, key)}** transformation unlocked!"
             )
 
 
@@ -289,9 +340,7 @@ def apply_stats(session: Any, key: str, stats: dict) -> None:
     st = state_for(session, key)
     if not st or not st.get("is_corrupted"):
         return
-    mult = STAGE1_STAT_MULT
-    if st.get("corruption_boost_active"):
-        mult *= STAGE2_STAT_MULT
+    mult = stat_multiplier(session, key)
     for stat in ("attack", "defense", "stamina"):
         if stat in stats:
             stats[stat] = stats[stat] * mult
@@ -309,12 +358,12 @@ def special_damage_multiplier(session: Any, key: str) -> float:
     st = state_for(session, key)
     if not st or not st.get("is_corrupted"):
         return 1.0
-    return STAGE1_STAT_MULT * (STAGE2_STAT_MULT if st.get("corruption_boost_active") else 1.0)
+    return stat_multiplier(session, key) if is_legacy(session, key) else stat_multiplier(session, key) * move_multiplier(session, key)
 
 
 def special_effect_multiplier(session: Any, key: str) -> float:
     """Return 5.0 (+400%) while Stage 2 Corruption Boost is active, else 1.0."""
-    return STAGE2_EFFECT_MULT if is_boost_active(session, key) else 1.0
+    return STAGE2_EFFECT_MULT if is_legacy(session, key) and is_boost_active(session, key) else 1.0
 
 
 # ── Embeds & Stage transitions ───────────────────────────────────────────────
@@ -334,8 +383,19 @@ def activate_stage1(session: Any, key: str) -> tuple[bool, str, Optional[discord
         return False, "", None
 
     st["is_corrupted"] = True
-    st["corruption_turns_remaining"] = STAGE1_TURNS
+    st["corruption_turns_remaining"] = st.get("form_turns", STAGE1_TURNS)
     st["corruption_used"] = True
+
+    if not is_legacy(session, key):
+        name = _display(session, key)
+        # Preserve authored names/abilities for Bey-specific runtime routing;
+        # the panel uses corrupted move labels and the normal damage hooks.
+        sync = getattr(session, "_sync_morph_hp", None)
+        if sync:
+            sync(key)
+        message = (f"🌑 **{name}** awakened for {st['form_turns']} turns! "
+                   f"+{round((st['stat_mult'] - 1) * 100)}% stats · {st['move_mult']:g}× move power")
+        return True, message, _anime_embed(f"🌑 {name} awakened", message)
 
     blade["name"] = CORRUPTED_NAME
     blade["base_name"] = BASE_BEY_NAME
@@ -373,8 +433,16 @@ def activate_stage2(session: Any, key: str) -> tuple[bool, str, Optional[discord
         return False, "", None
 
     st["corruption_boost_active"] = True
-    st["boost_turns_remaining"] = STAGE2_TURNS
+    st["boost_turns_remaining"] = STAGE2_TURNS if is_legacy(session, key) else min(progress.BOOST_TURNS, st["corruption_turns_remaining"])
     st["corruption_boost_used"] = True
+
+    if not is_legacy(session, key):
+        sync = getattr(session, "_sync_morph_hp", None)
+        if sync:
+            sync(key)
+        message = (f"⚡ **Corruption Boost Lv {st['boost_level']}** — "
+                   f"+{round((st['boost_mult'] - 1) * 100)}% stats for {st['boost_turns_remaining']} turns!")
+        return True, message, _anime_embed(f"⚡ {_display(session, key)}", message)
 
     log_line = (
         f"⚡ **CORRUPTION BOOST UNLEASHED!** **{CORRUPTED_NAME}** surges for "
@@ -410,6 +478,12 @@ def expire_corruption(session: Any, key: str, reason: str = "duration") -> tuple
     st["is_corrupted"] = False
     st["corruption_turns_remaining"] = 0
 
+    if not is_legacy(session, key):
+        sync = getattr(session, "_sync_morph_hp", None)
+        if sync:
+            sync(key)
+        message = f"🌘 **{_display(session, key)}** corruption expired ({reason})."
+        return [message], [_anime_embed("Corruption faded", message)]
     blade = session.blades.get(key)
     snap = st.get("base_snapshot") or {}
     if blade is not None and snap:
@@ -448,7 +522,7 @@ def on_special_executed(session: Any, key: str) -> tuple[list[str], list[discord
     """Deduct 10 turns immediately when executing a special move in Corrupted Form."""
     key = str(key)
     st = state_for(session, key)
-    if not st or not st.get("is_corrupted"):
+    if not st or not st.get("is_corrupted") or not is_legacy(session, key):
         return [], []
     before = int(st.get("corruption_turns_remaining", 0))
     after = max(0, before - SPECIAL_TURN_DRAIN)
@@ -489,11 +563,15 @@ def end_of_turn(session: Any, key: str) -> tuple[list[str], list[discord.Embed]]
         st["boost_turns_remaining"] = max(0, int(st.get("boost_turns_remaining", 0)) - 1)
         if st["boost_turns_remaining"] == 0:
             _strip_stage2(st)
-            logs.append(f"⚡ **Corruption Boost** expired — **{CORRUPTED_NAME}**'s Stage 2 modifiers fade!")
+            logs.append(f"⚡ **Corruption Boost** expired — **{_display(session, key)}**'s Stage 2 modifiers fade!")
+            if not is_legacy(session, key):
+                sync = getattr(session, "_sync_morph_hp", None)
+                if sync:
+                    sync(key)
             embeds.append(
                 _anime_embed(
-                    f"⚡ {CORRUPTED_NAME} — CORRUPTION BOOST FADED",
-                    "Stage 2 **Corruption Boost** has ended; +70% all stats and 5x special amplification are stripped.",
+                    f"⚡ {_display(session, key)} — CORRUPTION BOOST FADED",
+                    "Stage 2 **Corruption Boost** has ended; its temporary modifiers are stripped.",
                     color=0x5C3357,
                 )
             )
@@ -501,7 +579,7 @@ def end_of_turn(session: Any, key: str) -> tuple[list[str], list[discord.Embed]]
     if st.get("is_corrupted"):
         st["corruption_turns_remaining"] = max(0, int(st.get("corruption_turns_remaining", 0)) - 1)
         if st["corruption_turns_remaining"] == 0:
-            exp_logs, exp_embeds = expire_corruption(session, key, reason="20-turn limit reached")
+            exp_logs, exp_embeds = expire_corruption(session, key, reason=f"{st.get('form_turns', STAGE1_TURNS)}-turn limit reached")
             logs.extend(exp_logs)
             embeds.extend(exp_embeds)
 
@@ -521,9 +599,13 @@ def cleanup_on_ringout(session: Any, key: str) -> tuple[list[str], list[discord.
 def tags(session: Any, key: str) -> list[str]:
     """Compact status tags for battle panel & battle card chips."""
     st = state_for(session, key)
-    if not st or not st.get("is_corrupted"):
+    if not st:
         return []
-    out = [f"🌑CS({st.get('corruption_turns_remaining', 0)}t)"]
+    if not st.get("is_corrupted"):
+        if not is_legacy(session, key) and not st.get("corruption_used"):
+            return [f"🌑{st['form']} {min(st['hits_count'], st['hit_threshold'])}/{st['hit_threshold']}"]
+        return []
+    out = [f"🌑{st.get('form', 'CS')}({st.get('corruption_turns_remaining', 0)}t)"]
     if st.get("corruption_boost_active"):
         out.append(f"⚡Boost({st.get('boost_turns_remaining', 0)}t)")
     return out

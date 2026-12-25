@@ -471,6 +471,35 @@ def _player_panel(img, draw, side: str, data: dict):
             _chips(draw, x, y, statuses, max_w=panel_w)
 
 
+# Corruption is an opt-in overlay. The untransformed and legacy CS cards
+# keep exactly their existing pixels and asset cache keys.
+_CORRUPTION_AURAS = {
+    "C": ((111, 69, 160), 1), "AC": ((125, 54, 191), 2),
+    "HC": ((147, 46, 205), 3), "DC": ((170, 26, 191), 4),
+    "FC": ((202, 30, 145), 5), "EC": ((227, 36, 89), 6),
+    "MC": ((248, 48, 55), 7), "CS": ((255, 108, 220), 8),
+}
+
+
+def _corruption_aura(draw, side, form, art):
+    setting = _CORRUPTION_AURAS.get(form)
+    if not setting:
+        return
+    color, level = setting
+    if art:
+        cx = 28 + art.width // 2 if side == "left" else W - 28 - art.width // 2
+        cy = H - 26 - art.height // 2
+        radius = min(206, max(70, min(art.width, art.height) // 2))
+    else:
+        cx = 118 if side == "left" else W - 118
+        cy, radius = H - 130, 64
+    # A few lightweight translucent concentric arcs, behind the real art.
+    for n in range(level):
+        r = radius + 5 + n * 5
+        draw.arc((cx-r, cy-r, cx+r, cy+r), start=20+n*13, end=335+n*13,
+                 fill=color + (max(70, 230-15*n),), width=3+level//2)
+
+
 def render_battle_card(round_no: int, left: dict, right: dict) -> io.BytesIO:
     """Render the BEYCBOT Discord battle HUD as a compact mobile-first JPEG.
 
@@ -524,6 +553,8 @@ def render_battle_card(round_no: int, left: dict, right: dict) -> io.BytesIO:
     _player_panel(img, draw, "right", right)
 
     # Bey art occupies the lower battle arena instead of leaving dead space.
+    _corruption_aura(draw, "left", left.get("corruption_aura"), left_art)
+    _corruption_aura(draw, "right", right.get("corruption_aura"), right_art)
     _draw_blade_art(img, draw, "left", left_blade, P1_ACCENT, left_art)
     _draw_blade_art(img, draw, "right", right_blade, P2_ACCENT, right_art)
 

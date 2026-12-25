@@ -222,7 +222,9 @@ class StormSprigganCSTests(unittest.TestCase):
         dmg_corr, _, _, _ = sess.attack_manager.resolve_pair(
             p1, p2, MOVE_ATTACK, MOVE_ATTACK, sess.blades[p1], sess.blades[p2], base_eff, effective_stats(sess, p2)
         )
-        self.assertAlmostEqual(dmg_corr, dmg_norm * 4.0, places=4)
+        # Move power is scaled inside the Pokémon-style formula, not the
+        # additive +2 damage term. This assertion was already failing on main.
+        self.assertAlmostEqual(dmg_corr, (dmg_norm - 2) * 4.0 + 2, places=4)
 
         # Defense counter power 2x (Shadow Crux Overdrive)
         _, ctr_norm, _, _ = sess_base.attack_manager.resolve_pair(

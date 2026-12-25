@@ -165,7 +165,7 @@ class _InChannelControlPanel(discord.ui.View):
         elif btn_state[1] == "stage2":
             self.btn_corruption.label = "🌑 Corruption Boost"
         else:
-            self.btn_corruption.label = "⚡ Storm Spriggan CS"
+            self.btn_corruption.label = ("⚡ Storm Spriggan CS" if corruption.is_legacy(session, btn_state[0]) else "🌑 Corruption")
         from . import wolborg
         if wolborg.awaken_button_owner(session) is None:
             self.remove_item(self.btn_wolborg_awaken)
@@ -258,6 +258,7 @@ class _InChannelControlPanel(discord.ui.View):
                 return await interaction.followup.send(
                     "This battle panel is no longer active.", ephemeral=True)
             match.forfeited = True
+            session.corruption_forfeit = True
             session.hp[str(interaction.user.id)] = 0
             await session._end_battle()
 
@@ -298,7 +299,8 @@ class _InChannelControlPanel(discord.ui.View):
             not self.session.is_player(interaction.user)
             or self.session.finished
             or self.session._current_view is not self
-            or not corruption.has_corruption_access(interaction.user.id)
+            or (not corruption.state_for(self.session, uid) or
+                (corruption.is_legacy(self.session, uid) and not corruption.has_corruption_access(interaction.user.id)))
         ):
             # Zero-response stealth gating: silently acknowledge without leaking anything.
             await interaction.response.defer()
@@ -408,6 +410,7 @@ class _InChannelControlPanel(discord.ui.View):
             return
 
         # Force HP to 0 for each AFK player — _end_battle picks the winner
+        session.corruption_forfeit = True
         for p in missing:
             session.hp[str(p.id)] = 0
 
@@ -867,6 +870,10 @@ class BattleSession:
         # battle was a draw" apart from "the attribute does not exist yet" —
         # so an unfinished battle used to read as a draw. Existing and being
         # None means undecided; `_end_battle` is the only thing that sets them.
+        from uuid import uuid4
+        self.corruption_receipt = uuid4().hex
+        self.corruption_forfeit = False
+        self.corruption_settled = asyncio.Event()
         self.winner_id: int | None = None
         self.loser_id:  int | None = None
         self._resolve_lock = asyncio.Lock()
@@ -1301,7 +1308,8 @@ class BattleSession:
         expected = math.floor(self.base_max_hp[key] * previous)
         if self.max_hp_per_player[key] != expected:
             self.base_max_hp[key] = self.max_hp_per_player[key] / previous
-        current = self.type_gimmicks.stat_multiplier(key)
+        from . import corruption
+        current = self.type_gimmicks.stat_multiplier(key) * corruption.hp_multiplier(self, key)
         self.max_hp_per_player[key] = math.floor(self.base_max_hp[key] * current)
         self._morph_hp_factor[key] = current
         self.hp[key] = min(self.hp[key], self.max_hp_per_player[key])
@@ -1716,7 +1724,7 @@ class BattleSession:
         self.defer_landed_hit_effects = False
         dmg_p1 = am.committed_damage[k1]
         dmg_p2 = am.committed_damage[k2]
-        from . import wolborg
+        from . import wolborg, unknown_rules
         for key, move in ((k1, m1), (k2, m2)):
             if move == MOVE_STAMINA and self.hp[key] > 0 and not self.stability_manager.check_ring_out(key):
                 other_key = k2 if key == k1 else k1
@@ -1726,7 +1734,10 @@ class BattleSession:
                     key, self.hp, self.type_mods.get(key),
                     attacked=was_attacked,
                     max_hp=self.max_hp_per_player[key], gimmicks=self.type_gimmicks,
-                    no_hp_heal=requiem.active(self, key, 'whip') or wolborg.is_frozen_locked(self, key)))
+                    no_hp_heal=(requiem.active(self, key, 'whip') or wolborg.is_frozen_locked(self, key)
+                                or unknown_rules.stamina_heal_blocked(self, key)),
+                    heal_block_reason=("Unknown's Abyssal Restoration" if unknown_rules.stamina_heal_blocked(self, key)
+                                       else None)))
                 _, recovery, _ = self.type_gimmicks.recovery(key, sm._sta_stat(key))
                 round_log.extend(
                     self.stability_manager.apply_stamina_recovery(
@@ -2026,8 +2037,15 @@ class BattleSession:
                 return out
 
             def side(k: str, member) -> dict:
+                from . import corruption
                 blade = self.blades.get(k, {})
+                cstate = corruption.state_for(self, k)
+                aura = (cstate["form"] if corruption.is_corrupted(self, k)
+                        and not corruption.is_legacy(self, k) else None)
+                if blade.get("story_corrupted"):
+                    aura = "CS"
                 return {
+                    "corruption_aura": aura,
                     "name": getattr(member, "display_name", str(member))[:20],
                     "blade": blade.get("name", "?"),
                     "hp": self.hp.get(k, 0),
@@ -2109,6 +2127,15 @@ class BattleSession:
         return self.finish_type.get(str(loser_key), RK.FINISH_BURST)
 
     async def _end_battle(self) -> None:
+        if self.finished:
+            return
+        try:
+            await self._end_battle_impl()
+        finally:
+            if hasattr(self, "corruption_settled"):
+                self.corruption_settled.set()
+
+    async def _end_battle_impl(self) -> None:
         if self.finished:
             return
         self.finished = True
@@ -2282,6 +2309,15 @@ class BattleSession:
                 color=discord.Color.greyple(),
             )
 
+        if self.payout and not self.ranked and winner is not None:
+            from utils.corruption_progress import settle_session_win
+            try:
+                essence = await settle_session_win(self, mode="pvp")
+                if essence:
+                    embed.add_field(name="Dark Essence", value=f"+{essence}", inline=False)
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception("Corruption win settlement failed")
         await self.channel.send(embed=embed)
 
         # ── Quest / external system events ────────────────────────────────────
