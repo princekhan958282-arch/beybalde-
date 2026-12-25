@@ -192,7 +192,7 @@ async def run_unknown(cog, interaction):
             await channel.send(embed=discord.Embed(title="Corruption inherited",
                 description=f"**{entry['name']}** begins its 48-hour fusion.\n"
                             f"Corruption unlocks <t:{int(record['ready_at'])}:R>.\n"
-                            "Use `;corruption` to track your progress.",
+                            "Use `;corruption` to track fusion privately and `;info` after fusion.",
                 colour=0x79001D))
     except Exception:
         log.exception("Unknown encounter failed")

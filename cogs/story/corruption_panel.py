@@ -7,6 +7,66 @@ from utils import corruption_progress as P
 from utils.database import get_user, mutate_user
 
 
+def equipped_corruption(profile):
+    """Return only the record attached to the currently equipped physical Bey."""
+    if profile.get("active_copy") or profile.get("active_custom_bey"):
+        return None, None
+    iid = profile.get("active_bey_instance")
+    return iid, P.owned_record(profile, iid) if iid else None
+
+
+def info_instance(profile, blade):
+    iid, state = equipped_corruption(profile)
+    if not P.ready(state) or P.bey_id(blade) != state["bey_id"]:
+        return None
+    snapshot = blade.get("component_snapshot") or {}
+    if snapshot.get("instance_id") and snapshot["instance_id"] != iid:
+        return None
+    return iid
+
+
+async def private_send(ctx, **kwargs):
+    """Prefix command messages cannot be ephemeral. Never expose this in a guild."""
+    try:
+        if ctx.guild is None:
+            return await ctx.send(**kwargs)
+        return await ctx.author.send(**kwargs)
+    except discord.HTTPException:
+        # DMs may be closed. The owner can run the command in a bot DM.
+        return None
+
+
+async def send_info_access(ctx, cog, blade, profile):
+    iid = info_instance(profile, blade)
+    if not iid or cog is None:
+        return
+    view = CorruptionInfoView(cog, ctx.author, iid)
+    entry = P.instance(profile, iid)
+    await private_send(ctx, embed=discord.Embed(
+        title=f"{entry['name']} · Corruption",
+        description="Your fused Bey's private progression menu.",
+        colour=0x50002E), view=view)
+
+
+class CorruptionInfoView(discord.ui.View):
+    def __init__(self, cog, user, iid):
+        super().__init__(timeout=180)
+        self.cog, self.user, self.iid = cog, user, iid
+
+    @discord.ui.button(label="Corruption", emoji="🌑", style=discord.ButtonStyle.secondary)
+    async def open_panel(self, interaction, button):
+        if interaction.user.id != self.user.id:
+            return await interaction.response.send_message("Not your menu.", ephemeral=True)
+        profile = await get_user(self.user.id)
+        iid, state = equipped_corruption(profile)
+        if iid != self.iid or not P.ready(state):
+            return await interaction.response.send_message(
+                "Equip the fused Bey and reopen ;info.", ephemeral=True)
+        panel = CorruptionPanel(self.cog, self.user, profile)
+        await interaction.response.edit_message(embed=panel.embed(profile), view=panel)
+        self.stop()
+
+
 class ConfirmUpgrade(discord.ui.View):
     def __init__(self, panel, action, expected):
         super().__init__(timeout=60)
@@ -29,7 +89,7 @@ class ConfirmUpgrade(discord.ui.View):
             self.stop()
             return await interaction.followup.send("Finish your current battle before upgrading.", ephemeral=True)
         def apply(p):
-            if p.get("active_bey_instance") != iid:
+            if equipped_corruption(p)[0] != iid:
                 raise P.CorruptionError("Equip the same Bey and reopen this panel.")
             if self.action == "form":
                 return P.upgrade_form(p, iid, self.expected)
@@ -41,7 +101,7 @@ class ConfirmUpgrade(discord.ui.View):
         except P.CorruptionError as exc:
             await interaction.followup.send(str(exc), ephemeral=True)
         else:
-            await interaction.followup.send("✅ Corruption upgraded. Use `;corruption` for the new form.", ephemeral=True)
+            await interaction.followup.send("✅ Corruption upgraded. Use `;info` to see the new form.", ephemeral=True)
         finally:
             self.stop()
 
@@ -50,8 +110,7 @@ class CorruptionPanel(discord.ui.View):
     def __init__(self, cog, user, profile):
         super().__init__(timeout=180)
         self.cog, self.user = cog, user
-        self.iid = profile.get("active_bey_instance")
-        st = P.owned_record(profile, self.iid)
+        self.iid, st = equipped_corruption(profile)
         self.form_at_open = int(st["form"]) if st else 0
         self.boost_at_open = P.boost_level(st) if st else 0
         self.feed.disabled = not P.ready(st) or self.form_at_open >= 7
@@ -96,13 +155,25 @@ class CorruptionPanel(discord.ui.View):
             e.add_field(name="Azeroth sacrifice", value=f"{P.copies_available(profile, P.AZEROTH_ID, (self.iid,))}/5")
         return e
 
+    async def interaction_check(self, interaction):
+        if interaction.user.id != self.user.id:
+            await interaction.response.send_message("Not your menu.", ephemeral=True)
+            return False
+        profile = await get_user(self.user.id)
+        iid, state = equipped_corruption(profile)
+        if iid != self.iid or not P.ready(state):
+            await interaction.response.send_message(
+                "Equip the fused Bey and reopen ;info.", ephemeral=True)
+            return False
+        return True
+
     async def _confirm(self, interaction, action, expected, cost):
         if interaction.user.id != self.user.id:
             return await interaction.response.send_message("Not your menu.", ephemeral=True)
         await interaction.response.send_message(cost + "\nThis cannot be undone.",
             view=ConfirmUpgrade(self, action, expected), ephemeral=True)
 
-    @discord.ui.button(label="Feed duplicates", style=discord.ButtonStyle.danger)
+    @discord.ui.button(label="Corruption Upgrade", style=discord.ButtonStyle.danger)
     async def feed(self, interaction, button):
         if not 1 <= self.form_at_open < 7:
             return await interaction.response.send_message("No normal upgrade available.", ephemeral=True)
@@ -110,7 +181,7 @@ class CorruptionPanel(discord.ui.View):
         await self._confirm(interaction, "form", self.form_at_open,
                             f"Sacrifice {nxt.copies} spare copies of this exact Bey to reach {nxt.code}?")
 
-    @discord.ui.button(label="Upgrade Boost", style=discord.ButtonStyle.primary)
+    @discord.ui.button(label="Corruption Boost Upgrade", style=discord.ButtonStyle.primary)
     async def boost(self, interaction, button):
         await self._confirm(interaction, "boost", self.boost_at_open,
                             f"Spend {self.boost_at_open*10} Dark Essence to upgrade Boost?")

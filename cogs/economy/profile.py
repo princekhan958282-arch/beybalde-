@@ -1418,6 +1418,13 @@ class ProfileCog(commands.Cog, name="Profile"):
                 )
 
         await self._send_bey_card(ctx, blade)
+        # Public prefix cards look exactly the same for every player. A guild
+        # message cannot have owner-only visible components; deliver the
+        # eligible physical copy's extra action privately instead.
+        from cogs.story.corruption_panel import send_info_access
+        story = self.bot.get_cog("Story Mode")
+        if story is not None:
+            await send_info_access(ctx, story, blade, await get_user(ctx.author.id))
 
     async def _send_bey_card(self, ctx, blade, message=None):
         """Render and send one blade's card, with a spin picker if it needs one.

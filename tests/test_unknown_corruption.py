@@ -293,3 +293,100 @@ def test_corruption_aura_is_opt_in_and_scales_with_form():
     c = render_battle_card(1, left | {"corruption_aura": "C"}, right).getvalue()
     mc = render_battle_card(1, left | {"corruption_aura": "MC"}, right).getvalue()
     assert normal != c != mc and normal != mc
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["fused", "pending", "unowned", "wrong_copy", "wrong_bey", "custom", "dm"])
+async def test_info_corruption_is_private_and_bound_to_equipped_copy(monkeypatch, case):
+    import discord
+    from contextlib import asynccontextmanager
+    from cogs.economy import profile as info
+    from cogs.story import corruption_panel as panel
+    from cogs.battle.boss import boss_copy
+    from utils import loadout
+
+    p, iid = profile_with()
+    if case != "unowned":
+        mature(p, iid, now=time.time() if case == "pending" else time.time()-P.FUSION_SECONDS-1)
+    if case == "wrong_copy":
+        p["active_bey_instance"] = next(x["instance_id"] for x in p["bey_instances"]
+                                        if x["instance_id"] != iid)
+    if case == "custom":
+        p["active_custom_bey"] = True
+    blade = get_beyblade("Vanish Fafnir" if case == "wrong_bey" else "Victory Valkyrie")
+    blade["component_snapshot"] = {"instance_id": p["active_bey_instance"]}
+    monkeypatch.setattr(boss_copy, "equipped_blade", AsyncMock(return_value=(blade, None)))
+    monkeypatch.setattr(loadout, "effective_blade", AsyncMock(return_value=(blade, {}, None)))
+    monkeypatch.setattr(info, "get_user", AsyncMock(return_value=p))
+    monkeypatch.setattr(panel, "get_user", AsyncMock(return_value=p))
+    monkeypatch.setattr(info.info_card, "render_info_card", AsyncMock(return_value=None))
+    monkeypatch.setattr(info, "_viewer_parts", AsyncMock(return_value=None))
+    monkeypatch.setattr(info, "build_beypedia_embed",
+                        AsyncMock(return_value=discord.Embed(title="Normal Bey info")))
+    story = SimpleNamespace()
+    cog = info.ProfileCog(SimpleNamespace(get_cog=lambda name: story))
+    user = SimpleNamespace(id=55, send=AsyncMock())
+    @asynccontextmanager
+    async def typing():
+        yield
+    ctx = SimpleNamespace(author=user, guild=None if case == "dm" else object(),
+                          send=AsyncMock(), typing=typing)
+    await info.ProfileCog.beypedia.callback(cog, ctx)
+    # The normal card remains identical to all public observers.
+    normal = ctx.send.await_args_list[0].kwargs
+    assert normal["embed"].title == "Normal Bey info"
+    assert normal["view"] is None
+    if case not in ("fused", "dm"):
+        assert ctx.send.await_count == 1
+        user.send.assert_not_awaited()
+        return
+    if case == "fused":
+        assert ctx.send.await_count == 1
+        user.send.assert_awaited_once()
+        secret = user.send.await_args.kwargs
+    else:
+        assert ctx.send.await_count == 2
+        user.send.assert_not_awaited()
+        secret = ctx.send.await_args.kwargs
+    entry = secret["view"]
+    assert entry.iid == iid and entry.open_panel.label == "Corruption"
+    # A copied/stale link cannot disclose another player's progression.
+    response = SimpleNamespace(edit_message=AsyncMock(), send_message=AsyncMock())
+    other = SimpleNamespace(user=SimpleNamespace(id=66), response=response)
+    await entry.open_panel.callback(other)
+    response.edit_message.assert_not_awaited()
+    response.send_message.assert_awaited_once()
+    owner = SimpleNamespace(user=user, response=response)
+    await entry.open_panel.callback(owner)
+    menu = response.edit_message.await_args.kwargs["view"]
+    assert menu.iid == iid
+    assert menu.feed.label == "Corruption Upgrade" and not menu.feed.disabled
+    assert menu.boost.label == "Corruption Boost Upgrade" and menu.boost.disabled
+    p["active_bey_instance"] = next(x["instance_id"] for x in p["bey_instances"]
+                                    if x["instance_id"] != iid)
+    assert not await menu.interaction_check(owner)
+    response.edit_message.reset_mock()
+    await entry.open_panel.callback(owner)
+    response.edit_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_hidden_corruption_shortcut_only_replies_privately(monkeypatch):
+    from cogs.story import story_cog
+    from cogs.story import corruption_panel as panel
+    p, iid = profile_with()
+    monkeypatch.setattr(story_cog, "get_user", AsyncMock(return_value=p))
+    user = SimpleNamespace(id=55, send=AsyncMock())
+    ctx = SimpleNamespace(author=user, guild=object(), send=AsyncMock())
+    cog = story_cog.StoryCog(SimpleNamespace())
+    assert cog.corruption.hidden
+    await cog.corruption.callback(cog, ctx)
+    user.send.assert_not_awaited()
+    ctx.send.assert_not_awaited()
+    mature(p, iid, now=time.time())
+    await cog.corruption.callback(cog, ctx)
+    ctx.send.assert_not_awaited()
+    user.send.assert_awaited_once()
+    menu = user.send.await_args.kwargs["view"]
+    assert menu.feed.disabled and menu.boost.disabled
+    assert user.send.await_args.kwargs["embed"].fields[0].name == "Fusion"

@@ -501,12 +501,16 @@ class StoryCog(commands.Cog, name="Story Mode"):
             log.exception("[story] could not post the League result card")
 
     # ── commands ─────────────────────────────────────────────────────────────
-    @commands.hybrid_command(name="corruption", description="Manage your equipped Bey's Corruption progression")
+    @commands.command(name="corruption", hidden=True)
     async def corruption(self, ctx):
-        from .corruption_panel import CorruptionPanel
+        # Keep a discreet shortcut for fusion tracking; the normal entry is
+        # ;info. No public slash/help entry or responses to unentitled users.
+        from .corruption_panel import CorruptionPanel, equipped_corruption, private_send
         profile = await get_user(ctx.author.id)
+        if not equipped_corruption(profile)[1]:
+            return
         view = CorruptionPanel(self, ctx.author, profile)
-        await ctx.send(embed=view.embed(profile), view=view)
+        await private_send(ctx, embed=view.embed(profile), view=view)
 
     @commands.command(name="story", aliases=["league", "campaign"],
                       brief="School League 🏫")
