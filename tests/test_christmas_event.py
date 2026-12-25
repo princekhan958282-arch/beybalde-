@@ -19,14 +19,22 @@ def _ts(y, m, d, hh=0, mm=0, ss=0) -> float:
 def test_event_phases_ist():
     assert C.current_phase(_ts(2026, 12, 23, 23, 59, 59)) == "before"
     assert C.current_phase(_ts(2026, 12, 24, 0, 0, 0)) == "active"
-    assert C.current_phase(_ts(2026, 12, 28, 23, 59, 59)) == "active"
-    assert C.current_phase(_ts(2026, 12, 29, 0, 0, 0)) == "grace"
-    assert C.current_phase(_ts(2026, 12, 30, 23, 59, 59)) == "grace"
-    assert C.current_phase(_ts(2026, 12, 31, 0, 0, 0)) == "ended"
+    assert C.current_phase(_ts(2026, 12, 29, 0, 0, 0)) == "active"
+    assert C.current_phase(_ts(2027, 1, 22, 23, 59, 59)) == "active"
+    assert C.current_phase(_ts(2027, 1, 22, 23, 59, 59) + .5) == "active"
+    assert C.current_phase(_ts(2027, 1, 23, 0, 0, 0)) == "grace"
+    assert C.current_phase(_ts(2027, 1, 24, 23, 59, 59)) == "grace"
+    assert C.current_phase(_ts(2027, 1, 25, 0, 0, 0)) == "ended"
     assert C.current_phase(_ts(2026, 12, 20), override="active") == "active"
-    assert not C.is_earning_open(_ts(2026, 12, 29, 12))
-    assert C.is_shop_open(_ts(2026, 12, 29, 12))
-    assert not C.is_shop_open(_ts(2026, 12, 31, 0, 0, 1))
+    assert C.EVENT_END_TS + 1 - C.EVENT_START_TS == 30 * 86400
+    assert C.EVENT_GRACE_END_TS - C.EVENT_END_TS == 2 * 86400
+    assert C.is_earning_open(_ts(2027, 1, 22, 12))
+    assert not C.is_earning_open(_ts(2027, 1, 23, 12))
+    assert C.is_shop_open(_ts(2027, 1, 23, 12))
+    assert not C.is_shop_open(_ts(2027, 1, 25, 0, 0, 1))
+    assert "Jan 22, 2027" in C.EVENT_WINDOW_LABEL
+    assert "Jan 24, 2027" in C.EVENT_SCHEDULE_FOOTER
+    assert C.EVENT_WINDOW_LABEL in C.XMAS2026_ANNOUNCEMENT["description"]
 
 
 def test_daily_grind_cap_and_rollover():
@@ -103,7 +111,7 @@ def test_event_shop_and_exclusive_cosmetics_blocked_from_coin_shop():
     with pytest.raises(IC.InfoCardCosmeticError):
         IC.apply_info_card_purchase(p, C.EVENT_THEME_INFO)
 
-    day = _ts(2026, 12, 29, 12)  # grace period: shop still open!
+    day = _ts(2027, 1, 23, 12)  # grace period: shop still open!
     C.grant_snowflakes(p, 500, capped=False, now=day - 86400)
     C.grant_snowflakes(p, 500, capped=False, now=day)
     res = C.buy_shop_item(p, "profile", now=day)
@@ -118,7 +126,7 @@ def test_event_shop_and_exclusive_cosmetics_blocked_from_coin_shop():
 
     # Closed after grace period
     with pytest.raises(C.EventError):
-        C.buy_shop_item(p, "present", now=_ts(2026, 12, 31, 1))
+        C.buy_shop_item(p, "present", now=_ts(2027, 1, 25, 1))
 
 
 def test_secret_santa_validation():

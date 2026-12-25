@@ -1,6 +1,6 @@
 """cogs/events/christmas.py — Winter Stadium 2026 Christmas Event Cog.
 
-Features (Dec 24–28, 2026 IST + 48h Shop Grace Period until Dec 30 23:59 IST):
+Features (30-day active event from Dec 24, 2026 IST + 48h Shop Grace Period):
   • Snowflakes ❄️ & Mystery Present Boxes 🎁 earned from existing battle/spawn/stamina hooks
   • 5-Day Advent Calendar (;xmas claim) with Winter Stadium ;info Card finale on Day 5
   • Festive Event Shop (;xmas shop / ;xmas buy) with exclusive Midnight Winter & Gold Profile Card
@@ -648,7 +648,7 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
             ),
             inline=False,
         )
-        embed.set_footer(text="Dec 24–28, 2026 (IST) • Shop grace period until Dec 30, 23:59 IST")
+        embed.set_footer(text=C.EVENT_SCHEDULE_FOOTER)
         await ctx.send(embed=embed)
 
     @xmas.command(name="claim", aliases=["advent", "daily"])
@@ -1075,7 +1075,7 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
             description=preset["description"],
             color=COLOR_GIFT,
         )
-        embed.set_footer(text="Dec 24–28, 2026 (IST) • Shop grace period until Dec 30, 23:59 IST")
+        embed.set_footer(text=C.EVENT_SCHEDULE_FOOTER)
         await target.send(embed=embed)
         if target.id != ctx.channel.id:
             await ctx.send(f"📣 Announced Winter Stadium 2026 in {target.mention}.")
