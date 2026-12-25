@@ -129,6 +129,8 @@ class ChapterSelect(discord.ui.Select):
                 value=ch["key"],
                 description=ch["blurb"][:100] or None,
                 emoji=ch["emoji"]))
+        opts.append(discord.SelectOption(label="Unknown's Return", value="unknown_return",
+                    description="The Trial of the Abyss", emoji="🌑"))
         try:
             campaigns = SS.list_chapters(published_only=True)
         except Exception:
@@ -149,6 +151,10 @@ class ChapterSelect(discord.ui.Select):
             return await interaction.response.send_message(
                 "That isn't your menu — run `;story` yourself.", ephemeral=True)
         key = self.values[0]
+        if key == "unknown_return":
+            from .unknown import UnknownView
+            view = UnknownView(self.cog, self.user)
+            return await interaction.response.edit_message(embed=view.embed(), view=view)
         if key.startswith("campaign:"):
             await interaction.response.defer()
             chapter_id = key[len("campaign:"):]
@@ -469,6 +475,13 @@ class StoryCog(commands.Cog, name="Story Mode"):
             except Exception:                            # noqa: BLE001
                 pass
 
+            if difficulty == SD.NIGHTMARE and getattr(match, "corruption_winning_session", None):
+                from utils.corruption_progress import settle_session_win
+                essence = await settle_session_win(match.corruption_winning_session, mode="story",
+                                                    opponent_key=f"league:{match.battle_no}")
+                if essence:
+                    await channel.send(f"🖤 +{essence} Dark Essence")
+
             # AFTER `update_user`, never before. `profile` above is a snapshot
             # taken at the top of this function and `claim_once` does its own
             # locked write — claiming first and then writing the snapshot back
@@ -488,6 +501,13 @@ class StoryCog(commands.Cog, name="Story Mode"):
             log.exception("[story] could not post the League result card")
 
     # ── commands ─────────────────────────────────────────────────────────────
+    @commands.hybrid_command(name="corruption", description="Manage your equipped Bey's Corruption progression")
+    async def corruption(self, ctx):
+        from .corruption_panel import CorruptionPanel
+        profile = await get_user(ctx.author.id)
+        view = CorruptionPanel(self, ctx.author, profile)
+        await ctx.send(embed=view.embed(profile), view=view)
+
     @commands.command(name="story", aliases=["league", "campaign"],
                       brief="School League 🏫")
     async def story(self, ctx: commands.Context, *, args: str = "") -> None:
@@ -709,6 +729,7 @@ class ChapterPickView(discord.ui.View):
         for ch in SD.CHAPTERS:
             e.add_field(name=f"{ch['emoji']} {ch['name']}",
                         value=ch["blurb"], inline=False)
+        e.add_field(name="🌑 Unknown's Return", value="The Trial of the Abyss.", inline=False)
         try:
             campaigns = SS.list_chapters(published_only=True)
         except Exception:

@@ -412,7 +412,7 @@ class AbilityEngine:
                     rule['_cooldown_name'] = f'rule:{name}:{rid}'
             self._compiled[name] = list(enumerate(rules))
         out = self._compiled[name]
-        if key and corruption.is_corrupted(self.session, key):
+        if key and (corruption.is_legacy(self.session, key) and corruption.is_corrupted(self.session, key)):
             out = [(i, r) for i, r in out if r.get("_name") != "Spriggan Layer"]
         # honour ability_2 disable for rule sets too (rules tagged with _ab_index)
         if key and self.ability_2_disabled.get(key):
@@ -1277,7 +1277,7 @@ class AbilityEngine:
                 eff_val = float(val) * corruption.special_effect_multiplier(self.session, key)
                 eff_label = (
                     corruption.CORRUPTED_MOVES[MOVE_SPECIAL]
-                    if corruption.is_corrupted(self.session, key) and ab_name == "Counter Break"
+                    if (corruption.is_legacy(self.session, key) and corruption.is_corrupted(self.session, key)) and ab_name == "Counter Break"
                     else ab_name
                 )
                 if (getattr(self.session, 'defer_landed_hit_effects', False)
@@ -1292,7 +1292,7 @@ class AbilityEngine:
                 eff_val = int(round(float(val) * corruption.special_effect_multiplier(self.session, key)))
                 eff_label = (
                     corruption.CORRUPTED_MOVES[MOVE_SPECIAL]
-                    if corruption.is_corrupted(self.session, key) and ab_name == "Counter Break"
+                    if (corruption.is_legacy(self.session, key) and corruption.is_corrupted(self.session, key)) and ab_name == "Counter Break"
                     else ab_name
                 )
                 if (getattr(self.session, 'defer_landed_hit_effects', False)
@@ -2222,7 +2222,7 @@ class AbilityEngine:
                 logs.append(f"🚫 **{ab_name}** — enemy's 2nd ability disabled!")
             elif kind == "log":
                 txt = str(op.get("text", ""))
-                if corruption.is_corrupted(self.session, key) and "Counter Break" in txt:
+                if (corruption.is_legacy(self.session, key) and corruption.is_corrupted(self.session, key)) and "Counter Break" in txt:
                     txt = txt.replace("Counter Break", corruption.CORRUPTED_MOVES[MOVE_SPECIAL])
                 logs.append(txt)
             # unknown op: skip silently (forward-compat for new ops)

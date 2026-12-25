@@ -332,7 +332,7 @@ class AttackManager:
         if mmove == MOVE_ATTACK and corruption.is_corrupted(self.session, mkey):
             _bp = dict(mblade.get("button_profile") or {})
             _atk_bp = dict(_bp.get("attack") or {})
-            _atk_bp["move_power"] = float(_atk_bp.get("move_power", 100.0)) * corruption.CORRUPTED_MOVE_MULT
+            _atk_bp["move_power"] = float(_atk_bp.get("move_power", 100.0)) * corruption.move_multiplier(self.session, mkey)
             _bp["attack"] = _atk_bp
             calc_mblade = dict(mblade, button_profile=_bp)
         dmg_dealt, dmg_taken, matchup, is_crit = calc_damage(
@@ -427,9 +427,9 @@ class AttackManager:
             and not requiem.unguarded(self.session, okey)
         ):
             if mmove == MOVE_ATTACK and dmg_dealt > 0:
-                dmg_dealt *= 0.5
+                dmg_dealt *= 0.5 if corruption.is_legacy(self.session, okey) else 1 / corruption.move_multiplier(self.session, okey)
             if dmg_taken > 0:
-                dmg_taken *= corruption.CORRUPTED_MOVE_MULT
+                dmg_taken *= corruption.move_multiplier(self.session, okey)
 
         # ── Defender's counter bonus ─────────────────────────────────────────
         # `dmg_taken` is the counter the DEFENDER lands on us, so the bonus is

@@ -392,6 +392,15 @@ def _update_user_sync(user_id: int, profile: dict, touch: bool = True) -> None:
     """
     with _users_lock:
         def save(current):
+            if current:
+                from .corruption_progress import PERSISTENT_FIELDS, REVISION
+                if int(profile.get(REVISION, 0)) != int(current.get(REVISION, 0)):
+                    raise ValueError("Stale Corruption inventory; reload before saving.")
+                for field in PERSISTENT_FIELDS:
+                    if field in current:
+                        profile[field] = copy.deepcopy(current[field])
+                    else:
+                        profile.pop(field, None)
             if current and 'avatar_inventory' in current:
                 if profile.get('avatar_revision', 0) != current.get('avatar_revision', 0):
                     raise ValueError('Stale avatar profile; reload before saving.')

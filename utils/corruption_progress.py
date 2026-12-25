@@ -1,0 +1,254 @@
+"""Persistent, owner/physical-Bey-bound Corruption progression.
+
+Call mutating operations inside database.mutate_user. Never transfer these
+records with inventory bundles, and never infer entitlement from a Bey name.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+
+from .character_registry import REGISTRY
+
+FUSION_SECONDS = 48 * 3600
+KEY = "corruption_progress"
+ESSENCE_KEY = "dark_essence"
+REVISION = "corruption_inventory_revision"
+PERSISTENT_FIELDS = (KEY, ESSENCE_KEY, REVISION, "corruption_win_receipts", "corruption_opponents")
+AZEROTH_ID = "BB041"
+
+
+@dataclass(frozen=True)
+class Form:
+    code: str
+    copies: int
+    hits: int
+    stat_mult: float
+    move_mult: float
+    turns: int
+
+
+FORMS = (
+    Form("C", 0, 10, 1.10, 2.0, 2),
+    Form("AC", 100, 8, 1.20, 2.25, 3),
+    Form("HC", 200, 6, 1.35, 2.5, 4),
+    Form("DC", 300, 5, 1.50, 2.75, 5),
+    Form("FC", 400, 4, 1.65, 3.0, 6),
+    Form("EC", 500, 2, 1.80, 3.5, 8),
+    Form("MC", 600, 1, 1.90, 3.75, 9),
+)
+CS = Form("CS", 0, 1, 2.0, 4.0, 20)
+BOOST_UNLOCK = 5
+BOOST_MAX = 10
+BOOST_TURNS = 10
+BOOST_STEP = 0.07
+ESSENCE_REWARDS = {"pvp": 1, "ranked": 3, "story": 5}
+FARM_WINDOW = 24 * 3600
+
+
+class CorruptionError(ValueError):
+    pass
+
+
+def instance(profile, iid):
+    return next((x for x in profile.get("bey_instances", [])
+                 if x.get("instance_id") == iid), None)
+
+
+def bey_id(blade):
+    canonical = REGISTRY.find_bey(blade.get("id") or blade.get("base_name") or blade.get("name") or "")
+    return str(canonical.get("id")) if canonical else None
+
+
+def owned_record(profile, iid):
+    entry = instance(profile, iid)
+    state = (profile.get(KEY) or {}).get(iid)
+    if not entry or not isinstance(state, dict):
+        return None
+    blade = REGISTRY.find_bey(entry["name"])
+    return state if blade and bey_id(blade) == state.get("bey_id") else None
+
+
+def ready(state, now=None):
+    return bool(state and (time.time() if now is None else now) >= float(state["ready_at"]))
+
+
+def form(state):
+    level = int(state.get("form", 1))
+    return CS if state.get("cs") and level == len(FORMS) else FORMS[level - 1]
+
+
+def boost_level(state):
+    if int(state.get("form", 1)) < BOOST_UNLOCK:
+        return 0
+    return max(1, min(BOOST_MAX, int(state.get("boost", 1))))
+
+
+def begin_fusion(profile, iid, expected_bey_id, *, now=None):
+    """Idempotently start fusion only if the winning physical copy is still owned."""
+    entry = instance(profile, iid)
+    blade = REGISTRY.find_bey(entry["name"]) if entry else None
+    if not blade or bey_id(blade) != expected_bey_id:
+        raise CorruptionError("The winning Bey is no longer owned.")
+    records = profile.setdefault(KEY, {})
+    if iid in records:
+        return records[iid], False
+    now = time.time() if now is None else now
+    records[iid] = {
+        "bey_id": expected_bey_id, "ready_at": now + FUSION_SECONDS,
+        "form": 1, "boost": 0, "cs": False, "exclusive_wins": [],
+    }
+    return records[iid], True
+
+
+def _require_ready(profile, iid, now=None):
+    state = owned_record(profile, iid)
+    if not state:
+        raise CorruptionError("This Bey has not inherited Corruption.")
+    if not ready(state, now):
+        raise CorruptionError("Corruption is still fusing with this Bey.")
+    return state
+
+
+def _feed_candidates(profile, bid, protected):
+    from .bey_deck import equipped_instance_ids
+    protected = set(protected) | set(equipped_instance_ids(profile)) | set(profile.get(KEY) or {})
+    if profile.get("active_bey_instance"):
+        protected.add(profile["active_bey_instance"])
+    return [i for i, entry in enumerate(profile.get("bey_instances", []))
+            if entry.get("instance_id") not in protected
+            and (blade := REGISTRY.find_bey(entry.get("name", "")))
+            and bey_id(blade) == bid]
+
+
+def copies_available(profile, bid, protected=()):
+    return len(_feed_candidates(profile, bid, protected))
+
+
+def _consume(profile, bid, count, protected=()):
+    """Preserve exact selected copies and return their components to storage."""
+    from .bey_components import reconcile
+    reconcile(profile)
+    indexes = _feed_candidates(profile, bid, protected)
+    if len(indexes) < count:
+        raise CorruptionError(f"Need {count} unequipped, uncorrupted copies; have {len(indexes)}.")
+    for i in reversed(indexes[:count]):
+        profile["inventory"].pop(i)
+        profile["bey_instances"].pop(i)
+    # Entries removed in lockstep; reconcile releases their attached parts.
+    reconcile(profile)
+
+
+def upgrade_form(profile, iid, expected, *, now=None):
+    st = _require_ready(profile, iid, now)
+    old = int(st["form"])
+    if old != expected:
+        raise CorruptionError("Form changed. Reopen the panel.")
+    if old >= len(FORMS):
+        raise CorruptionError("Already at MC. CS has separate requirements.")
+    _consume(profile, st["bey_id"], FORMS[old].copies, (iid,))
+    profile[REVISION] = int(profile.get(REVISION, 0)) + 1
+    st["form"] = old + 1
+    if st["form"] == BOOST_UNLOCK:
+        st["boost"] = 1
+    return st["form"]
+
+
+def upgrade_boost(profile, iid, expected, *, now=None):
+    st = _require_ready(profile, iid, now)
+    old = boost_level(st)
+    if not old:
+        raise CorruptionError("Corruption Boost unlocks at FC.")
+    if old != expected or old >= BOOST_MAX:
+        raise CorruptionError("Boost is at maximum or has changed. Reopen the panel.")
+    price = old * 10
+    balance = int(profile.get(ESSENCE_KEY, 0) or 0)
+    if balance < price:
+        raise CorruptionError(f"Need {price} Dark Essence; have {balance}.")
+    profile[ESSENCE_KEY] = balance - price
+    st["boost"] = old + 1
+    return st["boost"]
+
+
+def exclusive_roster():
+    from .character_registry import load_beys
+    return {str(b["id"]): str(b["name"]) for b in load_beys().values()
+            if str(b.get("rarity", "")).casefold() == "exclusive"}
+
+
+def missing_exclusives(state):
+    return {bid: name for bid, name in exclusive_roster().items()
+            if bid not in (state.get("exclusive_wins") or [])}
+
+
+def ascension(profile, iid, *, now=None):
+    st = _require_ready(profile, iid, now)
+    if st.get("cs"):
+        raise CorruptionError("CS is already unlocked.")
+    if int(st["form"]) != len(FORMS):
+        raise CorruptionError("Reach MC first.")
+    if missing_exclusives(st):
+        raise CorruptionError("Defeat every Exclusive Bey first.")
+    _consume(profile, AZEROTH_ID, 5, (iid,))
+    profile[REVISION] = int(profile.get(REVISION, 0)) + 1
+    st["cs"] = True
+    return True
+
+
+def record_win(profile, iid, *, opponent_bey_id, opponent_key, mode,
+               receipt, now=None):
+    """Only called for eligible completed victories; same opponent once/day.
+
+    Stable victory receipts prevent replay; the opponent cooldown prevents
+    repeat farming even with fresh match receipts.
+    """
+    st = owned_record(profile, iid)
+    now = time.time() if now is None else now
+    if not ready(st, now) or mode not in ESSENCE_REWARDS or not opponent_key:
+        return 0
+    log = profile.setdefault("corruption_win_receipts", {})
+    old = log
+    if receipt in old:
+        return 0
+    opponents = profile.setdefault("corruption_opponents", {})
+    opponents = {k: v for k, v in opponents.items() if now - float(v) < FARM_WINDOW}
+    profile["corruption_opponents"] = opponents
+    # A valid win against a distinct Exclusive Bey is recorded independently
+    # of the Essence award, so a daily cooldown never blocks ascension progress.
+    if int(st["form"]) == len(FORMS) and opponent_bey_id in exclusive_roster():
+        wins = set(st.get("exclusive_wins") or [])
+        wins.add(opponent_bey_id)
+        st["exclusive_wins"] = sorted(wins)
+    old[receipt] = now
+    if opponent_key in opponents:
+        return 0
+    opponents[opponent_key] = now
+    reward = ESSENCE_REWARDS[mode]
+    profile[ESSENCE_KEY] = int(profile.get(ESSENCE_KEY, 0) or 0) + reward
+    return reward
+
+
+async def settle_session_win(session, *, mode, opponent_key=None):
+    """Validate actual combat outcome and immutable selected physical slot."""
+    from utils.database import mutate_user
+    if getattr(session, "corruption_forfeit", False) or not getattr(session, "winner_id", None):
+        return 0
+    winner = int(session.winner_id)
+    loser = next((p for p in session.players if int(p.id) != winner), None)
+    player = next((p for p in session.players if int(p.id) == winner), None)
+    if not loser or not player or session._is_npc(winner) or getattr(player, "bot", False):
+        return 0
+    if mode != "story" and (session._is_npc(loser.id) or getattr(loser, "bot", False)):
+        return 0
+    blade = session.blades[str(winner)]
+    iid = (blade.get("component_snapshot") or {}).get("instance_id")
+    if not iid:
+        return 0
+    snapshot = getattr(session, "_prefetch", {}).get(str(winner), {}).get("profile") or {}
+    if not ready(owned_record(snapshot, iid)):
+        return 0
+    opponent_bey = bey_id(session.blades[str(loser.id)])
+    return await mutate_user(winner, lambda p: record_win(
+        p, iid, opponent_bey_id=opponent_bey,
+        opponent_key=opponent_key or f"player:{loser.id}", mode=mode,
+        receipt=f"battle:{session.corruption_receipt}"))
