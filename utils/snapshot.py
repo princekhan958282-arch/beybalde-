@@ -63,7 +63,8 @@ SIDE_FILES = (
     ("casino",        "casino_wallets.json"),
     ("clans",         "clans.json"),
     ("clan_wars",     "clan_wars.json"),
-    ("backup_codes",  "backup_codes.json"),
+    ("backup_codes",   "backup_codes.json"),
+    ("christmas_2026", "christmas_2026.json"),
 )
 
 # Never collected, at any depth. Listed so the intent is greppable — the real
@@ -303,47 +304,51 @@ async def restore(snap: dict, sections: Iterable[str] = (ALL,)) -> dict:
     to one. Per-profile locked writes cost more than one bulk upsert, but a
     restore is a rare admin action, not a hot path.
     """
+    import asyncio
     from utils import database as DB
-    from utils.database import mutate_user, update_user
 
     profiles = (snap or {}).get("profiles") or {}
     keys = _keys_for(sections)
     wanted = {s.strip().lower() for s in sections if str(s).strip()}
     whole = keys is None
 
-    touched = 0
-    for uid, saved in profiles.items():
-        if not isinstance(saved, dict):
-            continue
-        if whole:
-            def replace(profile, saved=saved):
-                profile.clear()
-                profile.update(copy.deepcopy(saved))
-            await mutate_user(uid, replace, touch=False)
-            touched += 1
-            continue
-
-        present = [key for key in keys if key in saved]
-        if not present:
-            continue
-
-        def _apply(profile: dict, saved=saved, present=present) -> None:
-            if "inventory" in present:
-                # Old backups predate physical ownership. Retaining today's
-                # ledger/marker would mix two inventories and duplicate grants.
-                for key in ("bey_instances", "active_bey_instance", "component_equipment_version",
-                            "part_instances", "marketplace_listings"):
-                    if key not in saved:
+    def _restore_batch() -> tuple[int, int]:
+        with DB._users_lock:
+            store = DB.USER_STORE
+            existing = {} if whole else (store.load_all() or {})
+            batch: dict[str, dict] = {}
+            skipped = 0
+            for uid, saved in profiles.items():
+                if not isinstance(saved, dict):
+                    skipped += 1
+                    continue
+                suid = str(uid)
+                if whole:
+                    batch[suid] = copy.deepcopy(saved)
+                    continue
+                present = [key for key in keys if key in saved]
+                if not present:
+                    continue
+                profile = copy.deepcopy(existing.get(suid) or DB._default_profile(suid))
+                if "inventory" in present:
+                    # Old backups predate physical ownership. Retaining today's
+                    # ledger/marker would mix two inventories and duplicate grants.
+                    for key in ("bey_instances", "active_bey_instance", "component_equipment_version",
+                                "part_instances", "marketplace_listings"):
+                        if key not in saved:
+                            profile.pop(key, None)
+                if "avatars" in wanted and "avatar_inventory" not in saved:
+                    # Legacy backups carry ownership in the side file restored below.
+                    for key in ("avatar_inventory", "avatar_copies", "avatar"):
                         profile.pop(key, None)
-            if 'avatars' in wanted and 'avatar_inventory' not in saved:
-                # Legacy backups carry ownership in the side file restored below.
-                for key in ('avatar_inventory', 'avatar_copies', 'avatar'):
-                    profile.pop(key, None)
-            for key in present:
-                profile[key] = copy.deepcopy(saved[key])
+                for key in present:
+                    profile[key] = copy.deepcopy(saved[key])
+                batch[suid] = profile
+            if batch:
+                store.put_many(batch, touch=False)
+            return len(batch), skipped
 
-        await mutate_user(uid, _apply, touch=False)
-        touched += 1
+    touched, skipped = await asyncio.to_thread(_restore_batch)
 
     files_written = []
     for key, filename in SIDE_FILES:
@@ -361,9 +366,9 @@ async def restore(snap: dict, sections: Iterable[str] = (ALL,)) -> dict:
         except Exception:                                # noqa: BLE001
             log.exception("[snapshot] could not restore %s", filename)
 
-    log.info("[snapshot] restored %s profile(s) and %s file(s)",
-             touched, len(files_written))
-    return {"profiles": touched, "files": files_written,
+    log.info("[snapshot] restored %s profile(s) (skipped %s) and %s file(s)",
+             touched, skipped, len(files_written))
+    return {"profiles": touched, "skipped": skipped, "files": files_written,
             "sections": sorted(wanted) if not whole else [ALL]}
 
 

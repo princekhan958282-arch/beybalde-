@@ -110,6 +110,9 @@ class SnapshotPanel(discord.ui.View):
         self.armed = False
         self.note = ""
         self.parent: Optional[discord.InteractionMessage] = None
+        self._cached_path: Optional[str] = None
+        self._cached_snap: Optional[dict] = None
+        self._cached_desc: Optional[dict] = None
         self.rebuild()
 
     # ── plumbing ─────────────────────────────────────────────────────────────
@@ -134,13 +137,26 @@ class SnapshotPanel(discord.ui.View):
         self.restore_it.label = ("Yes — restore it" if self.armed
                                  else "Restore")
 
+    def _clear_cache(self) -> None:
+        self._cached_path = None
+        self._cached_snap = None
+        self._cached_desc = None
+
     def current(self) -> Optional[dict]:
         if not self.selected or not os.path.exists(self.selected):
+            self._clear_cache()
             return None
+        if self._cached_path == self.selected and self._cached_snap is not None:
+            return self._cached_snap
         try:
-            return SN.read(self.selected)
+            snap = SN.read(self.selected)
+            self._cached_path = self.selected
+            self._cached_snap = snap
+            self._cached_desc = SN.describe(snap)
+            return snap
         except Exception:                                # noqa: BLE001
             log.exception("[snapshot] could not read %s", self.selected)
+            self._clear_cache()
             return None
 
     def embed(self) -> discord.Embed:
@@ -151,9 +167,8 @@ class SnapshotPanel(discord.ui.View):
             f"**{len(rows)}** snapshot(s) in `backups/`\n"
             f"Last taken {_when(last_run())} · next in "
             f"{int(next_due() // 3600)}h")
-        snap = self.current()
-        if snap:
-            d = SN.describe(snap)
+        if self.selected and self._cached_path == self.selected and self._cached_desc:
+            d = self._cached_desc
             e.add_field(
                 name=os.path.basename(self.selected or ""),
                 value=(f"taken {_when(d['taken_at'])} · from `{d['backend']}`\n"
@@ -162,6 +177,13 @@ class SnapshotPanel(discord.ui.View):
                        f"**{d['avatars']:,}** avatars · "
                        f"**{d['community_levelled']:,}** at community level\n"
                        f"files: {', '.join(d['files']) or 'none'}"),
+                inline=False)
+            e.add_field(name="Will restore",
+                        value=", ".join(self.sections), inline=False)
+        elif self.selected:
+            e.add_field(
+                name=os.path.basename(self.selected),
+                value="Selected — click **Restore** to inspect and arm.",
                 inline=False)
             e.add_field(name="Will restore",
                         value=", ".join(self.sections), inline=False)
@@ -189,15 +211,22 @@ class SnapshotPanel(discord.ui.View):
 
     async def refresh(self, interaction: discord.Interaction) -> None:
         self.rebuild()
+        embed = self.embed()
         try:
             if interaction.response.is_done():
-                await interaction.edit_original_response(embed=self.embed(),
-                                                         view=self)
+                await interaction.edit_original_response(embed=embed, view=self)
             else:
-                await interaction.response.edit_message(embed=self.embed(),
-                                                        view=self)
-        except Exception:                                # noqa: BLE001
+                await interaction.response.edit_message(embed=embed, view=self)
+        except Exception as exc:                         # noqa: BLE001
             log.exception("[snapshot] could not refresh the panel")
+            msg = self.note or f"⚠️ Could not refresh backup panel: `{type(exc).__name__}: {exc}`"
+            try:
+                if interaction.response.is_done():
+                    await interaction.followup.send(msg, ephemeral=True)
+                else:
+                    await interaction.response.send_message(msg, ephemeral=True)
+            except Exception:                            # noqa: BLE001
+                log.exception("[snapshot] fallback response also failed")
 
     async def on_timeout(self) -> None:
         for child in self.children:
@@ -271,15 +300,22 @@ class SnapshotPanel(discord.ui.View):
     async def restore_it(self, interaction: discord.Interaction, _b) -> None:
         if not await self.guard(interaction):
             return
-        snap = self.current()
-        if not snap:
+        if not self.selected or not os.path.exists(self.selected):
             self.note = "Pick a snapshot first."
+            self.armed = False
+            return await self.refresh(interaction)
+
+        import asyncio
+        await interaction.response.defer()
+        snap = await asyncio.to_thread(self.current)
+        if not snap:
+            self.note = "⚠️ Could not read that snapshot file (missing or corrupt)."
             self.armed = False
             return await self.refresh(interaction)
 
         if not self.armed:
             # First press arms it and says exactly what is about to happen.
-            d = SN.describe(snap)
+            d = self._cached_desc or SN.describe(snap)
             what = ("every field of every profile in the file"
                     if self.sections == [SN.ALL]
                     else "only " + ", ".join(self.sections))
@@ -290,17 +326,17 @@ class SnapshotPanel(discord.ui.View):
                          f"Press again to go ahead.")
             return await self.refresh(interaction)
 
-        await interaction.response.defer()
-        import asyncio
         try:
             # The safety net, before anything is touched.
             safety = await asyncio.to_thread(
                 SN.write, self.folder, None,
                 **{"kind": SN.PRE_RESTORE_DIR, "also_latest": False})
             out = await SN.restore(snap, self.sections)
+            skipped = int(out.get("skipped") or 0)
             self.note = (
                 f"♻️ Restored **{out['profiles']:,}** profile(s) "
                 f"({', '.join(out['sections'])})"
+                + (f", skipped {skipped}" if skipped else "")
                 + (f", files: {', '.join(out['files'])}" if out["files"] else "")
                 + f".\nPrevious state saved as `{os.path.basename(safety)}` — "
                   f"select it to undo this.")
@@ -308,7 +344,8 @@ class SnapshotPanel(discord.ui.View):
                         interaction.user.id, self.selected, out["sections"])
         except Exception as exc:                         # noqa: BLE001
             log.exception("[snapshot] restore failed")
-            self.note = f"⚠️ Restore failed: `{type(exc).__name__}`."
+            detail = str(exc).strip()[:200]
+            self.note = f"⚠️ Restore failed: `{type(exc).__name__}`" + (f" — {detail}" if detail else ".")
         self.armed = False
         await self.refresh(interaction)
 
