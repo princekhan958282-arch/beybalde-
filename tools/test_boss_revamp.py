@@ -116,7 +116,7 @@ class Encounters(unittest.IsolatedAsyncioTestCase):
                 fight.key, fight.cfg, fight.tier = key, bb.BOSSES[key], tier
                 with patch.object(ai, 'choose_move', return_value=(ai.MOVE_ATTACK, {})) as choose:
                     fight.step(ai.MOVE_ATTACK)
-                expected_iq = 6 if key == 'tala' else 2
+                expected_iq = 2
                 self.assertEqual(ai.iq_for(choose.call_args.kwargs['difficulty']), expected_iq)
                 self.assertEqual(ai.iq_for(fight.card_state()['difficulty']), expected_iq)
                 self.assertIn(f'IQ {expected_iq}', dict(bb.lobby_card_state(key, tier=tier)['stats'])['Boss AI'])

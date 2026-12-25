@@ -157,66 +157,13 @@ class TestWolborgSilverV2(unittest.TestCase):
         self.assertEqual(tala["base_stats_v1"]["total"], 495)
         self.assertEqual(len(tala["skills"]), 3)
 
-    def test_7_tala_boss_iq5_solo_only_and_winter_rewards(self):
-        import importlib.util
-        import sys
-        import types
-        from cogs.events import christmas_core as xmas
-
-        pkg = types.ModuleType("_tala_test_pkg")
-        pkg.__path__ = [str(ROOT / "cogs" / "battle" / "boss")]
-        sys.modules.setdefault("_tala_test_pkg", pkg)
-        spec_ab = importlib.util.spec_from_file_location(
-            "_tala_test_pkg.boss_abilities",
-            ROOT / "cogs" / "battle" / "boss" / "boss_abilities.py",
-        )
-        mod_ab = importlib.util.module_from_spec(spec_ab)
-        sys.modules["_tala_test_pkg.boss_abilities"] = mod_ab
-        spec_ab.loader.exec_module(mod_ab)
-        spec_tl = importlib.util.spec_from_file_location(
-            "_tala_test_pkg.tala",
-            ROOT / "cogs" / "battle" / "boss" / "tala.py",
-        )
-        tl = importlib.util.module_from_spec(spec_tl)
-        sys.modules["_tala_test_pkg.tala"] = tl
-        spec_tl.loader.exec_module(tl)
-
-        self.assertEqual(tl.TALA["ai_difficulty"], "grandmaster")
-        self.assertEqual(tl.TALA["avatar_id"], "avatar_og_tala")
-        self.assertEqual(tl.TALA["bit_beast_id"], "avatar_bb_wolborg")
-        self.assertTrue(tl.TALA["solo_only"])
-        self.assertEqual(tl.TALA["reward"]["winter_boxes"], 1)
-        self.assertEqual(tl.TALA["reward"]["winter_coupons"], 1)
-        self.assertIn("1585383241060454591", tl.TALA["image_url"])
-
-        st = tl.new_state()
-        for _ in range(5):
-            st.add_stack()
-        self.assertEqual(st.permafrost_stacks, 4)
-        self.assertTrue(st.awakened)
-
-        # Energy ticking + Tala Avatar & Wolborg Bit Beast skills
-        for _ in range(7):
-            st.tick_energy()
-        self.assertEqual(st.blader_energy, 100)
-        self.assertEqual(st.bit_beast_energy, 100)
-        av_res = st.use_avatar_skill(boss_sta=5.0, boss_hp=1000)
-        self.assertEqual(av_res["name"], "Sub-Zero Command: Novae Rog")
-        self.assertEqual(av_res["heal_hp"], 200)
-        # No heal at 0 STA
-        bb_res = st.use_bit_beast_skill(boss_sta=0.0, boss_hp=1000)
-        self.assertEqual(bb_res["name"], "Absolute Zero: Crystal Fang Tempest")
-        self.assertEqual(bb_res["heal_hp"], 0)
-
-        clone = st.copy()
-        clone.permafrost_stacks = 0
-        self.assertEqual(st.permafrost_stacks, 4)
-
-        profile: dict = {}
-        xmas.grant_presents(profile, tl.TALA["reward"]["winter_boxes"])
-        xmas.grant_winter_coupons(profile, tl.TALA["reward"]["winter_coupons"])
-        self.assertEqual(profile["xmas_2026"]["presents"], 1)
-        self.assertEqual(profile["xmas_2026"]["winter_coupons"], 1)
+    def test_7_tala_normal_encounter_loadout_and_winter_rewards(self):
+        from cogs.events import tala_encounter as tl
+        self.assertEqual(tl.AVATAR_ID, "avatar_og_tala")
+        self.assertEqual(tl.BIT_BEAST_ID, "avatar_bb_wolborg")
+        self.assertEqual(tl.REWARD["winter_boxes"], 1)
+        self.assertEqual(tl.REWARD["winter_coupons"], 1)
+        self.assertIn("1585383241060454591", tl.TALA_IMAGE_URL)
 
 
 if __name__ == "__main__":

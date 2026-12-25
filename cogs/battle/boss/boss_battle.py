@@ -44,7 +44,6 @@ from . import boss_tiers as btiers
 from . import drakos as dk
 from . import argus as ag
 from . import lionheart as lh
-from . import tala as tl
 from . import gemini
 
 # The player's HP pool in a boss fight. Matches PvP (cogs.core.constants
@@ -317,26 +316,6 @@ BOSSES = {
         "boss_only":  True,
         "module":     "nemesis",
     },
-    "tala": {
-        "name":          tl.TALA["name"],
-        "emoji":         tl.TALA["emoji"],
-        "difficulty":    tl.TALA["difficulty"],
-        "ai_difficulty": tl.TALA["ai_difficulty"],
-        "solo_only":     tl.TALA["solo_only"],
-        "avatar_id":     tl.TALA["avatar_id"],
-        "bit_beast_id":  tl.TALA["bit_beast_id"],
-        "persona":       tl.TALA["persona"],
-        "hp":            tl.TALA["hp"],
-        "attack":        tl.TALA["attack"],
-        "defense":       tl.TALA["defense"],
-        "stamina":       tl.TALA["stamina"],
-        "colour":        tl.TALA["colour"],
-        "image_url":     tl.TALA["image_url"],
-        "reward":        tl.TALA["reward"],
-        "blurb":         tl.TALA["blurb"],
-        "boss_only":     True,
-        "module":        "tala",
-    },
 }
 
 MOVE_META = {
@@ -455,7 +434,7 @@ def lobby_card_state(key: str, party: list = None, footer: str = "",
 def _module_for(cfg: dict):
     """Which ability module drives this boss, if any."""
     return {"nemesis": ab, "drakos": dk, "argus": ag,
-            "lionheart": lh, "tala": tl}.get(cfg.get("module"))
+            "lionheart": lh}.get(cfg.get("module"))
 
 
 def _make_state(cfg: dict):
@@ -2048,6 +2027,8 @@ class BossCog(commands.Cog, name="Boss"):
             await send(embed=discord.Embed(title=LOCK_TITLE, description=LOCK_MESSAGE,
                                           colour=0x4E5058), ephemeral=True)
             return None
+        if key not in BOSSES:
+            return await send("This boss encounter is no longer available.", ephemeral=True)
         player = interaction.user
         ok, msg = await self._can_fight(player.id, key)
         if not ok:

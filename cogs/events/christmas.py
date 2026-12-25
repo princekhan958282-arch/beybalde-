@@ -506,7 +506,7 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
 
     async def _post_tala_boss_challenge(self, channel) -> None:
         try:
-            from cogs.battle.boss import tala as _tala
+            from cogs.events import tala_encounter as _tala
 
             class _TalaChallengeView(discord.ui.View):
                 def __init__(self, bot: commands.Bot):
@@ -514,28 +514,18 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
                     self.bot = bot
 
                 @discord.ui.button(
-                    label="Challenge Tala (1v1 · IQ 6)",
+                    label="Challenge Tala (1v1)",
                     emoji="❄️",
                     style=discord.ButtonStyle.blurple,
                 )
                 async def btn_challenge(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-                    boss_cog = (
-                        self.bot.get_cog("Boss")
-                        or self.bot.get_cog("Bosses")
-                        or self.bot.get_cog("BossBattle")
-                    )
-                    if boss_cog is None or not hasattr(boss_cog, "launch"):
-                        return await interaction.response.send_message(
-                            "⚠️ Boss battle system is unavailable right now.", ephemeral=True
-                        )
-                    await boss_cog.launch(interaction, "tala")
+                    await _tala.challenge(self.bot, interaction)
 
             embed = discord.Embed(
                 title="❄️ TALA (WOLBORG) HAS APPEARED!",
                 description=(
                     "After **102 Bey spawns**, **Tala** enters the Winter Stadium!\n\n"
                     "• **Mode:** 1v1 Solo Only\n"
-                    "• **Difficulty:** IQ 6 · Grandmaster\n"
                     "• **Rewards:** 🎁 **1× Winter Box**, 🎟️ **1× Winter Coupon**, "
                     "🏅 **Winter Champion** title!"
                 ),
