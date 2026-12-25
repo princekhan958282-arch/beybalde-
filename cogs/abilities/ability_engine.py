@@ -1333,7 +1333,7 @@ class AbilityEngine:
             elif kind in ("heal", "heal_pct"):
                 stamina_trigger = move == MOVE_STAMINA and str(rule.get("when", "")).startswith("on_stamina")
                 if stamina_trigger and unknown_rules.stamina_heal_blocked(self.session, key):
-                    logs.append("🌑 **Abyssal Restoration** prevents Stamina ability healing!")
+                    logs.append(f"🌑 **{unknown_rules.stamina_heal_block_reason(self.session, key)}** prevents Stamina ability healing!")
                     continue
                 if kind == "heal_pct":
                     max_hp = self.session.max_hp_per_player.get(key) or self.session.max_hp
@@ -2815,7 +2815,8 @@ class AbilityEngine:
                        okey: str = "", move: str = "",
                        matchup: str = "") -> list[str]:
         logs: list[str] = []
-        if incoming <= 0:
+        from cogs.battle.unknown_rules import healing_locked
+        if incoming <= 0 or healing_locked(self.session, key):
             return logs
         # Revival is armed by the 'revive'/'revive_pct' ops; fires when HP
         # would hit 0. Flat and percentage grants stack into one HP total.

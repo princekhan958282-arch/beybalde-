@@ -1146,8 +1146,10 @@ class BattleSession:
             form_tag = requiem.tag(self, key)
             if form_tag:
                 tags.append(form_tag)
-            from . import corruption
+            from . import corruption, unknown_rules
             tags.extend(corruption.tags(self, key))
+            if unknown_rules.healing_locked(self, key):
+                tags.append("🚫 HP HEAL")
 
             atk_buff  = sum(b["amount"] for b in st.active_buffs.get(key, []) if b["stat"] == "attack")
             def_buff  = sum(b["amount"] for b in st.active_buffs.get(key, []) if b["stat"] == "defense")
@@ -1429,7 +1431,8 @@ class BattleSession:
             if awakened:
                 blade["is_awakened"] = True
                 blade["image_url"] = AWAKENED_URL
-                heal_amt = min(max_hp - self.hp[key], 100)
+                from .unknown_rules import healing_locked
+                heal_amt = 0 if healing_locked(self, key) else min(max_hp - self.hp[key], 100)
                 self.hp[key] += heal_amt
                 self.status.add_buff(key, "attack", 100, 99)
                 self.status.add_buff(key, "special", 80, 99)
@@ -1439,7 +1442,7 @@ class BattleSession:
                     sm.cost_increase[key] = max(sm.cost_increase.get(key, 0.0), 1.0)
                 round_log.append(
                     f"⚡ **Corruption** — **{player_obj.display_name if hasattr(player_obj, 'display_name') else key}**'s "
-                    f"Prime Whisper awakens into **Dark Mode**! (+100 HP, +100 ATK, +80 SP, 20% Lifesteal, 2x Stamina Cost)"
+                    f"Prime Whisper awakens into **Dark Mode**! (+{heal_amt:g} HP, +100 ATK, +80 SP, 20% Lifesteal, 2x Stamina Cost)"
                 )
 
     # ── Round resolution ──────────────────────────────────────────────────────
@@ -1521,6 +1524,10 @@ class BattleSession:
         sm     = self.stamina_manager
 
         round_log: list[str] = []
+        from . import unknown_rules
+        if self.round == unknown_rules.HEAL_LOCK_AFTER_TURN + 1 and any(
+                unknown_rules.healing_locked(self, key) for key in (k1, k2)):
+            round_log.append("🌑 **Abyssal Dominion** — all player HP recovery is sealed for the rest of this fight!")
         self._round_corruption_embeds: list[discord.Embed] = []
         self._guard_broken_this_round.clear()
         self.ability.stamina_regen_applied_this_round = {k1: 0.0, k2: 0.0}
@@ -1745,8 +1752,7 @@ class BattleSession:
                     max_hp=self.max_hp_per_player[key], gimmicks=self.type_gimmicks,
                     no_hp_heal=(requiem.active(self, key, 'whip') or wolborg.is_frozen_locked(self, key)
                                 or unknown_rules.stamina_heal_blocked(self, key)),
-                    heal_block_reason=("Unknown's Abyssal Restoration" if unknown_rules.stamina_heal_blocked(self, key)
-                                       else None)))
+                    heal_block_reason=unknown_rules.stamina_heal_block_reason(self, key)))
                 _, recovery, _ = self.type_gimmicks.recovery(key, sm._sta_stat(key))
                 round_log.extend(
                     self.stability_manager.apply_stamina_recovery(
@@ -2034,8 +2040,9 @@ class BattleSession:
                 # engine state: mode + biggest stack counter
                 eng = self.ability
                 out.extend(eng.dranzer.tags(k))
-                from . import corruption
+                from . import corruption, unknown_rules
                 safe(lambda: out.extend(corruption.tags(self, k)))
+                safe(lambda: out.append("HP HEAL LOCK") if unknown_rules.healing_locked(self, k) else None)
                 safe(lambda: out.append(f"MODE {eng.modes[k]}") if eng.modes.get(k) else None)
                 def _stacks():
                     best = max(((n, v) for (kk, n), v in eng.counters.items()

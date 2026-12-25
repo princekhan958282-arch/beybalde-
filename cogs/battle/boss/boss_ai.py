@@ -229,6 +229,18 @@ class Fighter:
     passive_pierce: float = 0.0
     draciel_state: dict = field(default_factory=dict)
     dranzer_state: dict = field(default_factory=dict)
+    # Only set on a projection of a player facing the Unknown encounter.
+    hp_heal_lock_after: Optional[int] = None
+    stamina_heal_lock_until: int = 0
+
+    @property
+    def hp_heal_locked(self):
+        return (self.hp_heal_lock_after is not None
+                and self.combat_round + 1 > self.hp_heal_lock_after)
+
+    @property
+    def stamina_heal_blocked(self):
+        return self.hp_heal_locked or self.combat_round + 1 <= self.stamina_heal_lock_until
 
     def __post_init__(self):
         if not self.hp_pretyped and not self.stats_pretyped:
@@ -365,7 +377,9 @@ class Fighter:
                        crit_def_ignore=self.crit_def_ignore,
                        passive_pierce=self.passive_pierce,
                        draciel_state=copy.deepcopy(self.draciel_state),
-                       dranzer_state=copy.deepcopy(self.dranzer_state))
+                       dranzer_state=copy.deepcopy(self.dranzer_state),
+                       hp_heal_lock_after=self.hp_heal_lock_after,
+                       stamina_heal_lock_until=self.stamina_heal_lock_until)
 
     # ── Stance-adjusted stats (plain fighters are unaffected) ────────────────
     @property
@@ -491,6 +505,11 @@ def resolve(a: Fighter, b: Fighter, move_a: str, move_b: str, *, simulate=False)
     log = {"dmg_to_a": 0.0, "dmg_to_b": 0.0, "heal_a": 0.0, "heal_b": 0.0,
            "note_a": "", "note_b": ""}
 
+    from .. import unknown_rules
+    for src, dst, move in ((a, b, move_a), (b, a, move_b)):
+        if move == MOVE_SPECIAL and unknown_rules.is_unknown_blade(src.ability_blade):
+            dst.stamina_heal_lock_until = max(dst.stamina_heal_lock_until, dst.combat_round + 3)
+
     engine = TypeGimmickEngine({"a": a.bey_type, "b": b.bey_type},
                                 rng=(lambda: .99) if simulate else None)
     for key, fighter in (("a", a), ("b", b)):
@@ -542,7 +561,12 @@ def resolve(a: Fighter, b: Fighter, move_a: str, move_b: str, *, simulate=False)
             return 0.0
         special = move == MOVE_SPECIAL
         phoenix = phoenix_bridge.runtime if phoenix_bridge else None
-        if special and phoenix and phoenix.owned(tag) and phoenix_hit is None:
+        # Copied Dranzer passives do not replace Unknown's own Special.
+        # Calling the native formula on its flat Special used to raise KeyError
+        # during lookahead and make the story AI fall back to Stamina.
+        native_phoenix = bool(phoenix and phoenix.owned(tag)
+                              and not unknown_rules.is_unknown_blade(src.ability_blade))
+        if special and native_phoenix and phoenix_hit is None:
             other = 'b' if tag == 'a' else 'a'
             parts = []
             for hit in range(phoenix.special_hits(tag)):
@@ -580,7 +604,7 @@ def resolve(a: Fighter, b: Fighter, move_a: str, move_b: str, *, simulate=False)
                           vs_boss=getattr(dst, "special_atk_pct", None) is not None,
                           dst=dst, logs=ability_logs, simulate=simulate,
                           phoenix_damage=(phoenix.special_damage(tag, 'b' if tag == 'a' else 'a', phoenix_hit)
-                                          if special and phoenix and phoenix.owned(tag) else None),
+                                          if special and native_phoenix else None),
                           crit_def_ignore=f_crit_def_ignore)
         if phoenix:
             other = 'b' if tag == 'a' else 'a'
@@ -760,7 +784,11 @@ def resolve(a: Fighter, b: Fighter, move_a: str, move_b: str, *, simulate=False)
         log["note_b"] = "reflected"
 
     def healing(src, own_move, other_move):
-        if own_move != MOVE_STAMINA or not src.alive():
+        if not src.alive():
+            return 0.0
+        if own_move == MOVE_SPECIAL and unknown_rules.is_unknown_blade(src.ability_blade):
+            return min(max(0, src.max_hp - src.hp), 299)
+        if own_move != MOVE_STAMINA:
             return 0.0
         key = "a" if src is a else "b"
         heal, stability, recovery = engine.recovery(key, src.eff_stamina)
@@ -768,6 +796,8 @@ def resolve(a: Fighter, b: Fighter, move_a: str, move_b: str, *, simulate=False)
         src.stability = recover_resource(src.stability, src.max_stability, stability)
         if recovery is not None:
             src.sp = recover_resource(src.sp, src.sp_max, recovery)
+        if src.stamina_heal_blocked:
+            return 0.0
         if avatar_bridge:
             from ..purification import heal_amount
             heal=heal_amount(avatar_bridge.og.s,key,heal)
@@ -994,7 +1024,8 @@ class OpponentModel:
         # a hurt player reaches for the heal.
         if MOVE_SPECIAL in legal:
             weights[MOVE_SPECIAL] = weights.get(MOVE_SPECIAL, 0.0) + 3.0
-        if opponent.hp < opponent.max_hp * 0.35 and MOVE_STAMINA in legal:
+        if (opponent.hp < opponent.max_hp * 0.35 and MOVE_STAMINA in legal
+                and not getattr(opponent, "stamina_heal_blocked", False)):
             weights[MOVE_STAMINA] = weights.get(MOVE_STAMINA, 0.0) + 1.5
         if opponent.sp < 2.0:
             weights[MOVE_STAMINA] = weights.get(MOVE_STAMINA, 0.0) + 2.0

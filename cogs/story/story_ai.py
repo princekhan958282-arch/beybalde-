@@ -166,12 +166,19 @@ def project(session, key: str, okey: str) -> ai.Fighter:
                     if printed_sp > 0 and eff_sp > 0 else 1.0)
 
     from cogs.battle.purification import effective_stats
-    from cogs.battle.damage_rules import resolve_special
+    from cogs.battle.damage_rules import resolve_special, resolve_special_hits
+    from cogs.battle import unknown_rules
+    unknown_blade = unknown_rules.is_unknown_blade(blade)
+    faces_unknown = unknown_rules.faces_unknown(session, key)
     stats = effective_stats(session, key)
     gimmicks = getattr(session, 'type_gimmicks', None)
     morph_factor = gimmicks.stat_multiplier(key) if gimmicks else 1
     formula_damage = (resolve_special(blade, effective_stats=stats)[1]
                       if (blade.get("special_move") or {}).get("damage_formula") else None)
+    if unknown_blade:
+        # Unknown uses an authored flat Special, not the approximate
+        # attack-derived Special assumed by the generic boss search.
+        formula_damage = sum(resolve_special_hits(blade, eff_sp, stats))
     from copy import deepcopy
     from cogs.battle.draciel import cost_surcharge
     draciel = getattr(getattr(session, 'ability', None), 'draciel', None)
@@ -225,8 +232,11 @@ def project(session, key: str, okey: str) -> ai.Fighter:
         # `is_boss` stays False. It is the heal-ceiling flag, and a League
         # opponent is a blade at level 100, not a raid boss.
         is_boss=False,
-        dmg_mult=ai.type_damage_mult(blade.get("type")),
+        dmg_mult=ai.type_damage_mult(blade.get("type")) * (1.5 if unknown_blade else 1.0),
         special_mult=special_mult,
+        hp_heal_lock_after=(unknown_rules.HEAL_LOCK_AFTER_TURN if faces_unknown else None),
+        stamina_heal_lock_until=(getattr(session, "_unknown_stamina_heal_until", {}).get(key, 0)
+                                 if faces_unknown else 0),
     )
 
 
@@ -345,6 +355,9 @@ class LeagueOpponent:
         except Exception:                                # noqa: BLE001
             move = None
 
+        return self.select_move(session, okey, move, values)
+
+    def select_move(self, session, okey, move, values) -> str:
         move = self.clamp(session, move)
         if self.guards_stability:
             legal = legal_moves(session, self.key)
@@ -367,3 +380,67 @@ class LeagueOpponent:
             if candidate in legal:
                 return candidate
         return MOVE_STAMINA
+
+
+
+class UnknownProModel(ai.OpponentModel):
+    """Read what follows the opponent's last move, not just overall frequency."""
+
+    def predict(self, opponent):
+        base = super().predict(opponent)
+        recent = self.history[-ai.MEMORY_FULL:]
+        if len(recent) < 3:
+            return base
+        last = recent[-1]
+        replies = {move: 0.0 for move in base}
+        samples = 0
+        for idx in range(len(recent) - 1):
+            if recent[idx] == last and recent[idx + 1] in replies:
+                replies[recent[idx + 1]] += self.decay ** (len(recent) - 2 - idx)
+                samples += 1
+        total = sum(replies.values())
+        if samples < 2 or total <= 0:
+            return base
+        # Keep the frequency model as a prior; a couple of coincidences
+        # cannot dictate the whole next move.
+        weight = min(.50, samples * .12)
+        return {m: (1 - weight) * prob + weight * replies[m] / total
+                for m, prob in base.items()}
+
+
+class UnknownOpponent(LeagueOpponent):
+    """IQ 6 Pro: no deliberate suboptimal picks, live legality and ring-out guard."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.model = UnknownProModel()
+
+    @property
+    def decision_difficulty(self):
+        return "grandmaster"
+
+    @property
+    def iq_label(self):
+        return "Grandmaster Pro"
+
+    @property
+    def guards_stability(self):
+        return True
+
+    def select_move(self, session, okey, move, values):
+        legal = legal_moves(session, self.key)
+        if getattr(session, "defense_locked_turns", {}).get(self.key, 0) > 0:
+            legal = [m for m in legal if m != MOVE_DEFENSE]
+        if not legal:
+            return MOVE_STAMINA
+        # The simulation's costs and Special gates may differ from live
+        # state. Rank only legal moves, instead of falling back to Stamina
+        # when it chose an invalid move. Preserve a charged legal Special.
+        if move == MOVE_SPECIAL and move in legal and values == {MOVE_SPECIAL: 1.0}:
+            return guard_ringout(session, self.key, okey, move, legal, values)
+        ranked = [m for m in legal if m in values]
+        if ranked:
+            move = max(ranked, key=lambda m: (values[m], _FALLBACK_ORDER.index(m)))
+        elif move not in legal:
+            move = next(m for m in reversed(_FALLBACK_ORDER) if m in legal)
+        return guard_ringout(session, self.key, okey, move, legal, values)

@@ -36,9 +36,9 @@ CORRUPTED = {
 }
 
 TRIALS = (
-    ("Trial of Power", "Void Longinus", "nightmare", True),
-    ("Trial of Endurance", "Vanish Fafnir", "nightmare", True),
-    ("Trial of Will", "Phantom X", "nightmare", False),
+    ("Trial of Power", "Void Longinus", "nightmare", "avatar_x003", "avatar_bb_dragoon"),
+    ("Trial of Endurance", "Vanish Fafnir", "nightmare", "avatar_m002", "avatar_bb_wolborg"),
+    ("Trial of Will", "Phantom X", "nightmare", "avatar_x002", "avatar_bb_omega_whisper"),
 )
 
 
@@ -99,13 +99,17 @@ def carry_over(previous, current, key):
 
 
 async def _session(bot, channel, player, blade, profile, opponent, hp_gain,
-                   *, name, difficulty, avatars=True, previous=None):
+                   *, name, difficulty, avatars=True, previous=None,
+                   avatar_id=None, bit_beast_id=None):
     from cogs.battle.session import BattleSession
-    from cogs.story.story_ai import LeagueOpponent
+    from cogs.story.story_ai import LeagueOpponent, UnknownOpponent
+    from cogs.battle.unknown_rules import is_unknown_blade
     from cogs.story.story_match import NPCFighter
 
     npc = NPCFighter(9017, name)
-    controller = LeagueOpponent(npc, opponent, difficulty=difficulty, level=100, hp_gain=hp_gain)
+    controller_type = UnknownOpponent if is_unknown_blade(opponent) else LeagueOpponent
+    controller = controller_type(npc, opponent, difficulty=difficulty, level=100, hp_gain=hp_gain,
+                                 avatar_id=avatar_id, bit_beast_id=bit_beast_id)
     session = await BattleSession.create(
         bot=bot, channel=channel, p1=player, p2=npc, blade1=blade, blade2=opponent,
         ranked=False, npc_controller=controller, payout=False, spend_energy=True,
@@ -197,12 +201,13 @@ async def run_unknown(cog, interaction):
             return await interaction.followup.send(str(exc), ephemeral=True)
         lease_task = asyncio.create_task(_keep_risk_lease(uid, token))
         await interaction.followup.send("The Trial of the Abyss begins.", ephemeral=True)
-        for title, opponent_name, difficulty, avatars in TRIALS:
+        for title, opponent_name, difficulty, avatar_id, bit_beast_id in TRIALS:
             opponent, gain = build_opponent_blade(opponent_name)
             await channel.send(embed=discord.Embed(title=title, description=f"Face **{opponent_name}**.",
                                                     colour=0x452758))
             session = await _session(cog.bot, channel, player, blade, profile, opponent, gain,
-                                     name=opponent_name, difficulty=difficulty, avatars=avatars)
+                                     name=opponent_name, difficulty=difficulty, avatars=True,
+                                     avatar_id=avatar_id, bit_beast_id=bit_beast_id)
             if not _clean_win(session, uid) or (title == "Trial of Endurance" and
                     session.stability_manager.stability[key] <= 0):
                 await channel.send("The trial has ended. Begin again to challenge Unknown.")
@@ -293,7 +298,8 @@ class UnknownView(discord.ui.View):
         return discord.Embed(title="🌑 Unknown's Return",
             description="Complete the Trial of the Abyss: Power → Endurance → Will.\n"
                         "Defeat Unknown in both phases to inherit Corruption for your equipped Bey.\n\n"
-                        "⚠️ **Risk:** a loss or forfeit against Unknown (either phase) permanently destroys the exact Bey you used. Trials and draws do not destroy it.",
+                        "⚠️ **Risk:** a loss or forfeit against Unknown (either phase) permanently destroys the exact Bey you used. Trials and draws do not destroy it.\n"
+                        "🌑 After turn 10 of either Unknown phase, all your HP recovery is sealed. Battle Stamina recovery remains available.",
             colour=0x452758)
 
     @discord.ui.button(label="Accept Risk & Enter Trial", style=discord.ButtonStyle.danger)

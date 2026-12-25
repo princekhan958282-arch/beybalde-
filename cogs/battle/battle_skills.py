@@ -782,6 +782,86 @@ class BattleSkillManager:
 
     # ── Round Execution Hooks ─────────────────────────────────────────────────
 
+    def _iq5_skill_slot(self, key: str, *, bit_beast: bool) -> Optional[int]:
+        """Budget-aware Nightmare AI; never read the human's pending move."""
+        skills = self.get_bit_beast_skills(key) if bit_beast else self.get_blader_skills(key)
+        can_use = self.can_activate_bit_beast_skill if bit_beast else self.can_activate_blader_skill
+        move = (getattr(self.s, "moves", {}) or {}).get(key)
+        attacking = move in ("attack", "special")
+        other = self.enemy(key)
+        hp = getattr(self.s, "hp", {})
+        max_hp = getattr(self.s, "max_hp_per_player", {})
+        health = hp.get(key, 0) / max(1, max_hp.get(key, hp.get(key, 1)))
+        foe_health = hp.get(other, 0) / max(1, max_hp.get(other, hp.get(other, 1)))
+        sm = getattr(self.s, "stamina_manager", None)
+        stm = sm.stamina.get(key, 0) / max(1, sm.cap_for(key)) if sm else 1.0
+        stability = getattr(self.s, "stability_manager", None)
+        stable = stability.stability.get(key, 0) / max(1, stability.max.get(key, 100)) if stability else 1.0
+        endangered = health <= .45 or stm <= .35 or stable <= .35
+        last = (getattr(self.s, "last_moves", {}) or {}).get(other)
+        threat = last in ("attack", "special") or endangered
+        card = (getattr(self.s, "avatar_cards", {}) or {}).get(key) or {}
+        # A live two-round card skill need not be overwritten by another one
+        # unless survival is in question or the enemy is close to a finish.
+        if not bit_beast and self.effect(key, "blader_skill_window") and not endangered and foe_health > .25:
+            return None
+        candidates = []
+        for sk in skills:
+            slot = sk["slot"]
+            if not can_use(key, slot)[0]:
+                continue
+            raw = sk.get("raw") or {}
+            bonuses = raw.get("bonuses") or {}
+            effect = raw.get("effect_type")
+            score = float(slot)
+            # Match signature Specials (e.g. Dyrroth/Tyson) to the actual
+            # committed move rather than consuming 75 energy on Stamina.
+            special_bonus = bonuses.get("special_move_percent") or bonuses.get("ult_adds_attack_stat")
+            if special_bonus or (card.get("character") == "tyson" and not bit_beast and slot == 3):
+                if move != "special":
+                    continue
+                score += 5
+            if bonuses.get("defence_break_rounds") and self.round > bonuses["defence_break_rounds"]:
+                continue
+            if bonuses.get("immortal_rounds"):
+                if health > .45:
+                    continue
+                score += 5
+            if effect in {"attack_flat", "attack_pct_crit", "apex_strike"}:
+                if not attacking:
+                    continue
+                score += 3
+            if effect in {"stamina_recover", "eternal_spin", "spiritual_shift"}:
+                if stm > .75 and stable > .75 and health > .8:
+                    continue
+                if stm <= .35 or stable <= .35:
+                    score += 5
+            if any(bonuses.get(k) for k in ("stability_flat", "stability_percent")):
+                if stable <= .45:
+                    score += 5
+            if effect in {"mitigate_pct", "shield_barrier", "bastion_reflect", "glacial_crown_guard",
+                          "cryo_gauntlet_counter", "void_aegis", "obsidian_barrier", "tactical_guard"} or any(
+                    bonuses.get(k) for k in ("defence_percent", "resistance_damage_percent")):
+                score += 3 if threat else 0
+                if effect == "void_aegis" and self.effect(key, "void_aegis"):
+                    continue
+            if any(bonuses.get(k) for k in ("attack_percent", "crit_percent", "defence_break_min", "nth_hit_attack_percent")):
+                score += 2 if attacking else -1
+            if raw.get("heal") or raw.get("heal_hp"):
+                if health <= .5:
+                    score += 3
+            candidates.append((score, slot, sk["cost"]))
+        if not candidates:
+            return None
+        _, slot, cost = max(candidates)
+        # Bank regenerating Bit Beast energy toward stronger abilities while
+        # safe; don't postpone protection or an opportunity to finish.
+        if bit_beast and not endangered and foe_health > .25:
+            highest_cost = max(sk["cost"] for sk in skills)
+            if cost < highest_cost and self.get_bit_beast_energy(key) < highest_cost:
+                return None
+        return slot
+
     def _auto_select_npc_signature_skills(self, logs: list[str]) -> None:
         """Let authored NPC loadouts use their normal Blader/Bit Beast skill slots."""
         controller = getattr(self.s, "npc_controller", None)
@@ -789,6 +869,17 @@ class BattleSkillManager:
             return
         key = str(getattr(controller, "key", ""))
         if not key or key not in self.states:
+            return
+        if not getattr(self.s, "avatars_enabled", True):
+            return
+        if getattr(controller, "iq", None) == 5:
+            # IQ 5 may use the same default skill sets as a player even if
+            # a story checkpoint does not equip a signature card.
+            for bit_beast, select in ((False, self.select_blader_skill),
+                                      (True, self.select_bit_beast_skill)):
+                slot = self._iq5_skill_slot(key, bit_beast=bit_beast)
+                if slot is not None:
+                    select(key, slot)
             return
         if not (getattr(controller, "avatar_id", None) or getattr(controller, "bit_beast_id", None)):
             return

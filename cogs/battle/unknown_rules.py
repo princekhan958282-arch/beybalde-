@@ -4,6 +4,8 @@ from __future__ import annotations
 import math
 
 IDS = frozenset({"STORY_UNKNOWN_REVENANT", "STORY_UNKNOWN_REVENANT_ABYSS"})
+HEAL_LOCK_AFTER_TURN = 10
+HEAL_LOCK_NAME = "Abyssal Dominion"
 
 
 def is_unknown_blade(blade):
@@ -90,5 +92,27 @@ def special_cast(session, key, target, logs):
     logs.append("🌑 **Abyssal Restoration** — enemy Stamina HP healing blocked for 3 turns!")
 
 
+def faces_unknown(session, key):
+    blades = getattr(session, "blades", {}) or {}
+    return key in blades and not is_unknown_blade(blades[key]) and any(
+        other != key and is_unknown_blade(blade) for other, blade in blades.items())
+
+
+def healing_locked(session, key):
+    """Unknown's opponent cannot restore HP from turn 11 of either phase."""
+    return (getattr(session, "round", 1) > HEAL_LOCK_AFTER_TURN
+            and faces_unknown(session, key))
+
+
 def stamina_heal_blocked(session, key):
-    return getattr(session, "_unknown_stamina_heal_until", {}).get(key, -1) >= getattr(session, "round", 1)
+    return (healing_locked(session, key) or
+            getattr(session, "_unknown_stamina_heal_until", {}).get(key, -1)
+            >= getattr(session, "round", 1))
+
+
+def stamina_heal_block_reason(session, key):
+    if healing_locked(session, key):
+        return HEAL_LOCK_NAME
+    if stamina_heal_blocked(session, key):
+        return "Unknown's Abyssal Restoration"
+    return None

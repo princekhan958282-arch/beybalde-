@@ -133,6 +133,9 @@ def reduce_debuff(session, key, amount):
 
 
 def heal_amount(session, key, amount):
+    from .unknown_rules import healing_locked
+    if healing_locked(session, key):
+        return 0
     burst = getattr(getattr(session, 'ability', None), 'burst', None)
     if burst is not None:
         multiplier = burst.heal_multiplier(key)
