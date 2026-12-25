@@ -232,14 +232,16 @@ class RealRounds(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("ignores **60% Defense**", sent_bl_4)
 
         # 3. Azeroth Veyrath (BB041), ARGUS PRIME org (BB166), and Argus Boss Copy (ARGUS PRIME):
-        #    FULL eligibility -> 5% Critical Hit on BOTH Attack and Special (60% DEF ignore + 150% dmg)
+        # FULL eligibility on Attack and Special. Argus Org starts round one
+        # with one Eye (15%); ordinary Argus copies and Azeroth remain 5%.
         for label, b_def in (
             ("Azeroth Veyrath", azeroth_veyrath),
             ("ARGUS PRIME org", argus_prime_org),
             ("ARGUS PRIME copy", argus_boss_copy),
         ):
+            chance = .15 if label == "ARGUS PRIME org" else .05
             atk_dmgs = {}
-            for crit_roll, expect_crit in ((0.049999, True), (0.05, False)):
+            for crit_roll, expect_crit in ((chance - .000001, True), (chance, False)):
                 s_full_a = make_session(b_def, "Defense")
                 roll_seq = iter([0.99, crit_roll])
                 s_full_a.type_gimmicks.rng = lambda it=roll_seq: next(it)
@@ -257,7 +259,7 @@ class RealRounds(unittest.IsolatedAsyncioTestCase):
             self.assertGreater(atk_dmgs[True], atk_dmgs[False], f"{label} Attack Critical Hit must deal more damage")
 
             sp_dmgs = {}
-            for crit_roll, expect_crit in ((0.049999, True), (0.05, False)):
+            for crit_roll, expect_crit in ((chance - .000001, True), (chance, False)):
                 s_full_s = make_session(b_def, "Defense")
                 s_full_s.stamina_manager.gauge[P] = 150
                 s_full_s.type_gimmicks.rng = lambda r=crit_roll: r
@@ -272,6 +274,22 @@ class RealRounds(unittest.IsolatedAsyncioTestCase):
                 else:
                     self.assertNotIn("Critical Hit!", sent_fs, f"{label} Special should NOT trigger Critical Hit at {crit_roll}")
             self.assertGreater(sp_dmgs[True], sp_dmgs[False], f"{label} Special Critical Hit must deal more damage")
+
+        # Argus Org's Critical Strike uses its actual Eye count on Attack,
+        # including after a round spent charging rather than dealing damage.
+        for roll, expect_crit in ((.149999, True), (.150001, False)):
+            s_argus = make_session(argus_prime_org, "Defense")
+            rolls = iter([roll, .99])
+            s_argus.type_gimmicks.rng = lambda: next(rolls)
+            s_argus.moves = {P: "attack", E: "charge"}
+            await s_argus._BattleSession__resolve_round_body()
+            sent = " ".join(str(m["embed"].to_dict() if isinstance(m, dict) and m.get("embed") else m)
+                            for m in s_argus.channel.sent)
+            self.assertEqual("Critical Strike" in sent and "damage ×2" in sent, expect_crit)
+        s_argus = make_session(argus_prime_org, "Defense")
+        s_argus.moves = {P: "charge", E: "charge"}
+        await s_argus._BattleSession__resolve_round_body()
+        self.assertEqual(s_argus.ability.counters[P, "argus_eyes"], 1)
 
         # Azeroth Attack Critical Hit vs Defense counter keeps defender's full defense for counter-damage
         s_cnt = make_session(azeroth_veyrath, "Defense")

@@ -67,14 +67,61 @@ class Originals(unittest.TestCase):
         self.assertEqual(originals.claim_pending(profile), ([], 0))
         self.assertEqual(profile['boss_copies'], old)
 
+    def test_argus_org_eye_stacks_boost_each_real_crit_channel_without_leaking(self):
+        s, blade = build('ARGUS PRIME org')
+        s.hp[P] = s.max_hp_per_player[P]
+        s.hp[E] = s.max_hp_per_player[E]
+        engine = s.type_gimmicks
+        ability = s.ability
+        # A single conditional exclusive Critical Hit spec, never seven rolls.
+        for count in range(7):
+            ability.counters[P, 'argus_eyes'] = count
+            for move in ('attack', 'special'):
+                specs = ability.genetic.critical_hit_specs(P, blade, move)
+                self.assertEqual(len(specs), 1)
+                self.assertAlmostEqual(specs[0]['chance'], .05 + .1 * count)
+                self.assertEqual((specs[0]['dmg_mult'], specs[0]['def_ignore']), (1.5, .6))
+            self.assertFalse(ability.genetic.critical_hit_specs(P, blade, 'charge'))
+        ability.counters[P, 'argus_eyes'] = 0
+        for turn in range(1, 9):
+            s.round = turn
+            engine.start_round()
+            ability._fire('on_round_start', P, E, blade, 'attack', 'mirror', 0, 0, [])
+            count = min(turn, 6)
+            self.assertEqual(ability.counters[P, 'argus_eyes'], count)
+            self.assertEqual(engine._values(P, 'critical_strike', 'gimmick_chance'), [count / 10])
+            # Real roll boundary for the type gimmick; no generic third crit.
+            engine.rng = lambda: .05 + count / 10 - .001
+            engine.begin_round({P: 'attack', E: 'charge'}, started=True)
+            self.assertTrue(engine.critical_applies(P, 'attack'))
+            engine.rng = lambda: .05 + count / 10 + .001
+            engine.begin_round({P: 'attack', E: 'charge'}, started=True)
+            self.assertFalse(engine.critical_applies(P, 'attack'))
+            ability._fire('passive', P, E, blade, 'attack', 'win', 100, 0, [])
+            self.assertEqual(ability.counters[P, 'argus_eyes'], count)
+            self.assertEqual(ability.crit_chance_bonus.get(P, 0), 0)
+            engine.end_round()
+        ability._fire('on_take_damage', P, E, blade, 'attack', 'loss', 0, 100, [])
+        self.assertEqual(ability.counters[P, 'argus_eyes'], 4)
+        specs = ability.genetic.critical_hit_specs(P, blade, 'special')
+        self.assertAlmostEqual(specs[0]['chance'], .45)
+        s.round += 1
+        engine.start_round()
+        ability._fire('on_round_start', P, E, blade, 'attack', 'mirror', 0, 0, [])
+        self.assertEqual(engine._values(P, 'critical_strike', 'gimmick_chance'), [.5])
+        self.assertEqual(ability.counters[P, 'argus_eyes'], 5)
+
     def test_argus_and_lionheart_reward_abilities_execute(self):
         s, _ = build('Dranzer')
         blade = get_beyblade(boss_info.REGISTRY['argus']['name'])
         s.blades[P] = blade
-        s.ability._fire('passive', P, E, blade, 'attack', 'win', 100, 0, [])
+        s.type_gimmicks.start_round()
+        s.ability._fire('on_round_start', P, E, blade, 'attack', 'win', 100, 0, [])
         self.assertEqual(s.ability.counters[(P, 'argus_eyes')], 1)
         self.assertGreater(s.status.get_buff_bonus(P, 'attack'), 0)
-        self.assertEqual(s.ability.crit_chance_bonus[P], .1)
+        self.assertEqual(s.type_gimmicks._values(P, 'critical_strike', 'gimmick_chance'), [.1])
+        specs = s.ability.genetic.critical_hit_specs(P, blade, 'attack')
+        self.assertEqual([sp['chance'] for sp in specs], [.15])
         s.hp[P] = 500
         s.ability._fire('passive', P, E, blade, 'attack', 'win', 100, 0, [])
         self.assertEqual(s.status.invulnerable_turns[P], 5)
