@@ -25,12 +25,22 @@ EVENT_THEME_INFO = "winter_stadium_info"
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
-# Dec 24, 2026 00:00:00 IST  →  Dec 23, 2026 18:30:00 UTC
+# 30 active calendar days beginning Dec 24, 2026 00:00 IST.
+EVENT_DURATION_DAYS = 30
+EVENT_GRACE_DAYS = 2
 EVENT_START_TS = int(datetime(2026, 12, 24, 0, 0, 0, tzinfo=IST).timestamp())
-# Dec 28, 2026 23:59:59 IST  →  Dec 28, 2026 18:29:59 UTC
-EVENT_END_TS = int(datetime(2026, 12, 28, 23, 59, 59, tzinfo=IST).timestamp())
-# 48h grace period: Dec 30, 2026 23:59:59 IST → Dec 30, 2026 18:29:59 UTC
-EVENT_GRACE_END_TS = int(datetime(2026, 12, 30, 23, 59, 59, tzinfo=IST).timestamp())
+EVENT_END_TS = EVENT_START_TS + EVENT_DURATION_DAYS * 86400 - 1
+EVENT_GRACE_END_TS = EVENT_END_TS + EVENT_GRACE_DAYS * 86400
+
+
+def _event_date_label(ts: int) -> str:
+    date = datetime.fromtimestamp(ts, tz=IST)
+    return f"{date:%b} {date.day}, {date.year}"
+
+
+EVENT_WINDOW_LABEL = f"{_event_date_label(EVENT_START_TS)} → {_event_date_label(EVENT_END_TS)} (IST)"
+EVENT_GRACE_LABEL = f"{_event_date_label(EVENT_GRACE_END_TS)}, 23:59 IST"
+EVENT_SCHEDULE_FOOTER = f"{EVENT_WINDOW_LABEL} • Shop grace period until {EVENT_GRACE_LABEL}"
 
 # ── Balance & Anti-Abuse Knobs ────────────────────────────────────────────────
 DAILY_GRIND_CAP = 350
@@ -267,7 +277,7 @@ XMAS2026_CODE_COMMAND = ";code create snowflakes:150,presents:2,coins:5000 uses:
 XMAS2026_ANNOUNCEMENT = {
     "title": "🎄 WINTER STADIUM 2026 IS HERE! ❄️",
     "description": (
-        "From **Dec 24 → Dec 28 (IST)** *(shop grace period until Dec 30)*, "
+        f"From **{EVENT_WINDOW_LABEL}** *(shop grace period until {EVENT_GRACE_LABEL})*, "
         "celebrate Christmas in Beycord!\n\n"
         "• ❄️ **Earn Snowflakes** from battles, catches & stamina moves (350/day cap)\n"
         "• 📅 **5-Day Advent Calendar** — `;xmas claim` daily for rewards + **Winter Stadium `;info` Card** on Day 5\n"
@@ -356,9 +366,9 @@ def current_phase(now: float | None = None, *, override: str | None = None) -> s
     t = now_ts(now)
     if t < EVENT_START_TS:
         return "before"
-    if t <= EVENT_END_TS:
+    if t < EVENT_END_TS + 1:
         return "active"
-    if t <= EVENT_GRACE_END_TS:
+    if t < EVENT_GRACE_END_TS + 1:
         return "grace"
     return "ended"
 
@@ -532,7 +542,7 @@ def extend_xp_surge(profile: dict, minutes: int, *, now: float | None = None) ->
 def claim_advent(profile: dict, *, now: float | None = None, override: str | None = None) -> dict:
     """Claim the next available Advent Calendar day (1–5, max once per IST day)."""
     if not is_earning_open(now, override=override):
-        raise EventError("The Advent Calendar is only open from **Dec 24 to Dec 28 (IST)**.")
+        raise EventError(f"The Advent Calendar is only open during **{EVENT_WINDOW_LABEL}**.")
 
     ev = ensure_event_profile(profile, now)
     today = ist_date_str(now)
@@ -958,7 +968,7 @@ def validate_gift(
 ) -> tuple[str, int]:
     """Validate Secret Santa gifting rules and return normalized (kind, amount)."""
     if not is_earning_open(now, override=override):
-        raise EventError("Secret Santa gifting is only open from **Dec 24 to Dec 28 (IST)**.")
+        raise EventError(f"Secret Santa gifting is only open during **{EVENT_WINDOW_LABEL}**.")
     if int(sender_id) == int(recipient_id):
         raise EventError("You can't send a Secret Santa gift to yourself! 🎅")
 
