@@ -54,7 +54,7 @@
   },
   "special_move": {
     "name": "Crimson Dive: Rebirth Inferno",
-    "description": "Launches upward on blazing feathered blades before diving straight down for 980 total damage across 3 strikes (the final strike ignores 35% DEF and consumes up to 3 Ember Stacks for +60 bonus damage each), inflicts Scorch for 2 turns (140 burn damage per turn), and deals 110 self-recoil damage.",
+    "description": "3 hits, 180 base damage. The final hit pierces 35% Defense and consumes up to 3 Ember Stacks for +60 damage each. Applies Scorch (140 burn damage per turn for 2 turns). Takes 110 self-recoil damage.",
     "hits": 3,
     "damage_per_hit": 60,
     "total_damage": 180,
@@ -103,15 +103,125 @@
   "ability": {
     "name": "Gilded Crest Charge",
     "trigger": "on_attack_hit",
-    "description": "Ignites the golden gear track for rapid rushes, building Ember Stacks (max 3) to empower Tri-Facet Talon Smash and Crimson Dive: Rebirth Inferno with Scorch burns.",
-    "rules": []
+    "description": "Each successful normal Attack gains 1 Ember Stack (max 3) and +12% ATK for the next 2 turns (refreshes, does not stack). The final Special hit consumes up to 3 stacks for +60 damage per stack.",
+    "rules": [
+      {
+        "when": "on_attack_hit",
+        "do": [
+          {
+            "op": "gain_counter",
+            "name": "ember_stack",
+            "amount": 1,
+            "max": 3,
+            "label": "Ember Stack"
+          },
+          {
+            "op": "buff",
+            "stat": "attack",
+            "pct": 12,
+            "turns": 2,
+            "starts_next_round": true,
+            "refresh_source": "soar_phoenix_attack"
+          }
+        ],
+        "_name": "Gilded Crest Charge"
+      },
+      {
+        "when": "on_special_last_hit",
+        "do": [
+          {
+            "op": "consume_counter",
+            "name": "ember_stack",
+            "amount": 3,
+            "damage_per_stack": 60
+          }
+        ],
+        "_name": "Gilded Crest Charge"
+      },
+      {
+        "when": "on_special_last_hit",
+        "special_only": true,
+        "do": [
+          {
+            "op": "special_pierce_pct",
+            "value": 35
+          },
+          {
+            "op": "burn",
+            "dmg": 140,
+            "turns": 2,
+            "max_stacks": 1
+          },
+          {
+            "op": "recoil",
+            "value": 110
+          }
+        ],
+        "_name": "Crimson Dive: Rebirth Inferno"
+      }
+    ]
   },
   "abilities": [
     {
       "name": "Gilded Crest Charge",
       "trigger": "on_attack_hit",
-      "description": "Ignites the golden gear track for rapid rushes, building Ember Stacks (max 3) to empower Tri-Facet Talon Smash and Crimson Dive: Rebirth Inferno with Scorch burns.",
-      "rules": []
+      "description": "Each successful normal Attack gains 1 Ember Stack (max 3) and +12% ATK for the next 2 turns (refreshes, does not stack). The final Special hit consumes up to 3 stacks for +60 damage per stack.",
+      "rules": [
+        {
+          "when": "on_attack_hit",
+          "do": [
+            {
+              "op": "gain_counter",
+              "name": "ember_stack",
+              "amount": 1,
+              "max": 3,
+              "label": "Ember Stack"
+            },
+            {
+              "op": "buff",
+              "stat": "attack",
+              "pct": 12,
+              "turns": 2,
+              "starts_next_round": true,
+              "refresh_source": "soar_phoenix_attack"
+            }
+          ],
+          "_name": "Gilded Crest Charge"
+        },
+        {
+          "when": "on_special_last_hit",
+          "do": [
+            {
+              "op": "consume_counter",
+              "name": "ember_stack",
+              "amount": 3,
+              "damage_per_stack": 60
+            }
+          ],
+          "_name": "Gilded Crest Charge"
+        },
+        {
+          "when": "on_special_last_hit",
+          "special_only": true,
+          "do": [
+            {
+              "op": "special_pierce_pct",
+              "value": 35
+            },
+            {
+              "op": "burn",
+              "dmg": 140,
+              "turns": 2,
+              "max_stacks": 1
+            },
+            {
+              "op": "recoil",
+              "value": 110
+            }
+          ],
+          "_name": "Crimson Dive: Rebirth Inferno"
+        }
+      ]
     }
   ]
 }

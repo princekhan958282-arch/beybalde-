@@ -1512,10 +1512,19 @@ class AbilityEngine:
                 else:
                     _amt = int(op.get("amount", val))
                 _t = int(op.get("turns", 2))
+                # Opt-in for a duration explicitly counted from the next round
+                # (the present round's stat snapshot has already been taken).
+                stored_turns = _t + int(bool(op.get("starts_next_round")) and 0 < _t < 99)
+                source = str(op.get("refresh_source") or "")
+                if source and _t > 0 and hasattr(self.st, "clear_source"):
+                    self.st.clear_source(key, source)
                 try:
-                    self.st.add_buff(key, _stat, _amt, _t, hostile=False)
+                    if source:
+                        self.st.add_buff(key, _stat, _amt, stored_turns, source=source, hostile=False)
+                    else:
+                        self.st.add_buff(key, _stat, _amt, stored_turns, hostile=False)
                 except TypeError:
-                    self.st.add_buff(key, _stat, _amt, _t)
+                    self.st.add_buff(key, _stat, _amt, stored_turns)
                 # Debuffs are real (Penta Sword Mode trades DEF and STA for
                 # ATK), so sign the number instead of always prefixing "+" —
                 # that printed "Defense +-20".
@@ -1565,10 +1574,11 @@ class AbilityEngine:
                         amt = int(round(float(base.get(stat, 0)) * pct))
                         if amt > 0:
                             turns = int(op.get("turns", 2 if kind == "enemy_debuff_pct" else 99))
+                            stored_turns = turns + int(bool(op.get("starts_next_round")) and 0 < turns < 99)
                             if rule.get("_avatar") and stat == "defense":
-                                self.st.add_buff(okey, stat, -amt, turns, avatar_skill=True)
+                                self.st.add_buff(okey, stat, -amt, stored_turns, avatar_skill=True)
                             else:
-                                self.st.add_buff(okey, stat, -amt, turns)
+                                self.st.add_buff(okey, stat, -amt, stored_turns)
                             if kind == "shatter":
                                 self.st.shatter_stacks[okey] = self.st.shatter_stacks.get(okey, 0) + 1
                             label = op.get("label", ab_name)
@@ -1971,11 +1981,18 @@ class AbilityEngine:
                     sm  = self.session.stamina_manager
                     cap = getattr(sm, "max_stamina", {}).get(key, 15) or 15
                     cur = sm.stamina.get(key, 0)
-                    if kind in ("lose_stamina", "consume_stamina"):
-                        amt = -abs(float(val if val is not None else op.get("amount", 1.0)))
+                    current_pct = op.get("pct_current") if kind == "consume_stamina" else None
+                    if current_pct is not None:
+                        # An authored percent of the CURRENT bar, never the
+                        # maximum; do not clamp away an existing over-cap reserve.
+                        amt = -max(0.0, cur) * max(0.0, min(100.0, float(current_pct))) / 100
+                        new = max(0.0, cur + amt)
                     else:
-                        amt = float(val)
-                    new = max(0.0, min(float(cap), cur + amt))
+                        if kind in ("lose_stamina", "consume_stamina"):
+                            amt = -abs(float(val if val is not None else op.get("amount", 1.0)))
+                        else:
+                            amt = float(val)
+                        new = max(0.0, min(float(cap), cur + amt))
                     sm.stamina[key] = round(new, 2)
                     label = op.get("label", ab_name)
                     if amt >= 0:

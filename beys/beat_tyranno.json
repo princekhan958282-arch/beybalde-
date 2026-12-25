@@ -54,7 +54,7 @@
   },
   "special_move": {
     "name": "Extinction Crash: Tyrant Quake",
-    "description": "Slams its heavy steel frame into a reckless 2-hit crush for 1,140 total damage (the second hit ignores 40% DEF and consumes up to 3 Apex Stacks for +70 bonus damage each), inflicts Stagger for 1 turn (-20% enemy ATK), takes 120 self-recoil damage, and burns 12% of its own remaining stamina.",
+    "description": "2 hits, 180 base damage. The final hit pierces 40% Defense and consumes up to 3 Apex Stacks for +70 damage each. Applies Stagger (-20% enemy ATK for the next turn). Takes 120 self-recoil damage. Burns 12% of remaining Battle Stamina.",
     "hits": 2,
     "damage_per_hit": 90,
     "total_damage": 180,
@@ -105,15 +105,149 @@
   "ability": {
     "name": "Amber Jaw Crunch",
     "trigger": "on_attack_hit",
-    "description": "Builds Apex Stacks (max 3) by burning stamina for crushing armor-cracking strikes and Extinction Crash: Tyrant Quake.",
-    "rules": []
+    "description": "Each successful normal Attack gains 1 Apex Stack (max 3) and +15% ATK for the next 2 turns (refreshes, does not stack). Each successful Attack burns 4% of remaining Battle Stamina. The final Special hit consumes up to 3 stacks for +70 damage per stack.",
+    "rules": [
+      {
+        "when": "on_attack_hit",
+        "do": [
+          {
+            "op": "gain_counter",
+            "name": "apex_stack",
+            "amount": 1,
+            "max": 3,
+            "label": "Apex Stack"
+          },
+          {
+            "op": "buff",
+            "stat": "attack",
+            "pct": 15,
+            "turns": 2,
+            "starts_next_round": true,
+            "refresh_source": "beat_tyranno_attack"
+          },
+          {
+            "op": "consume_stamina",
+            "pct_current": 4,
+            "label": "Amber Jaw Crunch"
+          }
+        ],
+        "_name": "Amber Jaw Crunch"
+      },
+      {
+        "when": "on_special_last_hit",
+        "do": [
+          {
+            "op": "consume_counter",
+            "name": "apex_stack",
+            "amount": 3,
+            "damage_per_stack": 70
+          }
+        ],
+        "_name": "Amber Jaw Crunch"
+      },
+      {
+        "when": "on_special_last_hit",
+        "special_only": true,
+        "do": [
+          {
+            "op": "special_pierce_pct",
+            "value": 40
+          },
+          {
+            "op": "enemy_debuff_pct",
+            "stat": "attack",
+            "pct": 20,
+            "turns": 1,
+            "starts_next_round": true,
+            "label": "Stagger"
+          },
+          {
+            "op": "recoil",
+            "value": 120
+          },
+          {
+            "op": "consume_stamina",
+            "pct_current": 12,
+            "label": "Extinction Crash: Tyrant Quake"
+          }
+        ],
+        "_name": "Extinction Crash: Tyrant Quake"
+      }
+    ]
   },
   "abilities": [
     {
       "name": "Amber Jaw Crunch",
       "trigger": "on_attack_hit",
-      "description": "Builds Apex Stacks (max 3) by burning stamina for crushing armor-cracking strikes and Extinction Crash: Tyrant Quake.",
-      "rules": []
+      "description": "Each successful normal Attack gains 1 Apex Stack (max 3) and +15% ATK for the next 2 turns (refreshes, does not stack). Each successful Attack burns 4% of remaining Battle Stamina. The final Special hit consumes up to 3 stacks for +70 damage per stack.",
+      "rules": [
+        {
+          "when": "on_attack_hit",
+          "do": [
+            {
+              "op": "gain_counter",
+              "name": "apex_stack",
+              "amount": 1,
+              "max": 3,
+              "label": "Apex Stack"
+            },
+            {
+              "op": "buff",
+              "stat": "attack",
+              "pct": 15,
+              "turns": 2,
+              "starts_next_round": true,
+              "refresh_source": "beat_tyranno_attack"
+            },
+            {
+              "op": "consume_stamina",
+              "pct_current": 4,
+              "label": "Amber Jaw Crunch"
+            }
+          ],
+          "_name": "Amber Jaw Crunch"
+        },
+        {
+          "when": "on_special_last_hit",
+          "do": [
+            {
+              "op": "consume_counter",
+              "name": "apex_stack",
+              "amount": 3,
+              "damage_per_stack": 70
+            }
+          ],
+          "_name": "Amber Jaw Crunch"
+        },
+        {
+          "when": "on_special_last_hit",
+          "special_only": true,
+          "do": [
+            {
+              "op": "special_pierce_pct",
+              "value": 40
+            },
+            {
+              "op": "enemy_debuff_pct",
+              "stat": "attack",
+              "pct": 20,
+              "turns": 1,
+              "starts_next_round": true,
+              "label": "Stagger"
+            },
+            {
+              "op": "recoil",
+              "value": 120
+            },
+            {
+              "op": "consume_stamina",
+              "pct_current": 12,
+              "label": "Extinction Crash: Tyrant Quake"
+            }
+          ],
+          "_name": "Extinction Crash: Tyrant Quake"
+        }
+      ]
     }
   ]
 }

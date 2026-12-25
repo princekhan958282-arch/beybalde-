@@ -66,6 +66,11 @@ def original_bey(phase, opponent=None):
             # in its second ability for legacy reasons), not a copied passive.
             kept = []
             for rule in ab["rules"]:
+                # Signature-Special payloads are not copied abilities.
+                # Stack spending remains copyable and augments Unknown's
+                # own Special without replacing it.
+                if rule.get("special_only"):
+                    continue
                 ops = rule.get("do") or []
                 if any(isinstance(op, dict) and op.get("op") == "burst_finisher" for op in ops):
                     rule["do"] = [op for op in ops if not isinstance(op, dict) or op.get("op") != "burst_finisher"]
