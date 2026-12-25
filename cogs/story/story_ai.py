@@ -103,10 +103,8 @@ _SELF_STABILITY = {
     MOVE_SPECIAL: 0,
 }
 
-# Only Nightmare gets it. Normal is the IQ 3 rung that was asked for and stays
-# exactly that; the gap between the two modes is meant to be how well the
-# opponent plays, and this is the sharpest lever available that is not a stat.
-STABILITY_GUARD_RUNGS = frozenset({"nightmare"})
+# Both high-IQ rungs guard stability; lower rungs retain their behavior.
+STABILITY_GUARD_RUNGS = frozenset({"nightmare", "grandmaster"})
 
 
 def affordable(session, key: str, move: str) -> bool:
@@ -114,6 +112,8 @@ def affordable(session, key: str, move: str) -> bool:
 
     The authority is `stamina_manager`, never `boss_ai`'s copy of the table.
     """
+    if move == MOVE_DEFENSE and getattr(session, "defense_locked_turns", {}).get(key, 0) > 0:
+        return False
     if move == MOVE_SPECIAL:
         # The gauge AND any second resource the blade carries. Routed through
         # special_gate so the League opponent is held to exactly the rule the
@@ -346,6 +346,14 @@ class LeagueOpponent:
 
         me = project(session, self.key, okey)
         foe = project(session, okey, self.key)
+        if self.iq >= 5:
+            # Give only the high-IQ projection the actual live defense lock,
+            # breaker progress and stability reserve.
+            for fighter, key, other in ((me, self.key, okey), (foe, okey, self.key)):
+                fighter.defense_lock_turns = getattr(session, "defense_locked_turns", {}).get(key, 0)
+                fighter.defense_break_streak = getattr(session, "atk_vs_def_streak", {}).get((key, other), 0)
+                fighter.stability = session.stability_manager.stability.get(key, 100)
+                fighter.max_stability = session.stability_manager.max.get(key, 100)
 
         values: dict = {}
         try:
@@ -358,6 +366,11 @@ class LeagueOpponent:
         return self.select_move(session, okey, move, values)
 
     def select_move(self, session, okey, move, values) -> str:
+        if self.iq >= 5 and values:
+            legal = legal_moves(session, self.key)
+            if move not in legal:
+                ranked = [m for m in legal if m in values]
+                move = max(ranked, key=values.get) if ranked else move
         move = self.clamp(session, move)
         if self.guards_stability:
             legal = legal_moves(session, self.key)

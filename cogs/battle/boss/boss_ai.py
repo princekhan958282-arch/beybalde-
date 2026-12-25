@@ -232,6 +232,9 @@ class Fighter:
     # Only set on a projection of a player facing the Unknown encounter.
     hp_heal_lock_after: Optional[int] = None
     stamina_heal_lock_until: int = 0
+    defense_lock_turns: int = 0
+    # Only normal BattleSession has the consecutive Attack-vs-Defense breaker.
+    defense_break_streak: Optional[int] = None
 
     @property
     def hp_heal_locked(self):
@@ -304,6 +307,8 @@ class Fighter:
     def can(self, move: str, *, check_stamina: bool = True) -> bool:
         states=self.avatar_combat_state.get('states',{})
         st=states.get('b')
+        if move == MOVE_DEFENSE and self.defense_lock_turns > 0:
+            return False
         if st and move == MOVE_DEFENSE:
             blocked=st.effects.get('no_defense',{})
             if blocked.get('from',0) <= self.combat_round+1 <= blocked.get('until',0):
@@ -379,7 +384,9 @@ class Fighter:
                        draciel_state=copy.deepcopy(self.draciel_state),
                        dranzer_state=copy.deepcopy(self.dranzer_state),
                        hp_heal_lock_after=self.hp_heal_lock_after,
-                       stamina_heal_lock_until=self.stamina_heal_lock_until)
+                       stamina_heal_lock_until=self.stamina_heal_lock_until,
+                       defense_lock_turns=self.defense_lock_turns,
+                       defense_break_streak=self.defense_break_streak)
 
     # ── Stance-adjusted stats (plain fighters are unaffected) ────────────────
     @property
@@ -938,6 +945,11 @@ def resolve(a: Fighter, b: Fighter, move_a: str, move_b: str, *, simulate=False)
     for key, fighter in (("a", a), ("b", b)):
         fighter.gimmick_controls = engine.export_controls(key)
         fighter.combat_round += 1
+        fighter.defense_lock_turns = max(0, fighter.defense_lock_turns - 1)
+    for src, own_move, other_move in ((a, move_a, move_b), (b, move_b, move_a)):
+        if src.defense_break_streak is not None:
+            src.defense_break_streak = (src.defense_break_streak + 1
+                                        if own_move == MOVE_ATTACK and other_move == MOVE_DEFENSE else 0)
     log['mitigation_applied'] = True
     a.morph_rounds = engine.states["a"].adaptive_morph_rounds
     b.morph_rounds = engine.states["b"].adaptive_morph_rounds
@@ -971,6 +983,42 @@ class OpponentModel:
     # mean "it reads you better". At 0.0 the model still OBSERVES — it just
     # cannot use any of it, so the boss is guessing from priors alone.
     read: float = 1.0
+    # Enabled only by Nightmare/Grandmaster's decision presets.
+    stall_read: float = 0.0
+
+    def is_stalling(self) -> bool:
+        recent = self.history[-5:]
+        stall = {MOVE_DEFENSE, MOVE_STAMINA}
+        return (len(recent) >= 3 and all(m in stall for m in recent[-2:])
+                and sum(m in stall for m in recent) >= math.ceil(.8 * len(recent)))
+
+    def stall_prediction(self, opponent: Fighter) -> dict[str, float]:
+        if not self.stall_read or not self.is_stalling():
+            return {}
+        legal = set(opponent.legal_moves())
+        recent = self.history[-5:]
+        stall = {MOVE_DEFENSE, MOVE_STAMINA} & legal
+        if not stall:
+            return {}
+        # Repetition or alternating sequences, not the player's hidden move.
+        last = recent[-1]
+        transitions = [b for a, b in zip(recent, recent[1:]) if a == last and b in stall]
+        if len(transitions) >= 2:
+            samples = transitions
+        else:
+            samples = recent
+        weights = {m: sum(1 for choice in samples if choice == m) for m in stall}
+        total = sum(weights.values())
+        return {m: w / total for m, w in weights.items()} if total else {}
+
+    def after_prediction(self, move: str):
+        # Lookahead learns from the hypothesized move on a detached copy;
+        # the actual human's history is never polluted with simulated turns.
+        if not self.stall_read or not self.is_stalling():
+            return self
+        future = replace(self, counts=dict(self.counts), history=list(self.history))
+        future.observe(move)
+        return future
 
     def observe(self, move: str) -> None:
         for m in self.counts:
@@ -1031,7 +1079,13 @@ class OpponentModel:
             weights[MOVE_STAMINA] = weights.get(MOVE_STAMINA, 0.0) + 2.0
 
         total = sum(weights.values())
-        return {m: w / total for m, w in weights.items()}
+        base = {m: w / total for m, w in weights.items()}
+        stall = self.stall_prediction(opponent)
+        if stall:
+            # Retain non-stall possibilities (especially a ready Special).
+            weight = self.stall_read
+            base = {m: (1 - weight) * p + weight * stall.get(m, 0.0) for m, p in base.items()}
+        return base
 
 
 # ── Evaluation & search ───────────────────────────────────────────────────────
@@ -1065,6 +1119,27 @@ def evaluate(boss: Fighter, foe: Fighter) -> float:
     return hp_term * 1.0 + gauge_term * GAUGE_WEIGHT + sp_term * 0.12
 
 
+def stall_pressure(boss: Fighter, foe: Fighter, after: Fighter,
+                   my_move: str, their_move: str, model: OpponentModel) -> float:
+    """Search utility, not a combat bonus. Favor progress against confirmed stalling."""
+    if not model.stall_read or not model.is_stalling() or not after.alive():
+        return 0.0
+    # Preserve emergency recovery and avoid spending the last stamina.
+    safety = min(1.0, max(0.0, boss.hp / max(1, boss.max_hp) / .4),
+                 max(0.0, after.sp / 3.0), max(0.0, boss.stability / 25.0))
+    if their_move == MOVE_STAMINA and my_move in (MOVE_ATTACK, MOVE_SPECIAL):
+        return .16 * safety
+    if their_move == MOVE_DEFENSE:
+        if my_move == MOVE_ATTACK and boss.defense_break_streak is not None:
+            # The real engine rolls a Defense Breaker after three successive
+            # Attack-vs-Defense exchanges. Reward building that streak.
+            return (.06 + .05 * min(2, boss.defense_break_streak)
+                    + (.12 if boss.defense_break_streak >= 2 else 0.0)) * safety
+        if my_move == MOVE_CHARGE and boss.gauge < SPECIAL_GAUGE_MAX:
+            return .10 * safety * min(1.0, (SPECIAL_GAUGE_MAX - boss.gauge) / 50.0)
+    return 0.0
+
+
 def move_values(boss: Fighter, foe: Fighter, model: OpponentModel,
                 depth: int = 2) -> dict[str, float]:
     """Expected value of each legal boss move against the predicted foe."""
@@ -1079,12 +1154,12 @@ def move_values(boss: Fighter, foe: Fighter, model: OpponentModel,
             b, f = boss.clone(), foe.clone()
             resolve(b, f, my_move, their_move, simulate=True)
 
-            score = evaluate(b, f)
+            score = evaluate(b, f) + stall_pressure(boss, foe, b, my_move, their_move, model)
             if depth > 1 and b.alive() and f.alive():
                 # One more ply: assume both sides then play their own best
                 # immediate reply. Cheap, and it's what stops the AI from
                 # walking into an obvious counter-punch.
-                score += 0.6 * _best_reply_score(b, f, model)
+                score += 0.6 * _best_reply_score(b, f, model.after_prediction(their_move))
             total += p * score
         values[my_move] = total
 
@@ -1099,7 +1174,7 @@ def _best_reply_score(boss: Fighter, foe: Fighter, model: OpponentModel) -> floa
         for their_move, p in prediction.items():
             b, f = boss.clone(), foe.clone()
             resolve(b, f, my_move, their_move, simulate=True)
-            total += p * evaluate(b, f)
+            total += p * (evaluate(b, f) + stall_pressure(boss, foe, b, my_move, their_move, model))
         best = max(best, total)
     return best if best > -math.inf else 0.0
 
@@ -1246,7 +1321,8 @@ def choose_move(boss: Fighter, foe: Fighter, model: OpponentModel,
             # is shared with the caller and with the lookahead's clones, and a
             # boss whose read strength changed permanently because one function
             # set an attribute would be a very hard bug to see.
-            model = replace(model, read=float(cfg.get("read", 1.0)))
+            model = replace(model, read=float(cfg.get("read", 1.0)),
+                            stall_read={5: .7, 6: .85}.get(cfg["iq"], 0.0))
         if cfg["blunder"] and rng.random() < cfg["blunder"]:
             # Take a legal-but-not-best move on purpose. This is what gives a
             # human the openings that make a fight winnable.
@@ -1266,6 +1342,10 @@ def choose_move(boss: Fighter, foe: Fighter, model: OpponentModel,
         resolve(b, f, MOVE_SPECIAL, MOVE_DEFENSE, simulate=True)   # even through a block
         if not f.alive():
             return MOVE_SPECIAL, values
+
+    if model.stall_read and model.is_stalling():
+        # Do not randomly choose a passive runner-up once a stall is read.
+        return max(values, key=values.get), values
 
     best   = max(values.values())
     worst  = min(values.values())
