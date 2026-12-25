@@ -24,8 +24,8 @@ BASE = {
     "stats": {"hp": 410, "attack": 360, "defense": 400, "stamina": 320, "special": 280},
     "abilities": [],
     "special_move": {"name": "Abyssal Restoration", "hits": 1, "damage_per_hit": 280,
-                     "total_damage": 280,
-                     "description": "Heal 299 HP and prevent enemy Stamina HP healing for 3 turns."},
+                     "total_damage": 280, "true_damage": True,
+                     "description": "True damage; break 50% enemy DEF for the next 3 turns, heal 299 HP, and prevent enemy Stamina HP healing for 3 turns."},
 }
 CORRUPTED = {
     **BASE, "id": "STORY_UNKNOWN_REVENANT_ABYSS", "name": "Unknown CM",
@@ -299,7 +299,7 @@ class UnknownView(discord.ui.View):
             description="Complete the Trial of the Abyss: Power → Endurance → Will.\n"
                         "Defeat Unknown in both phases to inherit Corruption for your equipped Bey.\n\n"
                         "⚠️ **Risk:** a loss or forfeit against Unknown (either phase) permanently destroys the exact Bey you used. Trials and draws do not destroy it.\n"
-                        "🌑 After every third turn, Unknown steals up to 3 battle stamina. After turn 10 of either phase, all your HP recovery is sealed. Battle Stamina recovery remains available.",
+                        "🌑 Unknown’s Special deals true damage and breaks 50% DEF for the next 3 turns. After every third turn, Unknown steals up to 3 battle stamina. After turn 10 of either phase, all your HP recovery is sealed. Battle Stamina recovery remains available.",
             colour=0x452758)
 
     @discord.ui.button(label="Accept Risk & Enter Trial", style=discord.ButtonStyle.danger)

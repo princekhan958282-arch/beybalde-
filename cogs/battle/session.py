@@ -1150,6 +1150,8 @@ class BattleSession:
             tags.extend(corruption.tags(self, key))
             if unknown_rules.healing_locked(self, key):
                 tags.append("🚫 HP HEAL")
+            if unknown_rules.defense_break_factor(self, key) < 1:
+                tags.append("🛡️ DEF −50%")
 
             atk_buff  = sum(b["amount"] for b in st.active_buffs.get(key, []) if b["stat"] == "attack")
             def_buff  = sum(b["amount"] for b in st.active_buffs.get(key, []) if b["stat"] == "defense")

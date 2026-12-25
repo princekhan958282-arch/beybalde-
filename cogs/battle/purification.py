@@ -75,6 +75,9 @@ def effective_stats(session, key, include_dranzer=True):
     corruption.apply_stats(session, key, result)
     from . import wolborg
     wolborg.apply_stats(session, key, result)
+    from . import unknown_rules
+    if unknown_rules.defense_break_factor(session, key) < 1:
+        result["defense"] *= unknown_rules.DEFENSE_BREAK_FACTOR
     return result
 
 
