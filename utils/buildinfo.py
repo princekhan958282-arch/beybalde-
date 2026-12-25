@@ -21,7 +21,8 @@ half-applied deploy is one line in the log instead of a mystery in a week.
 Bump VERSION whenever a build ships.
 
 Version format: `vMAJOR.MINOR`, minor zero-padded to two digits — v1.02, v1.03,
-… v1.99, then v2.00. This string is DISPLAY ONLY: nothing parses it, compares
+… v1.99, then v2.00. An optional Phase N or Complete suffix identifies the
+release stage (e.g. v1.6 Complete). This string is DISPLAY ONLY: nothing parses it, compares
 it or sorts by it, which is why the run of flat builds (v88 … v102) could be
 re-cut into this shape without touching anything else. Keep it that way — the
 moment something starts comparing versions, "v1.9" vs "v1.10" becomes a bug
