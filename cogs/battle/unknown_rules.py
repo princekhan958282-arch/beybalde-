@@ -6,11 +6,19 @@ import math
 IDS = frozenset({"STORY_UNKNOWN_REVENANT", "STORY_UNKNOWN_REVENANT_ABYSS"})
 
 
+def is_unknown_blade(blade):
+    return bool(blade and blade.get("id") in IDS and blade.get("story_unknown"))
+
+
 def is_unknown(session, key):
-    blade = getattr(session, "blades", {}).get(key, {})
-    # The story definition is never a collectible; require the actual NPC
-    # marker as well so player/custom names cannot activate these mechanics.
-    return blade.get("id") in IDS and bool(blade.get("story_unknown"))
+    return is_unknown_blade(getattr(session, "blades", {}).get(key))
+
+
+def copied_kit(blade, field):
+    """A native passive provider, never a replacement identity or Special."""
+    if is_unknown_blade(blade):
+        return (blade.get("unknown_copied_kit") or {}).get(field)
+    return None
 
 
 def outgoing(session, key, damage):
@@ -63,16 +71,22 @@ def with_full_skill_debuffs(session, key, stats):
     return dict(stats, _unknown_full_defense=max(0., stats.get("defense", 0) - extra))
 
 
-def special_cast(session, key, target, logs):
+def arm_stamina_lock(session, key, target):
     if not is_unknown(session, key):
         return
-    session.ability._heal(key, 299, logs, "Abyssal Restoration")
     locks = getattr(session, "_unknown_stamina_heal_until", None)
     if locks is None:
         locks = session._unknown_stamina_heal_until = {}
     # The cast's round counts: Stamina heals after both moves; the next
     # two rounds remain blocked. Recasting refreshes rather than stacks.
     locks[target] = max(locks.get(target, 0), session.round + 2)
+
+
+def special_cast(session, key, target, logs):
+    if not is_unknown(session, key):
+        return
+    session.ability._heal(key, 299, logs, "Abyssal Restoration")
+    arm_stamina_lock(session, key, target)
     logs.append("🌑 **Abyssal Restoration** — enemy Stamina HP healing blocked for 3 turns!")
 
 

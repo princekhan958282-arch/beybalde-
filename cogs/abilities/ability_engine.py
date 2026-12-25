@@ -1330,11 +1330,17 @@ class AbilityEngine:
                                 f"{'current' if op.get('of', 'current_hp') == 'current_hp' else 'max'} HP)!")
 
             # ── sustain ──────────────────────────────────────────────────────
-            elif kind == "heal":
-                self._heal(key, int(val), logs, ab_name)
-            elif kind == "heal_pct":
-                max_hp = self.session.max_hp_per_player.get(key) or self.session.max_hp
-                self._heal(key, math.ceil(max_hp * float(val) / 100), logs, ab_name)
+            elif kind in ("heal", "heal_pct"):
+                stamina_trigger = move == MOVE_STAMINA and str(rule.get("when", "")).startswith("on_stamina")
+                if stamina_trigger and unknown_rules.stamina_heal_blocked(self.session, key):
+                    logs.append("🌑 **Abyssal Restoration** prevents Stamina ability healing!")
+                    continue
+                if kind == "heal_pct":
+                    max_hp = self.session.max_hp_per_player.get(key) or self.session.max_hp
+                    amount = math.ceil(max_hp * float(val) / 100)
+                else:
+                    amount = int(val)
+                self._heal(key, amount, logs, ab_name)
             elif kind in ("lifesteal_pct", "lifesteal"):
                 ls_val = float(op.get("value") or op.get("percent") or op.get("pct") or val)
                 self.lifesteal_pct[key] = max(self.lifesteal_pct.get(key, 0.0), ls_val)
@@ -2175,13 +2181,16 @@ class AbilityEngine:
                     new_type = op.get("type")
                     new_name = op.get("name")
                     new_img  = op.get("image_url")
-                    if new_name:
+                    # Unknown may copy the gameplay of an awakening, but
+                    # cannot become the source Bey or lose its phase artwork.
+                    preserve_identity = unknown_rules.is_unknown(self.session, key)
+                    if new_name and not preserve_identity:
                         bl["name"] = str(new_name)
                         bl["active_display_name"] = str(new_name)
-                    if new_img:
+                    if new_img and not preserve_identity:
                         bl["image_url"] = str(new_img)
                         bl["active_image_url"] = str(new_img)
-                    if "asset_name" in op:
+                    if "asset_name" in op and not preserve_identity:
                         bl["active_asset_name"] = str(op["asset_name"])
                     if "is_awakened" in op:
                         bl["is_awakened"] = bool(op["is_awakened"])

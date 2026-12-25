@@ -14,7 +14,9 @@ FUSION_SECONDS = 48 * 3600
 KEY = "corruption_progress"
 ESSENCE_KEY = "dark_essence"
 REVISION = "corruption_inventory_revision"
-PERSISTENT_FIELDS = (KEY, ESSENCE_KEY, REVISION, "corruption_win_receipts", "corruption_opponents")
+RISK_KEY = "unknown_risk_lease"
+RISK_SECONDS = 15 * 60
+PERSISTENT_FIELDS = (KEY, ESSENCE_KEY, REVISION, RISK_KEY, "corruption_win_receipts", "corruption_opponents")
 AZEROTH_ID = "BB041"
 
 
@@ -101,7 +103,37 @@ def begin_fusion(profile, iid, expected_bey_id, *, now=None):
     return records[iid], True
 
 
-def destroy_losing_bey(profile, iid, expected_bey_id):
+def risk_instance(profile, now=None):
+    risk = profile.get(RISK_KEY) or {}
+    return risk.get("iid") if float(risk.get("until", 0)) > (time.time() if now is None else now) else None
+
+
+def reserve_risk(profile, iid, expected_bey_id, token, *, now=None):
+    now = time.time() if now is None else now
+    if risk_instance(profile, now):
+        raise CorruptionError("That Bey is already reserved for Unknown.")
+    entry = instance(profile, iid)
+    if (not entry or profile.get("active_bey_instance") != iid
+            or profile.get("active_copy") or profile.get("active_custom_bey")
+            or bey_id({"name": entry["name"]}) != expected_bey_id
+            or owned_record(profile, iid)):
+        raise CorruptionError("Equip the same uncorrupted official Bey and retry.")
+    profile[RISK_KEY] = {"iid": iid, "token": token, "until": now + RISK_SECONDS}
+
+
+def refresh_risk(profile, token, *, now=None):
+    risk = profile.get(RISK_KEY) or {}
+    if risk.get("token") != token or not instance(profile, risk.get("iid")):
+        raise CorruptionError("Unknown encounter reservation was lost.")
+    risk["until"] = (time.time() if now is None else now) + RISK_SECONDS
+
+
+def release_risk(profile, token):
+    if (profile.get(RISK_KEY) or {}).get("token") == token:
+        profile.pop(RISK_KEY, None)
+
+
+def destroy_losing_bey(profile, iid, expected_bey_id, *, token=None):
     """Consume only the exact losing physical copy; replay is harmless."""
     from .bey_components import reconcile
     from .bey_deck import reconcile_deck
@@ -109,6 +141,11 @@ def destroy_losing_bey(profile, iid, expected_bey_id):
     item = instance(profile, iid)
     if not item or bey_id({"name": item["name"]}) != expected_bey_id:
         return None
+    risk = profile.get(RISK_KEY) or {}
+    if risk_instance(profile) == iid and risk.get("token") != token:
+        raise CorruptionError("That Bey is locked by another Unknown attempt.")
+    if risk.get("iid") == iid and risk.get("token") == token:
+        release_risk(profile, token)
     index = next(i for i, e in enumerate(profile["bey_instances"]) if e["instance_id"] == iid)
     profile["inventory"].pop(index)
     profile["bey_instances"].pop(index)
@@ -136,6 +173,8 @@ def _require_ready(profile, iid, now=None):
 def _feed_candidates(profile, bid, protected):
     from .bey_deck import equipped_instance_ids
     protected = set(protected) | set(equipped_instance_ids(profile)) | set(profile.get(KEY) or {})
+    if risk_instance(profile):
+        protected.add(risk_instance(profile))
     if profile.get("active_bey_instance"):
         protected.add(profile["active_bey_instance"])
     return [i for i, entry in enumerate(profile.get("bey_instances", []))

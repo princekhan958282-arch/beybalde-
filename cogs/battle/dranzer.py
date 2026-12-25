@@ -7,6 +7,7 @@ offensive procs. Stat theft stores equal, fixed transfers with individual expiry
 import math
 
 from .combat_rules import damage_hp, recover_hp, recover_resource
+from . import unknown_rules
 
 KINDS = {'G', 'Black', 'F', 'V', 'V2', 'GT', 'MS'}
 SPECIAL_COOLDOWNS = {'G': 4, 'Black': 5, 'F': 3, 'V': 4, 'V2': 4, 'GT': 4, 'MS': 5}
@@ -14,6 +15,9 @@ SPECIAL_COOLDOWNS = {'G': 4, 'Black': 5, 'F': 3, 'V': 4, 'V2': 4, 'GT': 4, 'MS':
 
 def version(blade):
     blade = blade or {}
+    copied = unknown_rules.copied_kit(blade, 'dranzer_kit')
+    if copied in KINDS:
+        return copied
     kind = blade.get('dranzer_kit')
     expected = 'Black Dranzer' if kind == 'Black' else 'Dranzer ' + str(kind)
     return kind if kind in KINDS and blade.get('name') == expected else None
@@ -95,7 +99,9 @@ class DranzerRuntime:
         attacks = {key: self.stats(key)['attack'] for key in moves}
         for key, move in moves.items():
             kind, d = self.owned(key), self.states[key]
-            if move != 'special' or not kind or self.cooldown_left(key): continue
+            if (move != 'special' or not kind or self.cooldown_left(key)
+                    or unknown_rules.is_unknown(self.s, key)):
+                continue
             d['special_ready'] = self.s.round + SPECIAL_COOLDOWNS[kind] + 1
             self.specials[key] = {'attack': attacks[key], 'gravity': d.get('gravity', 0),
                                   'turbo': d.get('turbo', 0), 'energy': d.get('energy', 0),
@@ -306,9 +312,10 @@ class DranzerRuntime:
             other = next(k for k in moves if k != key)
             kind, d = self.owned(key), self.states[key]
             actual = self.hits.get((key, other, move), 0)
-            if kind == 'Black' and move == 'special' and actual > 0:
+            native_special = move == 'special' and not unknown_rules.is_unknown(self.s, key)
+            if kind == 'Black' and native_special and actual > 0:
                 self.heal(key, actual * .30, logs, 'Abyssal Phoenix Devourer')
-            if kind == 'F' and move == 'special':
+            if kind == 'F' and native_special:
                 for entry in d.get('burns', []):
                     if entry['target'] == other and entry['until'] >= self.s.round:
                         burn_ticks.append((other, self.stats(key)['attack'] * .12))
@@ -317,7 +324,10 @@ class DranzerRuntime:
             if kind == 'G':
                 if actual > 0 and move == 'attack': d['gravity'] = min(5, d.get('gravity', 0) + 1)
                 if move == 'stamina' and self.secondary(key) and d.get('rotation_ready', 0) <= self.s.round:
-                    self.heal(key, (self.s.max_hp_per_player[key] - self.s.hp[key]) * .06, logs, 'Phoenix Rotation')
+                    if not unknown_rules.stamina_heal_blocked(self.s, key):
+                        self.heal(key, (self.s.max_hp_per_player[key] - self.s.hp[key]) * .06, logs, 'Phoenix Rotation')
+                    else:
+                        logs.append("🌑 **Abyssal Restoration** prevents Phoenix Rotation healing!")
                     d['rotation_until'], d['rotation_ready'] = self.s.round + 2, self.s.round + 4
             if kind == 'Black' and actual > 0:
                 self.heal(key, actual * .20, logs, 'Dark Absorption')
@@ -340,6 +350,7 @@ class DranzerRuntime:
         for key, d in self.states.items():
             for entry in d.get('burns', []):
                 if entry['until'] >= self.s.round:
-                    actual = self.terminal(entry['target'], self.stats(key)['attack'] * .12, logs)
+                    burn = unknown_rules.outgoing(self.s, key, self.stats(key)['attack'] * .12)
+                    actual = self.terminal(entry['target'], burn, logs)
                     logs.append(f'🔥 Phoenix Burn deals {actual} damage!')
             d['burns'] = [e for e in d.get('burns', []) if e['until'] > self.s.round]

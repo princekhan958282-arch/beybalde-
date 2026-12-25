@@ -103,11 +103,23 @@ def reconcile(profile: dict) -> None:
     names = [_name(n) for n in inventory]
     old = profile.get("bey_instances") or []
     remove = Counter(e["name"] for e in old) - Counter(names)
-    buckets = defaultdict(deque)
-    for entry in old:
+    # Generic name-only duplicate consumption must not accidentally delete
+    # the exact fused copy or the one currently wagered against Unknown.
+    from .corruption_progress import KEY as CORRUPTION_KEY, risk_instance
+    locked = risk_instance(profile)
+    protected = set(profile.get(CORRUPTION_KEY) or {})
+    if locked:
+        protected.add(locked)
+    removed_ids = set()
+    for entry in sorted(old, key=lambda e: e["instance_id"] in protected):
         if remove[entry["name"]] > 0:
             remove[entry["name"]] -= 1
-        else:
+            removed_ids.add(entry["instance_id"])
+    if locked and (locked in removed_ids or not any(e["instance_id"] == locked for e in old)):
+        raise EquipmentError("The Bey wagered against Unknown cannot be sold, traded or consumed until the attempt ends.")
+    buckets = defaultdict(deque)
+    for entry in old:
+        if entry["instance_id"] not in removed_ids:
             buckets[entry["name"]].append(entry)
     entries = []
     for name in names:
@@ -317,6 +329,8 @@ def detach_bey(profile, name, *, prefer_unequipped: bool = False):
     reconcile(profile)
     from .bey_deck import equipped_instance_ids, reconcile_deck
     equipped_ids = equipped_instance_ids(profile)
+    from .corruption_progress import risk_instance
+    locked = risk_instance(profile)
     # Match by exact instance_id first if supplied, otherwise match by species name.
     index = next((i for i, e in enumerate(profile.get("bey_instances", []))
                   if e.get("instance_id") == name), None)
@@ -324,8 +338,11 @@ def detach_bey(profile, name, *, prefer_unequipped: bool = False):
         # Preserve copies pinned in Rival Deck Slots 2–3 (or all deck slots when
         # selling spares); Slot 1 (index 0) remains the default match otherwise.
         protected_slots = (1, 2, 3) if prefer_unequipped else (2, 3)
-        matches = [i for i, item in enumerate(profile.get("inventory", []))
-                   if _name(item).casefold() == str(name).casefold()]
+        matching = [i for i, item in enumerate(profile.get("inventory", []))
+                    if _name(item).casefold() == str(name).casefold()]
+        matches = [i for i in matching if profile["bey_instances"][i]["instance_id"] != locked]
+        if matching and not matches:
+            raise EquipmentError("The Bey wagered against Unknown cannot be traded or sold.")
         index = next(
             (i for i in matches
              if i < len(profile.get("bey_instances", []))
@@ -334,6 +351,8 @@ def detach_bey(profile, name, *, prefer_unequipped: bool = False):
         )
     if index is None:
         raise EquipmentError("That Bey is no longer owned.")
+    if profile["bey_instances"][index]["instance_id"] == locked:
+        raise EquipmentError("The Bey wagered against Unknown cannot be traded or sold.")
     item = profile["inventory"].pop(index)
     entry = profile["bey_instances"].pop(index)
     attached = set(entry.get("parts", {}).values())

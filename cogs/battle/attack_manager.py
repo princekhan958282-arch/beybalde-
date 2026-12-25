@@ -103,6 +103,7 @@ class AttackManager:
     def __init__(self, session: "BattleSession") -> None:
         self.session = session
         self._active_crit_hits: dict[str, tuple[float, float, bool]] = {}
+        self._direct_landed_hits: dict[str, int] = {}
 
     def _genetic_engine(self):
         ab = getattr(self.session, "ability", None)
@@ -238,6 +239,7 @@ class AttackManager:
         if not hasattr(self, "_active_crit_hits"):
             self._active_crit_hits = {}
         self._active_crit_hits.pop(mkey, None)
+        getattr(self, "_direct_landed_hits", {}).pop(mkey, None)
         self.session.ability.staged_landed_ops.pop(mkey, None)
         self.session.ability.projected_hit_counters.pop(mkey, None)
         self.session.ability.hit_counter_before.pop(mkey, None)
@@ -398,8 +400,10 @@ class AttackManager:
                               mstats.get("attack", 0), ostats.get("defense", 1))
             saved = max(0, raw - dmg_dealt)
             if og.effect(mkey, "feint"):
-                dmg_dealt += saved * .30
-                saved *= .70
+                fraction = (.30 if hit0_crit is not None and not self._negates_crit(okey)
+                            else unknown_rules.resist_fraction(self.session, okey, .30))
+                dmg_dealt += saved * fraction
+                saved *= (1 - fraction)
             og.guard_saved[okey] = og.guard_saved.get(okey, 0) + saved
 
         # Explicit avatar/ability crits remain overrides; natural type crits
@@ -647,6 +651,19 @@ class AttackManager:
     #  HP application + counter-announce (called after both pairs resolved)
     # =========================================================================
 
+    @staticmethod
+    def _landed_hit_count(actual, hits):
+        # Count individual HP contacts, not wholly dodged hits or the tail of
+        # a barrage after KO. The same budget is used for landed ability ops.
+        remaining = max(0, actual)
+        count = 0
+        for damage in hits:
+            landed = min(remaining, max(0, damage))
+            if landed > 0:
+                count += 1
+                remaining -= landed
+        return count or int(actual > 0)
+
     def apply_pair_results(
         self,
         k1: str, k2: str,
@@ -683,6 +700,9 @@ class AttackManager:
         engine = getattr(self.session, "type_gimmicks", None)
         returned = []
         self.committed_damage = {k1: 0, k2: 0}
+        direct = getattr(self, "_direct_landed_hits", {})
+        self.committed_hits = {k: direct.pop(k, 0) for k in (k1, k2)}
+        self.committed_counters = {k1: 0, k2: 0}
         from . import wolborg
         if m1 not in (MOVE_STAMINA, MOVE_CHARGE) or whip1:
             if m1 == MOVE_ATTACK:
@@ -692,7 +712,8 @@ class AttackManager:
             dmg_p1, _ctr, _avl = AVC.absorb_incoming(self.session, k2, k1, dmg_p1)
             logs.extend(_avl)
             if _ctr and not (engine and engine.returns_damage(k1, k2, m1)):
-                self.session.ability.dranzer.terminal(k1, _ctr, logs)
+                count = self.session.ability.dranzer.terminal(k1, _ctr, logs)
+                self.committed_counters[k2] += int(count > 0)
             dmg_p1, _imm = AVC.guard_lethal(self.session, k2, dmg_p1)
             logs.extend(_imm)
             from .type_gimmicks import hp_damage
@@ -707,6 +728,8 @@ class AttackManager:
             hp[k2] = remaining
             self.session.ability.dranzer.after_incoming(k2, logs)
             self.committed_damage[k1] = actual
+            hits = getattr(self.session.ability, "pending_landed_hits", {}).get(k1, [])
+            self.committed_hits[k1] += self._landed_hit_count(actual, (amount for amount, _ in hits))
             self._commit_nth_hit(k1, actual, logs)
             if self.session.ability.pending_critical_rewards.pop(k1, False) and actual > 0:
                 logs.extend(AVC.on_crit(self.session, k1))
@@ -730,7 +753,8 @@ class AttackManager:
             dmg_p2, _ctr, _avl = AVC.absorb_incoming(self.session, k1, k2, dmg_p2)
             logs.extend(_avl)
             if _ctr and not (engine and engine.returns_damage(k2, k1, m2)):
-                self.session.ability.dranzer.terminal(k2, _ctr, logs)
+                count = self.session.ability.dranzer.terminal(k2, _ctr, logs)
+                self.committed_counters[k1] += int(count > 0)
             dmg_p2, _imm = AVC.guard_lethal(self.session, k1, dmg_p2)
             logs.extend(_imm)
             from .type_gimmicks import hp_damage
@@ -745,6 +769,8 @@ class AttackManager:
             hp[k1] = remaining
             self.session.ability.dranzer.after_incoming(k1, logs)
             self.committed_damage[k2] = actual
+            hits = getattr(self.session.ability, "pending_landed_hits", {}).get(k2, [])
+            self.committed_hits[k2] += self._landed_hit_count(actual, (amount for amount, _ in hits))
             self._commit_nth_hit(k2, actual, logs)
             if self.session.ability.pending_critical_rewards.pop(k2, False) and actual > 0:
                 logs.extend(AVC.on_crit(self.session, k2))
@@ -784,7 +810,8 @@ class AttackManager:
             for key, amount in returned]
         for key, amount in returned:
             from .combat_rules import damage_hp
-            self.session.ability.dranzer.terminal(key, amount, logs)
+            actual = self.session.ability.dranzer.terminal(key, amount, logs)
+            self.committed_counters[k2 if key == k1 else k1] += int(actual > 0)
             logs.append(f"↩️ **Kinetic Counter** — returns **{amount} actual HP damage**!")
 
         # ── Apply counter-hit reflections ─────────────────────────────────────
@@ -793,12 +820,14 @@ class AttackManager:
         # of a mirror. The standard mirror pairing itself returns zero.
         if counter_p1 > 0:
             actual = self.session.ability.dranzer.terminal(k1, counter_p1, logs)
+            self.committed_counters[k2] += int(actual > 0)
             logs.append(
                 f"  🔰 **Counter!** {b1['name']} hits {b2['name']}'s Defense — "
                 f"**{actual} actual HP damage** reflected back at {b1['name']}!"
             )
         if counter_p2 > 0:
             actual = self.session.ability.dranzer.terminal(k2, counter_p2, logs)
+            self.committed_counters[k1] += int(actual > 0)
             logs.append(
                 f"  🔰 **Counter!** {b2['name']} hits {b1['name']}'s Defense — "
                 f"**{actual} actual HP damage** reflected back at {b2['name']}!"
@@ -1021,10 +1050,13 @@ class AttackManager:
             from .purification import effective_stats
             def_stats = effective_stats(self.session, okey)
             _spc = getattr(self.session, "special_stats", {}).get(mkey)
-            wolborg.resolve_special(
+            actual, result = wolborg.resolve_special(
                 self.session, mkey, okey, mblade, oblade,
                 _spc, float(def_stats.get("defense", 0)), logs,
             )
+            if not hasattr(self, "_direct_landed_hits"):
+                self._direct_landed_hits = {}
+            self._direct_landed_hits[mkey] = self._landed_hit_count(actual, result.get("hits", []))
             return 0, logs
         sm         = self.session.stamina_manager
         ab_eng     = self.session.ability
@@ -1066,7 +1098,8 @@ class AttackManager:
             per_hit += omega_atk_bonus
             logs.append(f"  ⚡ **Ω Impact** — +{omega_atk_bonus} bonus damage from modified Attack ({_sm_block['atk_pct']}%)!")
         phoenix = ab_eng.dranzer
-        if phoenix.owned(mkey):
+        native_phoenix_special = phoenix.owned(mkey) and not unknown_rules.is_unknown(self.session, mkey)
+        if native_phoenix_special:
             hits = phoenix.special_hits(mkey)
             if not hasattr(self, 'phoenix_hit_parts'): self.phoenix_hit_parts = {}
             self.phoenix_hit_parts[mkey] = []
@@ -1159,6 +1192,8 @@ class AttackManager:
             for _i in range(min(_authored, len(hit_table))):
                 hit_table[_i] = int(round(hit_table[_i] * _mh_mult))
         _cs_mult = corruption.special_damage_multiplier(self.session, mkey)
+        if _sm_block.get("damage_formula") and not corruption.is_legacy(self.session, mkey):
+            _cs_mult = corruption.move_multiplier(self.session, mkey)
         if _cs_mult != 1.0:
             per_hit = int(round(per_hit * _cs_mult))
             hit_table = [int(round(v * _cs_mult)) for v in hit_table]
@@ -1255,8 +1290,10 @@ class AttackManager:
             else:
                 self._active_crit_hits.pop(mkey, None)
             base_for_hit = hit_table[hit_n] if hit_n < len(hit_table) else per_hit
-            if phoenix.owned(mkey):
-                base_for_hit = phoenix.special_damage(mkey, okey, hit_n) * _mh_mult
+            if native_phoenix_special:
+                # Native formula already reads the boosted effective ATK. Only
+                # apply earned Corruption move power, not its stat bonus twice.
+                base_for_hit = phoenix.special_damage(mkey, okey, hit_n) * _mh_mult * corruption.move_multiplier(self.session, mkey)
             base_for_hit = math.ceil(base_for_hit * _amp)
             rider, rider_log = _rider(hit_n)
             if rider_log:
@@ -1329,8 +1366,9 @@ class AttackManager:
                 continue
 
             total_dmg += hit_dmg
-            phoenix.special_landed(mkey, okey, hit_n, hit_dmg)
-            if phoenix.owned(mkey): self.phoenix_hit_parts[mkey].append(hit_dmg)
+            if native_phoenix_special:
+                phoenix.special_landed(mkey, okey, hit_n, hit_dmg)
+                self.phoenix_hit_parts[mkey].append(hit_dmg)
 
             if hit_dmg > 0 and not getattr(self.session, 'defer_landed_hit_effects', False):
                 sm.add_gauge(okey, "dmg_taken")
