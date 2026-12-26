@@ -102,12 +102,18 @@ async def _session(bot, channel, player, blade, profile, opponent, hp_gain,
                    *, name, difficulty, avatars=True, previous=None,
                    avatar_id=None, bit_beast_id=None):
     from cogs.battle.session import BattleSession
-    from cogs.story.story_ai import LeagueOpponent, UnknownOpponent
+    from cogs.story.story_ai import GalacticTrialOpponent, LeagueOpponent, UnknownOpponent
+    from utils.mastery_special import true_hits
     from cogs.battle.unknown_rules import is_unknown_blade
     from cogs.story.story_match import NPCFighter
 
     npc = NPCFighter(9017, name)
-    controller_type = UnknownOpponent if is_unknown_blade(opponent) else LeagueOpponent
+    if is_unknown_blade(opponent):
+        controller_type = UnknownOpponent
+    elif true_hits(opponent):  # Only the Trial of Will receives the mastered Astral.
+        controller_type = GalacticTrialOpponent
+    else:
+        controller_type = LeagueOpponent
     controller = controller_type(npc, opponent, difficulty=difficulty, level=100, hp_gain=hp_gain,
                                  avatar_id=avatar_id, bit_beast_id=bit_beast_id)
     session = await BattleSession.create(

@@ -51,7 +51,8 @@ async def make_session(monkeypatch, tmp_path, *, npc=False, trial=False):
     blade = DB.get_beyblade("Galactic Astral")
     opponent = NPCFighter(9017, "Trial of Will") if npc else member(56)
     foe_blade = M.for_abyssal_trial(blade) if trial else blade
-    controller = story_ai.LeagueOpponent(opponent, foe_blade, "nightmare") if npc else None
+    controller_cls = story_ai.GalacticTrialOpponent if trial else story_ai.LeagueOpponent
+    controller = controller_cls(opponent, foe_blade, "nightmare") if npc else None
     s = await BattleSession.create(
         bot=SimpleNamespace(dispatch=lambda *a: None), channel=SimpleNamespace(send=AsyncMock()),
         p1=member(55), p2=opponent, blade1=blade, blade2=foe_blade, npc_controller=controller,
