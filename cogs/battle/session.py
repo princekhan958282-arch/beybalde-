@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import logging
 import math
 import random
 from typing import Optional, Any
@@ -48,6 +49,8 @@ from .chain_handler import ChainHandler        # FIX #1/#3: Added import
 # imported by name; reading it off the singleton is an AttributeError.
 from cogs.avatar import avatar_engine, NULL_BONUSES
 from utils import bey_levels as _BL
+
+log = logging.getLogger(__name__)
 
 
 def _bey_xp(profile: dict, blade: Optional[dict], won: bool) -> Optional[dict]:
@@ -97,7 +100,7 @@ async def _effective_special(user_id, blade: Optional[dict]) -> int:
         return printed
 
 from utils.database import (
-    get_user, update_user, grant_xp,
+    get_user, mutate_user, grant_xp,
     level_from_xp, xp_to_next_level, MAX_LEVEL,
     XP_WIN, XP_LOSS, get_stat_multiplier, level_up_payout,
 )
@@ -317,16 +320,18 @@ class _InChannelControlPanel(discord.ui.View):
                 return
             if not ok:
                 return
-            await interaction.followup.send(log_line, ephemeral=True)
-            if embed is not None and getattr(self.session, "channel", None):
-                try:
-                    await self.session.channel.send(embed=embed)
-                except Exception:
-                    pass
             try:
-                refreshed = _InChannelControlPanel(self.session)
-                self.session._current_view = refreshed
-                self.stop()
+                await interaction.followup.send(log_line, ephemeral=True)
+            except Exception:
+                log.warning("Could not acknowledge Corruption activation", exc_info=True)
+            if embed is not None and getattr(self.session, "channel", None):
+                await self.session._send_battle_notice(embed=embed)
+
+            # Do not stop the old, working controls before Discord accepts
+            # their replacement. A failed attachment edit used to leave a
+            # stopped view on screen and an unpublished view in the session.
+            refreshed = _InChannelControlPanel(self.session)
+            try:
                 card = await self.session._battle_card_file()
                 if card and self.session.panel_msg is not None:
                     p_embed = discord.Embed(
@@ -337,8 +342,20 @@ class _InChannelControlPanel(discord.ui.View):
                     await self.session.panel_msg.edit(embed=p_embed, attachments=[card], view=refreshed)
                 elif self.session.panel_msg is not None:
                     await self.session.panel_msg.edit(embed=self.session._status_embed(), view=refreshed)
+                else:
+                    self.session.panel_msg = await self.session.channel.send(
+                        embed=self.session._status_embed(), view=refreshed)
             except Exception:
-                pass
+                log.warning("Corruption panel edit failed; posting text controls", exc_info=True)
+                try:
+                    self.session.panel_msg = await self.session.channel.send(
+                        embed=self.session._status_embed(), view=refreshed)
+                except Exception:
+                    refreshed.stop()
+                    log.exception("Corruption panel replacement failed; retaining original controls")
+                    return
+            self.session._current_view = refreshed
+            self.stop()
 
     @discord.ui.button(
         label="Awaken: Absolute Zero (4/4)",
@@ -394,39 +411,22 @@ class _InChannelControlPanel(discord.ui.View):
         the battle ends cleanly instead of hanging forever.
         """
         session = self.session
-        if session.finished:
-            return
-
-        # Identify who hasn't chosen yet
-        missing = [
-            p for p in session.players
-            if session.moves.get(str(p.id)) is None
-        ]
-
-        if not missing:
-            # Both submitted but round resolution hasn't fired yet — shouldn't
-            # happen, but trigger it just in case.
-            asyncio.get_running_loop().create_task(session._resolve_round())
-            return
-
-        # Force HP to 0 for each AFK player — _end_battle picks the winner
-        session.corruption_forfeit = True
-        for p in missing:
-            session.hp[str(p.id)] = 0
-
-        names = " & ".join(p.display_name for p in missing)
-        try:
-            await session.channel.send(
-                f"⏱️ **Time's up!** {names} didn't choose a move in time — "
-                f"they forfeit the round!"
-            )
-        except Exception:
-            pass
-
-        try:
+        # A replaced Corruption/round view can time out while the new view is
+        # being published. Only the CURRENT view may resolve or forfeit.
+        async with session._resolve_lock:
+            if session.finished or session._current_view is not self:
+                return
+            missing = [p for p in session.players if session.moves.get(str(p.id)) is None]
+            if not missing:
+                await session._resolve_round_inner()
+                return
+            session.corruption_forfeit = True
+            for player in missing:
+                session.hp[str(player.id)] = 0
+            names = " & ".join(p.display_name for p in missing)
+            await session._send_battle_notice(
+                f"⏱️ **Time's up!** {names} didn't choose a move in time — they forfeit the round!")
             await session._end_battle()
-        except Exception:
-            pass
 
 
 # ── Win streak bonus table ─────────────────────────────────────────────────────
@@ -880,6 +880,7 @@ class BattleSession:
         from uuid import uuid4
         self.corruption_receipt = uuid4().hex
         self.corruption_forfeit = False
+        self.technical_abort = False
         self.corruption_settled = asyncio.Event()
         self.winner_id: int | None = None
         self.loser_id:  int | None = None
@@ -1358,6 +1359,7 @@ class BattleSession:
             if reason:
                 await interaction.response.send_message(reason, ephemeral=True)
                 return
+        submitted_round = self.round
         self.moves[key] = move
         # The REAL price for THIS blade, from the same call that charges it.
         # The label used to carry a hardcoded number and every one of them was
@@ -1372,17 +1374,15 @@ class BattleSession:
                 label = f"{label} (-{cost:g} Stamina)"
         except Exception:                                # noqa: BLE001
             pass
-        await interaction.response.send_message(
-            f"✅ Move locked: **{label}**", ephemeral=True
-        )
-
-        if all(v is not None for v in self.moves.values()):
-            # Fire round resolution as a background task so the interaction
-            # response is already acknowledged before the heavy async work
-            # begins.  Without this, Discord's 3-second interaction deadline
-            # expires while _resolve_round is still running, which causes
-            # "This interaction failed" for the second player's button click.
-            asyncio.get_running_loop().create_task(self._resolve_round())
+        try:
+            await interaction.response.send_message(
+                f"✅ Move locked: **{label}**", ephemeral=True)
+        except Exception:
+            log.warning("Could not acknowledge locked battle move", exc_info=True)
+        finally:
+            if self.round == submitted_round and all(v is not None for v in self.moves.values()):
+                asyncio.get_running_loop().create_task(
+                    self._resolve_round(expected_round=submitted_round))
 
     async def _check_corruption_intercept(self, round_log: list[str]) -> None:
         """Health threshold intercept for Prime Whisper's Corruption awakening."""
@@ -1456,41 +1456,53 @@ class BattleSession:
 
     # ── Round resolution ──────────────────────────────────────────────────────
 
-    async def _resolve_round(self) -> None:
-        if self._resolve_lock.locked() or self.finished:
-            return
+    async def _resolve_round(self, expected_round: Optional[int] = None) -> None:
+        # Corruption activation holds this lock while Discord updates the
+        # controls. Dropping a resolution request during that await leaves
+        # both players locked in forever. Wait, then reject stale duplicates.
+        expected_round = self.round if expected_round is None else expected_round
         async with self._resolve_lock:
+            if (self.finished or self.round != expected_round
+                    or not all(v is not None for v in self.moves.values())):
+                return
             await self._resolve_round_inner()
+
+    async def _send_battle_notice(self, *args, **kwargs) -> bool:
+        """A Discord notification failure must not prevent battle settlement."""
+        try:
+            await self.channel.send(*args, **kwargs)
+            return True
+        except Exception:
+            log.exception("Battle notification failed (round %s)", self.round)
+            return False
 
     async def _resolve_round_inner(self) -> None:
         if self.finished:
             return
         try:
             await self.__resolve_round_body()
-        except Exception as exc:
-            import traceback
-            tb = traceback.format_exc()
-            # Reset moves so players can choose again next round
-            p1, p2 = self.players
-            self.moves = {str(p1.id): None, str(p2.id): None}
-            try:
-                await self.channel.send(
-                    f"⚠️ **Battle Error** — something went wrong this round.\n"
-                    f"```{str(exc)[:400]}```\nMoves have been reset — please choose again."
-                )
-                # Re-post the panel so they can pick moves
-                if not self.finished:
-                    await self._prime_npc_move()
-                    new_view = _InChannelControlPanel(self)
-                    self._current_view = new_view
-                    self.panel_msg = await self.channel.send(
-                        embed=self._status_embed(), view=new_view
-                    )
-            except Exception:
-                pass
+        except Exception:
+            log.exception("Battle round %s failed; closing without replaying partial damage", self.round)
+            if not self.finished:
+                # Combat managers mutate in place. Replaying after an unknown
+                # exception can double damage and wrongly destroy a story Bey.
+                self.finished = True
+                self.winner_id = self.loser_id = None
+                self.corruption_forfeit = True
+                self.technical_abort = True
+                try:
+                    await self._release_skills()
+                    if self._current_view:
+                        self._current_view.stop()
+                        self._current_view = None
+                    await self._send_battle_notice(
+                        "⚠️ **Battle Error** — this battle was cancelled due to a technical issue. "
+                        "No win or loss was awarded. Please start a new battle.")
+                finally:
+                    self._done_event.set()
+                    self.corruption_settled.set()
         finally:
             self.defer_landed_hit_effects = False
-        return
 
     async def __resolve_round_body(self) -> None:
         if self.finished:
@@ -1562,7 +1574,7 @@ class BattleSession:
         # ── Death check after DoT ─────────────────────────────────────────────
         if self.hp[k1] <= 0 or self.hp[k2] <= 0:
             for c_embed in self._round_corruption_embeds:
-                await self.channel.send(embed=c_embed)
+                await self._send_battle_notice(embed=c_embed)
             await self._end_battle()
             return
 
@@ -1573,7 +1585,7 @@ class BattleSession:
                 self.hp[key] = 0
         if self.hp[k1] <= 0 or self.hp[k2] <= 0:
             for c_embed in self._round_corruption_embeds:
-                await self.channel.send(embed=c_embed)
+                await self._send_battle_notice(embed=c_embed)
             await self._end_battle()
             return
 
@@ -1926,10 +1938,10 @@ class BattleSession:
             round_moves=round_moves,
         )
 
-        result_embed = discord.Embed(
-            description="\n".join(lines),
-            color=discord.Color.dark_embed(),
-        )
+        description = "\n".join(lines)
+        if len(description) > 4000:
+            description = description[:3950] + "\n… More battle effects omitted."
+        result_embed = discord.Embed(description=description, color=discord.Color.dark_embed())
         result_embed.set_author(
             name=f"{round_names[k1]}  Vs.  {round_names[k2]}"
         )
@@ -1952,9 +1964,9 @@ class BattleSession:
 
         # ── Win condition check ───────────────────────────────────────────────
         if self.hp[k1] <= 0 or self.hp[k2] <= 0:
-            await self.channel.send(embed=result_embed)
+            await self._send_battle_notice(embed=result_embed)
             for c_embed in self._round_corruption_embeds:
-                await self.channel.send(embed=c_embed)
+                await self._send_battle_notice(embed=c_embed)
             await self._end_battle()
             return
 
@@ -1966,9 +1978,9 @@ class BattleSession:
         # Render it while Discord sends the result, then post the next panel.
         card_task = asyncio.create_task(self._battle_card_file())
         try:
-            await self.channel.send(embed=result_embed)
+            await self._send_battle_notice(embed=result_embed)
             for c_embed in self._round_corruption_embeds:
-                await self.channel.send(embed=c_embed)
+                await self._send_battle_notice(embed=c_embed)
             sm = getattr(self, "skills_manager", None) or getattr(self, "original_generation", None)
             if sm and hasattr(sm, "on_turn_start"):
                 sm.on_turn_start(self.round)
@@ -1989,11 +2001,11 @@ class BattleSession:
                         break
             else:
                 panel_embed = self._status_embed()
-            self.panel_msg = await self.channel.send(
-                embed=panel_embed,
-                file=card,
-                view=new_view,
-            )
+            try:
+                self.panel_msg = await self.channel.send(embed=panel_embed, file=card, view=new_view)
+            except Exception:
+                log.warning("Battle card upload failed; posting text controls", exc_info=True)
+                self.panel_msg = await self.channel.send(embed=self._status_embed(), view=new_view)
         finally:
             if not card_task.done():
                 card_task.cancel()
@@ -2160,7 +2172,14 @@ class BattleSession:
             return
         try:
             await self._end_battle_impl()
+        except Exception:
+            log.exception("Battle result settlement failed (round %s)", self.round)
+            await self._send_battle_notice(
+                "⚠️ **Battle Error** — combat ended, but the result or rewards could not be "
+                "fully recorded. Please report this battle to an administrator.")
         finally:
+            # Do not wake the battle driver until the result/payout is finished.
+            self._done_event.set()
             if hasattr(self, "corruption_settled"):
                 self.corruption_settled.set()
 
@@ -2169,21 +2188,8 @@ class BattleSession:
             return
         self.finished = True
 
-        # ── Decide the result BEFORE waking anything that waits on it ────────
-        # `_done_event.set()` used to come first, and `winner_id` was assigned
-        # about ten lines further down — with `await self._release_skills()`
-        # in between. That await hands control straight back to whoever is
-        # blocked in `run()`, so the waiter read `winner_id` before it
-        # existed. `getattr(session, "winner_id", None)` then answered None,
-        # which every caller reads as "draw".
-        #
-        # It was not intermittent, which is what made it look like a game-logic
-        # bug rather than a race: the await guarantees the waiter goes first.
-        # A School League battle recorded nine straight "🤝 draw — no points"
-        # and finished 0–0 while the log above it announced a Burst Finish and
-        # a winner for every one of those rounds.
-        #
-        # Nothing between here and the `set()` may await.
+        # Publish winner/loser before any awaits; keep battle drivers waiting
+        # until settlement completes so the next battle cannot race its payout.
         p1, p2 = self.players
         k1, k2 = str(p1.id), str(p2.id)
 
@@ -2199,15 +2205,13 @@ class BattleSession:
         self.winner_id = int(winner.id) if winner else None
         self.loser_id  = int(loser.id)  if loser  else None
 
-        # Only now is it safe for `run()` to return.
-        self._done_event.set()
         await self._release_skills()
 
         if self.panel_msg:
             try:
                 await self.panel_msg.edit(view=None)
-            except discord.NotFound:
-                pass
+            except Exception:
+                log.warning("Could not remove completed battle panel", exc_info=True)
         if self._current_view:
             self._current_view.stop()
             self._current_view = None
@@ -2220,66 +2224,42 @@ class BattleSession:
 
             from utils import ranked as RK
 
-            # `_profile_for`, not `get_user`: this read happens BEFORE the
-            # `payout` gate below — it feeds the result embed — so on a PvE
-            # round an unguarded read would register the NPC as a player even
-            # though nothing is ever written back for it.
-            w_profile          = self._profile_for(winner.id)
-            # `wins` / `losses` stay lifetime-across-everything: the profile
-            # card, achievements and ;audit all read them and none of those is
-            # competitive. Only the ranked keys below drive the ladder.
-            w_profile["wins"] += 1
-            w_profile["coins"] = w_profile.get("coins", 0) + COINS_WIN
-
-            # ── Rank score + win streak — RANKED battles only ─────────────────
-            streak = 0
-            if self.ranked:
-                streak = RK.apply_ranked_win(w_profile)
-            streak_bonus = _streak_bonus(streak) if streak else 0
-            if streak_bonus:
-                w_profile["coins"] += streak_bonus
-            # Bey EXP for the blade that actually fought. Awarded on the
-            # profile dict already in hand, before update_user, so it lands in
-            # the same write rather than racing a second read-modify-write.
-            _bey_xp(w_profile, self.blades.get(str(winner.id)), won=True)
-            # `payout=False` (Story Mode) stops here: the profile above was
-            # mutated in memory only, so the result embed still renders from it
-            # while nothing is written and no XP is granted. Story pays its own
-            # reward once for the whole match instead of once per round.
-            # Level-up coins are paid inside `grant_xp`. The amount is computed
-            # here rather than returned, because `w_profile` still holds the
-            # PRE-grant XP — so the same `level_up_payout` the payment used can
-            # be evaluated exactly, with no second profile read and no change
-            # to `grant_xp`'s three-tuple.
-            if self.payout:
-                # A real PvP clear of the official Void Longinus unlocks
-                # Nemesis. Save it with this winner's existing result write.
-                if (winner.id != loser.id and not self._is_npc(winner.id)
-                        and not self._is_npc(loser.id)
-                        and not getattr(winner, "bot", False)
-                        and not getattr(loser, "bot", False)):
+            # Combat snapshots are deliberately frozen, but outcome rewards
+            # must mutate LIVE profiles. Saving a battle-start snapshot after
+            # a Corruption/Avatar upgrade raises a stale-revision error and
+            # used to end the session before a result message was sent.
+            def award(profile, player, won):
+                key = str(player.id)
+                stat = "wins" if won else "losses"
+                profile[stat] = int(profile.get(stat, 0)) + 1
+                profile["coins"] = int(profile.get("coins", 0)) + (COINS_WIN if won else COINS_LOSS)
+                streak = 0
+                if self.ranked:
+                    if won:
+                        streak = RK.apply_ranked_win(profile)
+                        profile["coins"] += _streak_bonus(streak)
+                    else:
+                        RK.apply_ranked_loss(profile)
+                _bey_xp(profile, self.blades.get(key), won=won)
+                if (won and self.payout and winner.id != loser.id
+                        and not self._is_npc(winner.id) and not self._is_npc(loser.id)
+                        and not getattr(winner, "bot", False) and not getattr(loser, "bot", False)):
                     from utils.boss_unlocks import record_pvp_unlock
-                    record_pvp_unlock(w_profile, self.blades.get(str(loser.id)))
-                _w_before = level_from_xp(w_profile.get("xp", 0))
-                await update_user(winner.id, w_profile)
-                wlvl, _, w_up = grant_xp(winner.id, XP_WIN)
-                w_coins = level_up_payout(_w_before, wlvl)
-            else:
-                wlvl, w_up, w_coins = 0, False, 0
+                    record_pvp_unlock(profile, self.blades.get(str(loser.id)))
+                return copy.deepcopy(profile), streak
 
-            l_profile            = self._profile_for(loser.id)
-            l_profile["losses"] += 1
-            l_profile["coins"]   = l_profile.get("coins", 0) + COINS_LOSS
-            if self.ranked:
-                RK.apply_ranked_loss(l_profile)   # score down, streak broken
-            _bey_xp(l_profile, self.blades.get(str(loser.id)), won=False)
-            if self.payout:
-                _l_before = level_from_xp(l_profile.get("xp", 0))
-                await update_user(loser.id, l_profile)
-                llvl, _, l_up = grant_xp(loser.id, XP_LOSS)
-                l_coins = level_up_payout(_l_before, llvl)
-            else:
-                llvl, l_up, l_coins = 0, False, 0
+            async def settle(player, won):
+                if not self.payout or self._is_npc(player.id):
+                    profile, streak = award(self._profile_for(player.id), player, won)
+                    return profile, streak, 0, False, 0
+                profile, streak = await mutate_user(player.id, lambda p: award(p, player, won))
+                before = level_from_xp(profile.get("xp", 0))
+                level, _, leveled = await asyncio.to_thread(grant_xp, player.id, XP_WIN if won else XP_LOSS)
+                return profile, streak, level, leveled, level_up_payout(before, level)
+
+            w_profile, streak, wlvl, w_up, w_coins = await settle(winner, True)
+            l_profile, _, llvl, l_up, l_coins = await settle(loser, False)
+            streak_bonus = _streak_bonus(streak)
 
             w_blade  = self.blades[str(winner.id)]
             w_rarity = w_blade.get("rarity", "Common")
@@ -2328,10 +2308,8 @@ class BattleSession:
             for pid in (p1.id, p2.id):
                 if not self.payout or self._is_npc(pid):
                     continue
-                grant_xp(pid, XP_LOSS)
-                draw_profile = await get_user(pid)
-                draw_profile["coins"] = draw_profile.get("coins", 0) + COINS_LOSS
-                await update_user(pid, draw_profile)
+                await asyncio.to_thread(grant_xp, pid, XP_LOSS)
+                await mutate_user(pid, lambda p: p.update(coins=p.get("coins", 0) + COINS_LOSS))
             embed = discord.Embed(
                 title="🤝 DRAW!",
                 description="Both blades stopped spinning simultaneously!",
@@ -2347,7 +2325,8 @@ class BattleSession:
             except Exception:
                 import logging
                 logging.getLogger(__name__).exception("Corruption win settlement failed")
-        await self.channel.send(embed=embed)
+        if not await self._send_battle_notice(embed=embed):
+            await self._send_battle_notice(f"**{embed.title}**\n{embed.description or ''}")
 
         # ── Quest / external system events ────────────────────────────────────
         # Silent when `payout=False`. These drive quests, mastery, achievements

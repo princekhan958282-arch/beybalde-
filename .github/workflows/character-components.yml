@@ -71,6 +71,7 @@ jobs:
           python tools/test_special_avatar_pipeline.py
           python tools/test_special_defense.py
           python -m unittest tools.test_battle_log_consistency
+          python -m unittest tools.test_corruption_battle_lifecycle
           python -m unittest tools.test_battle_bug_audit
           python -m unittest tools.test_repeated_battle_audit
           python -m unittest tools.test_blocked_hit_effects tools.test_ability_silence_dispatch
