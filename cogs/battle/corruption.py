@@ -1,7 +1,7 @@
 """Session-local Storm Spriggan CS (Corrupted Form) & Corruption Boost system.
 
-All state lives on ``session.corruption_states`` for a single battle and never
-mutates ``beys/storm_spriggan.json`` or the shared CharacterRegistry cache.
+Combat state lives on ``session.corruption_states``; only the permanent CS+
+entitlement is saved to the player profile. Base Bey JSON/cache stay unchanged.
 Stats and special multipliers are resolved dynamically per battle tick.
 """
 from __future__ import annotations
@@ -17,6 +17,16 @@ from .constants import MOVE_ATTACK, MOVE_DEFENSE, MOVE_SPECIAL
 from utils import corruption_progress as progress
 
 CORRUPTED_NAME = "Storm Spriggan CS"
+CS_PLUS_NAME = "Storm Spriggan CS+"
+CS_PLUS_STAT_MULT = 2.3
+CS_PLUS_BOOST_STACKS = 2
+CS_PLUS_CYCLES = 4
+INSTABILITY_HINTS = (
+    "The dark aura flickers. Something is interfering with your resonance.",
+    "A distant presence struggles to pull Spriggan back into the darkness.",
+    "The chains binding your power to Unknown are beginning to crack.",
+    "Unknown's connection is nearly severed. Awaken the darkness once more.",
+)
 CORRUPTED_ASSET_KEY = "storm_spriggan_cs"
 BASE_BEY_ID = "BB083"
 BASE_BEY_NAME = "Storm Spriggan"
@@ -24,7 +34,6 @@ BASE_BEY_NAME = "Storm Spriggan"
 HIT_UNLOCK_THRESHOLD = 1
 STAGE1_TURNS = 20
 STAGE2_TURNS = 10
-SPECIAL_TURN_DRAIN = 10
 
 STAGE1_STAT_MULT = 2.0      # +100% base stats
 STAGE2_STAT_MULT = 1.7      # +70% on top of corrupted-form stats (3.4x total)
@@ -55,9 +64,16 @@ def has_corruption_access(user_or_id: Any) -> bool:
     return _admin_has_access(user_or_id)
 
 
+def is_cs_plus_query(query: str) -> bool:
+    return _norm(str(query).replace("+", " plus")) in {
+        "storm spriggan cs plus", "cs plus storm spriggan",
+        "corrupted storm spriggan plus",
+    }
+
+
 def is_corrupted_query(query: str) -> bool:
     """Return True if a lookup query targets Storm Spriggan CS."""
-    return _norm(query) in _CORRUPTED_QUERIES
+    return is_cs_plus_query(query) or _norm(query) in _CORRUPTED_QUERIES
 
 
 def is_storm_spriggan(blade: Optional[dict]) -> bool:
@@ -70,13 +86,13 @@ def is_storm_spriggan(blade: Optional[dict]) -> bool:
     return base == "storm spriggan"
 
 
-def _corrupted_special_block(base_sm: Optional[dict]) -> dict:
+def _corrupted_special_block(base_sm: Optional[dict], *, plus: bool = False) -> dict:
     sm = copy.deepcopy(base_sm) if isinstance(base_sm, dict) else {}
     sm["name"] = CORRUPTED_MOVES[MOVE_SPECIAL]
     sm["description"] = (
         "Dark corruption erupts through Spriggan's core at 4x power. "
         "The next hit taken is reflected back (100% base, 500% with Corruption Boost) "
-        "— drains 10 turns of Corrupted Form."
+        + ("— no Corruption turn cost." if plus else "— unstable Corruption fades after the round.")
     )
     if isinstance(sm.get("damage_per_hit"), list):
         sm["damage_per_hit"] = [
@@ -91,41 +107,44 @@ def _corrupted_special_block(base_sm: Optional[dict]) -> dict:
     else:
         sm["total_damage"] = 260
     sm["flavour_texts"] = [
-        "🌑 **Abyssal Counter Break** — Storm Spriggan CS tears open the arena with dark counter fury!"
+        f"🌑 **Abyssal Counter Break** — {CS_PLUS_NAME if plus else CORRUPTED_NAME} tears open the arena with dark counter fury!"
     ]
     return sm
 
 
-def build_corrupted_info_blade(base_blade: Optional[dict] = None) -> dict:
+def build_corrupted_info_blade(base_blade: Optional[dict] = None, *, plus: bool = False) -> dict:
     """Build a fresh non-mutating Storm Spriggan CS card dict for authorized viewers."""
     if base_blade is None:
         from utils.database import get_beyblade
         base_blade = get_beyblade(BASE_BEY_NAME) or {}
     cs = copy.deepcopy(base_blade)
-    cs["name"] = CORRUPTED_NAME
+    cs["name"] = CS_PLUS_NAME if plus else CORRUPTED_NAME
     cs["base_name"] = BASE_BEY_NAME
     cs["asset_key"] = CORRUPTED_ASSET_KEY
     cs["active_asset_name"] = CORRUPTED_ASSET_KEY
     cs["description"] = (
-        "Forbidden Corrupted resonance of Storm Spriggan. Unlocks after 1 battle hit "
-        "for 20 turns (+100% base stats, 4x corrupted moveset) and unleashes Corruption Boost "
-        "(+70% all stats, 5x special effect scaling) for 10 turns."
+        "Freed from Unknown's control. Unlocks after one battle hit; "
+        "+130% stats and 4x corrupted moves for the rest of the battle."
+        if plus else
+        "Forbidden Corrupted resonance of Storm Spriggan. Unlocks after one battle hit "
+        "(+100% stats, 4x corrupted moves). The dark resonance has become unstable."
     )
     stats = dict(cs.get("stats") or {})
     for stat in ("attack", "defense", "stamina", "special"):
         if stat in stats:
-            stats[stat] = int(round(float(stats[stat]) * STAGE1_STAT_MULT))
+            stats[stat] = int(round(float(stats[stat]) * (CS_PLUS_STAT_MULT if plus else STAGE1_STAT_MULT)))
     cs["stats"] = stats
-    cs["special_move"] = _corrupted_special_block(cs.get("special_move"))
+    cs["special_move"] = _corrupted_special_block(cs.get("special_move"), plus=plus)
     cs["abilities"] = [
         {
             "name": "Corruption Boost",
             "trigger": "active",
             "description": (
-                "Replaces Spriggan Layer while in Storm Spriggan CS. Once per battle for 10 turns: "
-                "+70% all stats dynamically on top of Corrupted Form and +400% (5x) special effect scaling. "
-                "Corrupted Moves: Abyssal Counter Break (4x Special, -10 turns), "
-                "Crimson Eclipse Launch (4x Attack), Shadow Crux Overdrive (4x Defense)."
+                "Two stacks, each +70% of corrupted-form stats, lasting until battle ends. "
+                "5x Special effect scaling while boosted."
+                if plus else
+                "+70% stats on top of Corrupted Form and 5x Special effect scaling. "
+                "Once per battle; fades when Corruption ends."
             ),
         },
         {
@@ -133,7 +152,7 @@ def build_corrupted_info_blade(base_blade: Optional[dict] = None) -> dict:
             "trigger": "on_special",
             "description": (
                 "Reflects 100% of the next hit taken (500% during Corruption Boost). "
-                "Executing a Special drains 10 turns from Corrupted Form."
+                + ("No turn cost." if plus else "The unstable form fades after the round.")
             ),
         },
     ]
@@ -174,13 +193,17 @@ def init_session(session: Any) -> None:
         if not legacy and not earned:
             continue
         config = progress.form(earned) if not legacy else None
+        plus = bool(legacy and profile.get(progress.CS_PLUS_KEY) is True)
         session.corruption_states[str(key)] = {
             "legacy": legacy,
             "instance_id": iid if not legacy else None,
-            "form": config.code if config else "CS",
+            "form": config.code if config else ("CS+" if plus else "CS"),
+            "cs_plus": plus,
+            "completed_cycles": 0,
+            "boost_stacks": 0,
             "hit_threshold": config.hits if config else HIT_UNLOCK_THRESHOLD,
-            "form_turns": config.turns if config else STAGE1_TURNS,
-            "stat_mult": config.stat_mult if config else STAGE1_STAT_MULT,
+            "form_turns": config.turns if config else (None if plus else 1),
+            "stat_mult": config.stat_mult if config else (CS_PLUS_STAT_MULT if plus else STAGE1_STAT_MULT),
             "move_mult": config.move_mult if config else CORRUPTED_MOVE_MULT,
             "boost_level": progress.boost_level(earned) if config else progress.BOOST_MAX,
             "boost_mult": (1 + progress.BOOST_STEP * progress.boost_level(earned)) if config else STAGE2_STAT_MULT,
@@ -228,8 +251,11 @@ def can_activate_stage2(session: Any, key: str) -> bool:
     return bool(
         st
         and st.get("is_corrupted")
-        and not st.get("corruption_boost_active")
-        and not st.get("corruption_boost_used")
+        and (
+            st.get("boost_stacks", 0) < CS_PLUS_BOOST_STACKS
+            if st.get("cs_plus") else
+            not st.get("corruption_boost_active") and not st.get("corruption_boost_used")
+        )
         and st.get("boost_level", progress.BOOST_MAX) > 0
     )
 
@@ -271,6 +297,9 @@ def stat_multiplier(session, key):
     st = state_for(session, key)
     if not is_corrupted(session, key):
         return 1.0
+    if st.get("cs_plus"):
+        # Additive +70% of the CS+ statline per stack, never exponential.
+        return CS_PLUS_STAT_MULT * (1 + (STAGE2_STAT_MULT - 1) * st.get("boost_stacks", 0))
     return float(st.get("stat_mult", STAGE1_STAT_MULT)) * (
         float(st.get("boost_mult", STAGE2_STAT_MULT)) if is_boost_active(session, key) else 1.0)
 
@@ -283,7 +312,7 @@ def hp_multiplier(session, key):
 def _display(session, key):
     st = state_for(session, key)
     if is_legacy(session, key):
-        return CORRUPTED_NAME
+        return CS_PLUS_NAME if st.get("cs_plus") else CORRUPTED_NAME
     return f"{st['base_snapshot']['name']} {st['form']}"
 
 
@@ -346,7 +375,7 @@ def record_round_hits(
 # ── Dynamic stats & effect multipliers ───────────────────────────────────────
 
 def apply_stats(session: Any, key: str, stats: dict) -> None:
-    """Apply Stage 1 (+50%) and Stage 2 (+30%) dynamically without mutating base stats."""
+    """Apply current form and Boost multipliers without mutating base stats."""
     st = state_for(session, key)
     if not st or not st.get("is_corrupted"):
         return
@@ -364,7 +393,7 @@ def special_stat_for(session: Any, key: str, base_special: Optional[float]) -> O
 
 
 def special_damage_multiplier(session: Any, key: str) -> float:
-    """Return Stage 1 (2x) / Stage 2 (3.4x) Special-stat multiplier dynamically."""
+    """Return the current Corruption multiplier for effective Special stats."""
     st = state_for(session, key)
     if not st or not st.get("is_corrupted"):
         return 1.0
@@ -382,14 +411,37 @@ def _anime_embed(title: str, description: str, color: int = 0x7A0026) -> discord
     return discord.Embed(title=title, description=description, color=color)
 
 
-def activate_stage1(session: Any, key: str) -> tuple[bool, str, Optional[discord.Embed]]:
-    """Transform Storm Spriggan -> Storm Spriggan CS (20 turns)."""
+async def activate_stage1_live(session: Any, key: str) -> tuple[bool, str, Optional[discord.Embed]]:
+    """Persist the fifth activation BEFORE showing its permanent awakening."""
+    key = str(key)
+    st = state_for(session, key)
+    if not can_activate_stage1(session, key):
+        return False, "", None
+    if st.get("legacy") and not st.get("cs_plus") and st["completed_cycles"] >= CS_PLUS_CYCLES:
+        from utils.database import mutate_user
+        # User-bound legacy entitlement, never transferred to another player.
+        # Also protected against stale whole-profile saves.
+        def unlock(profile):
+            profile[progress.CS_PLUS_KEY] = True
+        await mutate_user(int(key), unlock, touch=False)
+        st.update(cs_plus=True, form="CS+", form_turns=None,
+                  stat_mult=CS_PLUS_STAT_MULT, corruption_boost_used=False,
+                  boost_stacks=0)
+        return activate_stage1(session, key, newly_awakened=True)
+    return activate_stage1(session, key)
+
+
+def activate_stage1(session: Any, key: str, *, newly_awakened: bool = False) -> tuple[bool, str, Optional[discord.Embed]]:
+    """Activate the eligible form, including a previously persisted CS+."""
     key = str(key)
     if not can_activate_stage1(session, key):
         return False, "", None
     st = state_for(session, key)
     blade = session.blades.get(key)
     if not st or blade is None:
+        return False, "", None
+    # A fifth activation must go through the durable live path.
+    if st.get("legacy") and not st.get("cs_plus") and st["completed_cycles"] >= CS_PLUS_CYCLES:
         return False, "", None
 
     st["is_corrupted"] = True
@@ -407,34 +459,33 @@ def activate_stage1(session: Any, key: str) -> tuple[bool, str, Optional[discord
                    f"+{round((st['stat_mult'] - 1) * 100)}% stats · {st['move_mult']:g}× move power")
         return True, message, _anime_embed(f"🌑 {name} awakened", message)
 
-    blade["name"] = CORRUPTED_NAME
+    plus = st.get("cs_plus", False)
+    blade["name"] = _display(session, key)
     blade["base_name"] = BASE_BEY_NAME
     blade["active_asset_name"] = CORRUPTED_ASSET_KEY
-    blade["special_move"] = _corrupted_special_block(st["base_snapshot"].get("special_move"))
+    blade["special_move"] = _corrupted_special_block(st["base_snapshot"].get("special_move"), plus=plus)
 
-    log_line = (
-        f"🌑 **CORRUPTED FORM AWAKENED!** **{CORRUPTED_NAME}** descends for "
-        f"**{STAGE1_TURNS} turns**! (+100% Base Stats · 4x Moveset · Ability → **Corruption Boost**)"
+    if newly_awakened:
+        message = (
+            "The darkness no longer answers to Unknown.\n"
+            "You have shattered his connection and claimed its power as your own.\n\n"
+            "⚠️ **STORM SPRIGGAN CS+ UNLOCKED!**\n"
+            "+130% stats · 4× moves · no Corruption turn limit · two permanent Boost stacks.\n"
+            "This awakening is permanently yours."
+        )
+        return True, message, _anime_embed("🌑 STORM SPRIGGAN CS+ UNLOCKED!", message, color=0xB3003B)
+    if plus:
+        message = "🌑 **Storm Spriggan CS+ awakens!** +130% stats · 4× moves · lasts until battle ends."
+        return True, message, _anime_embed("🌑 Storm Spriggan CS+ — AWAKENED", message)
+    message = (
+        "🌑 **CORRUPTED FORM AWAKENED!** Storm Spriggan CS surges with "
+        "+100% stats and 4× moves. Its resonance is unstable this round."
     )
-    embed = _anime_embed(
-        f"🌑 {CORRUPTED_NAME} — CORRUPTED AWAKENING!",
-        (
-            "Crimson lightning fractures the stadium floor as **Storm Spriggan** surrenders to darkness!\n\n"
-            f"• **Form:** `{CORRUPTED_NAME}` (**{STAGE1_TURNS} Turns**)\n"
-            "• **Base Stats:** **+100%**\n"
-            "• **Corrupted Moveset (4x Power):**\n"
-            "  - **Abyssal Counter Break** *(Special — -10 Turns on use)*\n"
-            "  - **Crimson Eclipse Launch** *(Attack)*\n"
-            "  - **Shadow Crux Overdrive** *(Defense)*\n"
-            "• **Ability:** **Corruption Boost** unlocked"
-        ),
-        color=0x8B0000,
-    )
-    return True, log_line, embed
+    return True, message, _anime_embed("🌑 Storm Spriggan CS — CORRUPTED AWAKENING!", message)
 
 
 def activate_stage2(session: Any, key: str) -> tuple[bool, str, Optional[discord.Embed]]:
-    """Unleash Stage 2 Corruption Boost (10 turns, once per battle)."""
+    """Unleash Corruption Boost, up to two permanent stacks for CS+."""
     key = str(key)
     if not can_activate_stage2(session, key):
         return False, "", None
@@ -442,8 +493,18 @@ def activate_stage2(session: Any, key: str) -> tuple[bool, str, Optional[discord
     if not st:
         return False, "", None
 
+    if st.get("cs_plus"):
+        st["boost_stacks"] += 1
+        st["corruption_boost_active"] = True
+        st["boost_turns_remaining"] = None
+        st["corruption_boost_used"] = st["boost_stacks"] >= CS_PLUS_BOOST_STACKS
+        message = (f"⚡ **Corruption Boost {st['boost_stacks']}/2!** "
+                   f"+{70 * st['boost_stacks']}% of CS+ stats · lasts until battle ends. "
+                   "Special effects remain 5×.")
+        return True, message, _anime_embed("⚡ Storm Spriggan CS+ — CORRUPTION BOOST", message)
+
     st["corruption_boost_active"] = True
-    st["boost_turns_remaining"] = STAGE2_TURNS if is_legacy(session, key) else min(progress.BOOST_TURNS, st["corruption_turns_remaining"])
+    st["boost_turns_remaining"] = min(STAGE2_TURNS if is_legacy(session, key) else progress.BOOST_TURNS, st["corruption_turns_remaining"])
     st["corruption_boost_used"] = True
 
     if not is_legacy(session, key):
@@ -456,13 +517,13 @@ def activate_stage2(session: Any, key: str) -> tuple[bool, str, Optional[discord
 
     log_line = (
         f"⚡ **CORRUPTION BOOST UNLEASHED!** **{CORRUPTED_NAME}** surges for "
-        f"**{STAGE2_TURNS} turns**! (+70% All Stats · +400% [5x] Special Effects)"
+        f"**{st['boost_turns_remaining']} turn**! (+70% All Stats · +400% [5x] Special Effects)"
     )
     embed = _anime_embed(
         f"⚡ {CORRUPTED_NAME} — CORRUPTION BOOST!",
         (
             "Dark aura compresses into a blinding crimson core — **Corruption Boost** erupts!\n\n"
-            f"• **Duration:** **{STAGE2_TURNS} Turns** *(Once per battle)*\n"
+            f"• **Duration:** **{st['boost_turns_remaining']} turn** *(Once per battle)*\n"
             "• **All Stats:** **+70%** on top of Corrupted Form\n"
             "• **Special Effect Amplification:** **+400%** (**5x** scaling — e.g. `100%` reflect → `500%`)"
         ),
@@ -474,6 +535,7 @@ def activate_stage2(session: Any, key: str) -> tuple[bool, str, Optional[discord
 def _strip_stage2(st: dict) -> bool:
     was_active = bool(st.get("corruption_boost_active"))
     st["corruption_boost_active"] = False
+    st["boost_stacks"] = 0
     st["boost_turns_remaining"] = 0
     return was_active
 
@@ -511,16 +573,17 @@ def expire_corruption(session: Any, key: str, reason: str = "duration") -> tuple
         if snap.get("ability") is not None:
             blade["ability"] = copy.deepcopy(snap["ability"])
 
+    name = _display(session, key)
     logs = []
     if boost_ended:
-        logs.append(f"💨 **Corruption Boost** stripped as **{CORRUPTED_NAME}** collapses!")
+        logs.append(f"💨 **Corruption Boost** stripped as **{name}** collapses!")
     logs.append(
-        f"🌘 **Corruption Fades ({reason})** — **{CORRUPTED_NAME}** reverts back to **{BASE_BEY_NAME}**!"
+        f"🌘 **Corruption Fades ({reason})** — **{name}** reverts back to **{BASE_BEY_NAME}**!"
     )
     embed = _anime_embed(
-        f"🌘 {CORRUPTED_NAME} — CORRUPTION EXPIRED",
+        f"🌘 {name} — CORRUPTION EXPIRED",
         (
-            f"The dark aura shatters ({reason}). **{CORRUPTED_NAME}** reverts to **{BASE_BEY_NAME}** — "
+            f"The dark aura shatters ({reason}). **{name}** reverts to **{BASE_BEY_NAME}** — "
             "all corrupted stats, abilities, and moves have returned to normal."
         ),
         color=0x4A4A58,
@@ -529,42 +592,26 @@ def expire_corruption(session: Any, key: str, reason: str = "duration") -> tuple
 
 
 def on_special_executed(session: Any, key: str) -> tuple[list[str], list[discord.Embed]]:
-    """Deduct 10 turns immediately when executing a special move in Corrupted Form."""
-    key = str(key)
-    st = state_for(session, key)
-    if not st or not st.get("is_corrupted") or not is_legacy(session, key):
-        return [], []
-    before = int(st.get("corruption_turns_remaining", 0))
-    after = max(0, before - SPECIAL_TURN_DRAIN)
-    st["corruption_turns_remaining"] = after
-
-    logs = [
-        f"⏳ **Abyssal Drain** — Executing **{CORRUPTED_MOVES[MOVE_SPECIAL]}** drains "
-        f"**{SPECIAL_TURN_DRAIN} turns** from **{CORRUPTED_NAME}**! (`{after}` turns left)"
-    ]
-    embeds = [
-        _anime_embed(
-            f"⏳ {CORRUPTED_NAME} — ABYSSAL TURN DRAIN",
-            (
-                f"**{CORRUPTED_MOVES[MOVE_SPECIAL]}** tears through the corrupted core!\n"
-                f"• **Turn Cost:** `-{SPECIAL_TURN_DRAIN} Turns` (`{before}` → `{after}` remaining)"
-            ),
-            color=0x6A0DAD,
-        )
-    ]
-    if after == 0:
-        exp_logs, exp_embeds = expire_corruption(session, key, reason="Special Move turn drain")
-        logs.extend(exp_logs)
-        embeds.extend(exp_embeds)
-    return logs, embeds
+    """Unstable CS lasts one complete round; CS+ has no Special turn cost."""
+    return [], []
 
 
 def end_of_turn(session: Any, key: str) -> tuple[list[str], list[discord.Embed]]:
-    """Decrement Stage 2 and Stage 1 timers at the end of each turn."""
+    """Resolve unstable CS cycles or tick ordinary earned-form timers."""
     key = str(key)
     st = state_for(session, key)
     if not st or not st.get("is_corrupted"):
         return [], []
+
+    if st.get("cs_plus"):
+        return [], []  # Neither CS+ nor its Boost stacks have a turn limit.
+    if st.get("legacy"):
+        st["completed_cycles"] += 1
+        hint = INSTABILITY_HINTS[min(st["completed_cycles"], CS_PLUS_CYCLES) - 1]
+        logs, _ = expire_corruption(session, key, reason="unstable resonance")
+        st["corruption_used"] = False
+        logs.append(f"🌘 {hint}")
+        return logs, [_anime_embed("🌘 Corruption instability", hint, color=0x4A4A58)]
 
     logs: list[str] = []
     embeds: list[discord.Embed] = []
@@ -615,6 +662,11 @@ def tags(session: Any, key: str) -> list[str]:
         if not is_legacy(session, key) and not st.get("corruption_used"):
             return [f"🌑{st['form']} {min(st['hits_count'], st['hit_threshold'])}/{st['hit_threshold']}"]
         return []
+    if st.get("cs_plus"):
+        out = ["🌑CS+ ∞"]
+        if st.get("boost_stacks"):
+            out.append(f"⚡Boost {st['boost_stacks']}/2 ∞")
+        return out
     out = [f"🌑{st.get('form', 'CS')}({st.get('corruption_turns_remaining', 0)}t)"]
     if st.get("corruption_boost_active"):
         out.append(f"⚡Boost({st.get('boost_turns_remaining', 0)}t)")

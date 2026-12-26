@@ -16,7 +16,8 @@ ESSENCE_KEY = "dark_essence"
 REVISION = "corruption_inventory_revision"
 RISK_KEY = "unknown_risk_lease"
 RISK_SECONDS = 15 * 60
-PERSISTENT_FIELDS = (KEY, ESSENCE_KEY, REVISION, RISK_KEY, "corruption_win_receipts", "corruption_opponents")
+CS_PLUS_KEY = "storm_spriggan_cs_plus"
+PERSISTENT_FIELDS = (KEY, ESSENCE_KEY, REVISION, RISK_KEY, CS_PLUS_KEY, "corruption_win_receipts", "corruption_opponents")
 AZEROTH_ID = "BB041"
 
 

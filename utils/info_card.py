@@ -186,6 +186,8 @@ def _art_aliases(name: str) -> list[str]:
     """
     base = _norm(name)
     out = [base]
+    if base == "storm spriggan cs+":
+        out.append("storm spriggan cs")
     words = base.split()
     if words and words[-1] in ("org", "copy"):
         stripped = " ".join(words[:-1])

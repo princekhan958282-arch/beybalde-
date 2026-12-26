@@ -168,7 +168,10 @@ class _InChannelControlPanel(discord.ui.View):
         elif btn_state[1] == "stage2":
             self.btn_corruption.label = "🌑 Corruption Boost"
         else:
-            self.btn_corruption.label = ("⚡ Storm Spriggan CS" if corruption.is_legacy(session, btn_state[0]) else "🌑 Corruption")
+            self.btn_corruption.label = (
+                "⚡ " + corruption._display(session, btn_state[0])
+                if corruption.is_legacy(session, btn_state[0]) else "🌑 Corruption"
+            )
         from . import wolborg
         if wolborg.awaken_button_owner(session) is None:
             self.remove_item(self.btn_wolborg_awaken)
@@ -313,7 +316,13 @@ class _InChannelControlPanel(discord.ui.View):
             if self.session.finished or self.session._current_view is not self:
                 return
             if corruption.can_activate_stage1(self.session, uid):
-                ok, log_line, embed = corruption.activate_stage1(self.session, uid)
+                try:
+                    ok, log_line, embed = await corruption.activate_stage1_live(self.session, uid)
+                except Exception:
+                    log.exception("Could not persist Corruption awakening")
+                    await interaction.followup.send(
+                        "Corruption could not stabilize. Please try again.", ephemeral=True)
+                    return
             elif corruption.can_activate_stage2(self.session, uid):
                 ok, log_line, embed = corruption.activate_stage2(self.session, uid)
             else:
