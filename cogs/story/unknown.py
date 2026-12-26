@@ -38,7 +38,7 @@ CORRUPTED = {
 TRIALS = (
     ("Trial of Power", "Void Longinus", "nightmare", "avatar_x003", "avatar_bb_dragoon"),
     ("Trial of Endurance", "Vanish Fafnir", "nightmare", "avatar_m002", "avatar_bb_wolborg"),
-    ("Trial of Will", "Phantom X", "nightmare", "avatar_x002", "avatar_bb_omega_whisper"),
+    ("Trial of Will", "Galactic Astral", "nightmare", "avatar_x002", "avatar_bb_omega_whisper"),
 )
 
 

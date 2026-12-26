@@ -188,6 +188,13 @@ async def test_story_entry_runs_normal_sessions_and_destroys_only_losing_unknown
             if idx < 3:
                 assert session.avatars_enabled
                 assert session.npc_controller.iq == 5
+                assert session.npc_controller.difficulty == "nightmare"
+                assert session.blades[nk]["name"] == ("Void Longinus", "Vanish Fafnir", "Galactic Astral")[idx]
+                if idx == 2:
+                    assert session.blades[nk]["id"] == "BB169"
+                    assert session.blades[nk]["special_move"]["name"] == "Galactic Rift Slash"
+                    assert [ab["name"] for ab in session.blades[nk]["abilities"]] == [
+                        "Nebula Resonance", "Event Horizon", "Galactic Rift Slash"]
                 _, _, _, avatar_id, bit_beast_id = unknown.TRIALS[idx]
                 assert session.avatar_cards[nk]["id"] == avatar_id
                 assert session.bit_beast_cards[nk]["id"] == bit_beast_id
