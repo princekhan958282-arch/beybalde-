@@ -149,6 +149,17 @@
       "💥 **Gravitational Collapse** — the final strike shatters the opponent's center of gravity!"
     ]
   },
+  "mastery_special": {
+    "name": "Galactic Meteor Shower",
+    "description": "Two cosmic meteor strikes, each dealing 120 base damage plus 1,000 fixed true damage; invulnerability blocks both components. The final hit retains Galactic Astral's Shatter effect.",
+    "hits": 2,
+    "damage_per_hit": 120,
+    "total_damage": 240,
+    "true_damage_per_hit": 1000,
+    "flavour_texts": [
+      "☄️ **Galactic Meteor Shower** — two meteors descend from the collapsing galaxy!"
+    ]
+  },
   "generation": "Burst",
   "main_frame": {
     "hp": 65,

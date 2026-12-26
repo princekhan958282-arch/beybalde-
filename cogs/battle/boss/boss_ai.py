@@ -208,6 +208,7 @@ class Fighter:
     ability_blade: Optional[dict] = None
     combat_round: int = 0
     unknown_defense_break_until: int = 0
+    invulnerable_turns: int = 0
     avatar_card: dict = field(default_factory=dict)
     avatar_bonuses: object = None
     avatar_bonus_state: dict = field(default_factory=dict)
@@ -363,6 +364,7 @@ class Fighter:
                        ability_blade=copy.deepcopy(self.ability_blade),
                        combat_round=self.combat_round,
                        unknown_defense_break_until=self.unknown_defense_break_until,
+                       invulnerable_turns=self.invulnerable_turns,
                        avatar_card=copy.deepcopy(self.avatar_card),
                        avatar_bonuses=copy.deepcopy(self.avatar_bonuses),
                        avatar_bonus_state=copy.deepcopy(self.avatar_bonus_state),
@@ -709,6 +711,22 @@ def resolve(a: Fighter, b: Fighter, move_a: str, move_b: str, *, simulate=False)
 
     dmg_b = offence(a, b, move_a, move_b, "a")
     dmg_a = offence(b, a, move_b, move_a, "b")
+    # Meteor Shower is the exception to true damage's invulnerability bypass.
+    from utils.mastery_special import true_hits
+    def meteor_blocked(src, dst, move, target):
+        if move != MOVE_SPECIAL or not true_hits(src.ability_blade):
+            return False
+        return bool(dst.invulnerable_turns > 0
+                    or (dst.state and getattr(dst.state, "is_immune", lambda: False)())
+                    or (phoenix_bridge and phoenix_bridge.runtime.s.status.is_invulnerable(target))
+                    or (rule_bridge and rule_bridge.context.status.is_invulnerable(target)))
+    block_a = meteor_blocked(b, a, move_b, "a")
+    block_b = meteor_blocked(a, b, move_a, "b")
+    if block_a:
+        dmg_a = 0
+    if block_b:
+        dmg_b = 0
+
     if engine.nullifies('a', 'b', move_a, true_damage=move_a == MOVE_SPECIAL and a.special_true_damage):
         dmg_b = 0
     if engine.nullifies('b', 'a', move_b, true_damage=move_b == MOVE_SPECIAL and b.special_true_damage):
@@ -840,6 +858,19 @@ def resolve(a: Fighter, b: Fighter, move_a: str, move_b: str, *, simulate=False)
     else:
         a.hp, actual_a = damage_hp(a.hp, dmg_a)
         b.hp, actual_b = damage_hp(b.hp, dmg_b)
+    # Fixed mastery Special riders use terminal damage after ordinary mitigation.
+    for src, move, target in ((a, move_a, 'b'), (b, move_b, 'a')):
+        if move != MOVE_SPECIAL or (block_b if target == 'b' else block_a):
+            continue
+        for pulse in true_hits(src.ability_blade):
+            actual = final_damage(target, pulse)
+            if target == 'b':
+                actual_b += actual
+                dmg_b += actual
+            else:
+                actual_a += actual
+                dmg_a += actual
+            ability_logs.append(f"☄️ **Galactic Meteor Shower** — {actual} actual true damage!")
     if engine.returns_damage("a", "b", move_a):
         final_damage('a', actual_b, already_final=True)
         log["kinetic_return_a"] = actual_b
@@ -971,6 +1002,7 @@ def resolve(a: Fighter, b: Fighter, move_a: str, move_b: str, *, simulate=False)
         fighter.gimmick_controls = engine.export_controls(key)
         fighter.combat_round += 1
         fighter.defense_lock_turns = max(0, fighter.defense_lock_turns - 1)
+        fighter.invulnerable_turns = max(0, fighter.invulnerable_turns - 1)
     for src, own_move, other_move in ((a, move_a, move_b), (b, move_b, move_a)):
         if src.defense_break_streak is not None:
             src.defense_break_streak = (src.defense_break_streak + 1

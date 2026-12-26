@@ -38,7 +38,7 @@ CORRUPTED = {
 TRIALS = (
     ("Trial of Power", "Void Longinus", "nightmare", "avatar_x003", "avatar_bb_dragoon"),
     ("Trial of Endurance", "Vanish Fafnir", "nightmare", "avatar_m002", "avatar_bb_wolborg"),
-    ("Trial of Will", "Phantom X", "nightmare", "avatar_x002", "avatar_bb_omega_whisper"),
+    ("Trial of Will", "Galactic Astral", "nightmare", "avatar_x002", "avatar_bb_omega_whisper"),
 )
 
 
@@ -203,6 +203,9 @@ async def run_unknown(cog, interaction):
         await interaction.followup.send("The Trial of the Abyss begins.", ephemeral=True)
         for title, opponent_name, difficulty, avatar_id, bit_beast_id in TRIALS:
             opponent, gain = build_opponent_blade(opponent_name)
+            if title == "Trial of Will":
+                from utils.mastery_special import for_abyssal_trial
+                opponent = for_abyssal_trial(opponent)
             await channel.send(embed=discord.Embed(title=title, description=f"Face **{opponent_name}**.",
                                                     colour=0x452758))
             session = await _session(cog.bot, channel, player, blade, profile, opponent, gain,

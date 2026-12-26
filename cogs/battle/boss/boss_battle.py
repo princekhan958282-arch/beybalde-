@@ -488,6 +488,9 @@ async def _player_fighter(user_id: int) -> tuple[ai.Fighter, dict]:
             # A copy is a fixed roll; parts on top would make a farmed copy
             # stronger than the boss it came from.
             include_parts=(copy is None))
+    from utils.mastery_special import resolve as resolve_mastery_special, true_hits
+    if blade and copy is None:
+        blade = resolve_mastery_special(profile, blade)
     name  = (blade or {}).get("name") or profile.get("active_beyblade")
     stats = (blade or {}).get("stats") or {}
 
@@ -546,6 +549,10 @@ async def _player_fighter(user_id: int) -> tuple[ai.Fighter, dict]:
     from cogs.avatar.avatar_engine import avatar_engine
     f.avatar_bonuses = av
     f.special_hits = max(1, int(((blade or {}).get('special_move') or {}).get('hits', 1) or 1))
+    if true_hits(blade):
+        f.special_damage = blade["special_move"]["total_damage"] * special_mult
+        f.ability_blade = blade
+
     f.special_true_damage = bool(((blade or {}).get('special_move') or {}).get('true_damage'))
     f.special_ignores_defense = bool(((blade or {}).get('special_move') or {}).get('ignores_defense'))
     if av is not None:

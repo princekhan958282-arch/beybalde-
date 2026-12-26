@@ -664,6 +664,30 @@ class AttackManager:
                 remaining -= landed
         return count or int(actual > 0)
 
+    def _commit_special_damage(self, attacker, defender, blade, move, damage, logs):
+        """Keep the authored true component separate from ordinary mitigation."""
+        from utils.mastery_special import true_hits
+        pulses = true_hits(blade) if move == MOVE_SPECIAL else ()
+        runtime = self.session.ability.dranzer
+        parts = getattr(self, 'phoenix_hit_parts', {}).get(attacker) if move == MOVE_SPECIAL else None
+        if not pulses:
+            return runtime.commit_damage(defender, damage, logs, parts), None
+        if self.session.status.is_invulnerable(defender):
+            logs.append("🛡️ **Galactic Meteor Shower** — invulnerability blocks both meteors!")
+            return 0, 0
+        # The normal portion has already passed the ordinary defensive pipeline.
+        # Resolve both meteor strikes in order, with the native terminal true
+        # damage path; the fixed rider is never scaled or multiplied by extra hits.
+        quotient, remainder = divmod(int(damage), len(pulses))
+        actual = count = 0
+        for i, pulse in enumerate(pulses):
+            normal = runtime.commit_damage(defender, quotient + (i < remainder), logs)
+            true = runtime.terminal(defender, pulse, logs)
+            actual += normal + true
+            count += int(normal + true > 0)
+            logs.append(f"☄️ **Galactic Meteor Shower** — meteor {i + 1}: {true} actual true damage!")
+        return actual, count
+
     def apply_pair_results(
         self,
         k1: str, k2: str,
@@ -719,8 +743,7 @@ class AttackManager:
             from .type_gimmicks import hp_damage
             dmg_p1 = hp_damage(dmg_p1)
             from .combat_rules import damage_hp
-            parts = getattr(self, 'phoenix_hit_parts', {}).get(k1) if m1 == MOVE_SPECIAL else None
-            actual = self.session.ability.dranzer.commit_damage(k2, dmg_p1, logs, parts)
+            actual, meteor_hits = self._commit_special_damage(k1, k2, b1, m1, dmg_p1, logs)
             remaining = hp[k2]
             if engine and engine.returns_damage(k1, k2, m1):
                 returned.append((k1, actual))
@@ -729,7 +752,8 @@ class AttackManager:
             self.session.ability.dranzer.after_incoming(k2, logs)
             self.committed_damage[k1] = actual
             hits = getattr(self.session.ability, "pending_landed_hits", {}).get(k1, [])
-            self.committed_hits[k1] += self._landed_hit_count(actual, (amount for amount, _ in hits))
+            self.committed_hits[k1] += (meteor_hits if meteor_hits is not None else
+                self._landed_hit_count(actual, (amount for amount, _ in hits)))
             self._commit_nth_hit(k1, actual, logs)
             if self.session.ability.pending_critical_rewards.pop(k1, False) and actual > 0:
                 logs.extend(AVC.on_crit(self.session, k1))
@@ -760,8 +784,7 @@ class AttackManager:
             from .type_gimmicks import hp_damage
             dmg_p2 = hp_damage(dmg_p2)
             from .combat_rules import damage_hp
-            parts = getattr(self, 'phoenix_hit_parts', {}).get(k2) if m2 == MOVE_SPECIAL else None
-            actual = self.session.ability.dranzer.commit_damage(k1, dmg_p2, logs, parts)
+            actual, meteor_hits = self._commit_special_damage(k2, k1, b2, m2, dmg_p2, logs)
             remaining = hp[k1]
             if engine and engine.returns_damage(k2, k1, m2):
                 returned.append((k2, actual))
@@ -770,7 +793,8 @@ class AttackManager:
             self.session.ability.dranzer.after_incoming(k1, logs)
             self.committed_damage[k2] = actual
             hits = getattr(self.session.ability, "pending_landed_hits", {}).get(k2, [])
-            self.committed_hits[k2] += self._landed_hit_count(actual, (amount for amount, _ in hits))
+            self.committed_hits[k2] += (meteor_hits if meteor_hits is not None else
+                self._landed_hit_count(actual, (amount for amount, _ in hits)))
             self._commit_nth_hit(k2, actual, logs)
             if self.session.ability.pending_critical_rewards.pop(k2, False) and actual > 0:
                 logs.extend(AVC.on_crit(self.session, k2))
