@@ -2337,6 +2337,13 @@ class BattleSession:
         if not await self._send_battle_notice(embed=embed):
             await self._send_battle_notice(f"**{embed.title}**\n{embed.description or ''}")
 
+        # Deliver Unknown's warning after the result, before handing off to
+        # the next match. Later CS+ activations do not repeat the dialogue.
+        from . import corruption
+        warning = corruption.awakening_final_dialogue(self)
+        if warning is not None:
+            await self._send_battle_notice(embed=warning)
+
         # ── Quest / external system events ────────────────────────────────────
         # Silent when `payout=False`. These drive quests, mastery, achievements
         # and clan wars; firing them for a PvE round would let all four be
