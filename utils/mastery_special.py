@@ -20,6 +20,17 @@ def resolve(profile, blade):
     """Replace the equipped move on a detached owner-specific battle/preview."""
     if not unlocked(profile, blade):
         return blade
+    return _with_special(blade)
+
+
+def for_abyssal_trial(blade):
+    """Encounter-only override; player unlocks still require mastery."""
+    if not _is_astral(blade) or not blade.get("mastery_special"):
+        return blade
+    return _with_special(blade)
+
+
+def _with_special(blade):
     out = deepcopy(blade)
     out["special_move"] = deepcopy(out["mastery_special"])
     return out

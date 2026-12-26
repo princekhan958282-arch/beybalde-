@@ -36,7 +36,7 @@ def test_mastery_unlock_and_private_preview():
     assert not M.true_hits(M.resolve(profile, other))
 
 
-async def make_session(monkeypatch, tmp_path, *, npc=False):
+async def make_session(monkeypatch, tmp_path, *, npc=False, trial=False):
     store = UserStore(str(tmp_path / "meteor.db"))
     store.ensure_ready()
     monkeypatch.setattr(DB, "USER_STORE", store)
@@ -50,10 +50,11 @@ async def make_session(monkeypatch, tmp_path, *, npc=False):
         return SimpleNamespace(id=uid, display_name=str(uid), mention=f"<@{uid}>", bot=False)
     blade = DB.get_beyblade("Galactic Astral")
     opponent = NPCFighter(9017, "Trial of Will") if npc else member(56)
-    controller = story_ai.LeagueOpponent(opponent, blade, "nightmare") if npc else None
+    foe_blade = M.for_abyssal_trial(blade) if trial else blade
+    controller = story_ai.LeagueOpponent(opponent, foe_blade, "nightmare") if npc else None
     s = await BattleSession.create(
         bot=SimpleNamespace(dispatch=lambda *a: None), channel=SimpleNamespace(send=AsyncMock()),
-        p1=member(55), p2=opponent, blade1=blade, blade2=blade, npc_controller=controller,
+        p1=member(55), p2=opponent, blade1=blade, blade2=foe_blade, npc_controller=controller,
         avatars_enabled=False, payout=False)
     return s, store
 
@@ -69,16 +70,28 @@ async def test_normal_match_unlock_scope_and_exact_true_damage(monkeypatch, tmp_
         assert not M.true_hits(s.blades[e])
         s.hp[e] = s.max_hp_per_player[e] = 10000
         s.status.add_shield(e, 10000)
-        s.status.set_invulnerable(e, 5)
+        s.status.set_invulnerable(e, 1)
+        s.status.set_duration("true_damage_turns", p, 3)
         s.moves = {p: "special", e: "charge"}
         s.stamina_manager.gauge[p] = 150
         monkeypatch.setattr(BattleSession, "_battle_card_file", AsyncMock(return_value=None))
         await s._resolve_round()
-        assert s.hp[e] == 8000
+        assert s.hp[e] == 10000
+        assert s.attack_manager.committed_damage[p] == 0
+        assert s.attack_manager.committed_hits[p] == 0
         assert s.status.get_shield(e) == 10000
+        # With the last invulnerability turn expired, shields still block
+        # only the normal portion. The fixed true component lands twice.
+        s.status.true_damage_turns[p] = 0
+        s.moves = {p: "special", e: "charge"}
+        s.stamina_manager.gauge[p] = 150
+        s.stamina_manager.stamina[p] = s.stamina_manager.cap_for(p)
+        await s._resolve_round()
+        assert s.hp[e] == 8000
+        assert 9000 < s.status.get_shield(e) < 10000
         assert s.attack_manager.committed_damage[p] == 2000
         assert s.attack_manager.committed_hits[p] == 2
-        assert s.status.shatter_stacks[e] == 1
+        assert s.status.shatter_stacks[e] >= 1
         # Next non-special round does not charge any hidden rider.
         before = s.hp[e]
         s.moves = {p: "charge", e: "charge"}
@@ -142,3 +155,51 @@ async def test_private_info_and_raid_loadout(monkeypatch, tmp_path):
                 assert fighter.special_hits == 4 and not M.true_hits(blade)
     finally:
         store.close()
+
+
+@pytest.mark.asyncio
+async def test_abyssal_trial_npc_uses_meteor_and_respects_immunity(monkeypatch, tmp_path):
+    s, store = await make_session(monkeypatch, tmp_path, npc=True, trial=True)
+    p, e = "55", "9017"
+    try:
+        assert s.npc_controller.iq == 5
+        assert s.npc_controller.difficulty == "nightmare"
+        assert M.true_hits(s.blades[e]) == (1000, 1000)
+        # NPC snapshot uses its authored Special, not a human profile.
+        s.hp[p] = s.max_hp_per_player[p] = 10000
+        s.status.add_shield(p, 10000)
+        s.status.set_invulnerable(p, 1)
+        npc, player = story_ai.project(s, e, p), story_ai.project(s, p, e)
+        assert player.invulnerable_turns == 1
+        result = boss_ai.resolve(npc, player, "special", "charge", simulate=True)
+        assert result["dmg_to_b"] == 0 and player.hp == 10000
+        assert player.invulnerable_turns == 0
+        result = boss_ai.resolve(npc, player, "special", "charge", simulate=True)
+        assert result["dmg_to_b"] >= 2000
+        # Real round: the trial fighter can use the move with no mastery.
+        monkeypatch.setattr(BattleSession, "_battle_card_file", AsyncMock(return_value=None))
+        s.moves = {p: "charge", e: "special"}
+        s.stamina_manager.gauge[e] = 150
+        await s._resolve_round()
+        assert s.hp[p] == 10000
+        s.moves = {p: "charge", e: "special"}
+        s.stamina_manager.gauge[e] = 150
+        s.stamina_manager.stamina[e] = s.stamina_manager.cap_for(e)
+        await s._resolve_round()
+        assert s.hp[p] == 8000
+        assert s.attack_manager.committed_hits[e] == 2
+    finally:
+        store.close()
+
+
+def test_raid_argus_aegis_blocks_meteor_true_hits():
+    from cogs.battle.boss.argus import ArgusState
+    blade = M.for_abyssal_trial(DB.get_beyblade("Galactic Astral"))
+    attacker = boss_ai.Fighter("Galactic Astral", 10000, 10000, 176, 88, 120,
+                               ability_blade=blade, special_damage=240)
+    foe = boss_ai.Fighter("Argus", 10000, 10000, 100, 100, 100, state=ArgusState())
+    foe.state.aegis_turns = 1
+    first = boss_ai.resolve(attacker, foe, "special", "charge", simulate=True)
+    assert first["dmg_to_b"] == 0 and foe.hp == 10000
+    second = boss_ai.resolve(attacker, foe, "special", "charge", simulate=True)
+    assert second["dmg_to_b"] >= 2000

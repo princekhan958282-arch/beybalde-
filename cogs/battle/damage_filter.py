@@ -423,6 +423,12 @@ class DamageFilter:
         if not is_invuln or move == MOVE_STAMINA:
             return dmg_dealt
 
+        from utils.mastery_special import true_hits
+        if move == MOVE_SPECIAL and true_hits(mover_blade):
+            # This signature's ordinary and true hits respect invulnerability,
+            # even when an unrelated buff would otherwise grant a bypass.
+            return 0
+
         if is_true_dmg:
             # True damage pierces everything — log once per move
             if is_first_hit:

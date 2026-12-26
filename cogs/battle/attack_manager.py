@@ -672,6 +672,9 @@ class AttackManager:
         parts = getattr(self, 'phoenix_hit_parts', {}).get(attacker) if move == MOVE_SPECIAL else None
         if not pulses:
             return runtime.commit_damage(defender, damage, logs, parts), None
+        if self.session.status.is_invulnerable(defender):
+            logs.append("🛡️ **Galactic Meteor Shower** — invulnerability blocks both meteors!")
+            return 0, 0
         # The normal portion has already passed the ordinary defensive pipeline.
         # Resolve both meteor strikes in order, with the native terminal true
         # damage path; the fixed rider is never scaled or multiplied by extra hits.

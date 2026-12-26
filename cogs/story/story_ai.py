@@ -216,6 +216,7 @@ def project(session, key: str, okey: str) -> ai.Fighter:
         special_hits=max(1, int((blade.get("special_move") or {}).get("hits", 1))) if true_hits(blade) else 1,
         special_true_damage=bool(unknown_blade and blade["special_move"].get("true_damage")),
         unknown_defense_break_until=unknown_rules.defense_break_until(session, key),
+        invulnerable_turns=getattr(getattr(session, "status", None), "invulnerable_turns", {}).get(key, 0),
         bey_type=blade.get("type", ""), level=stats.get("level", 1),
         stats_pretyped=True,
         morph_rounds=gimmicks.states[key].adaptive_morph_rounds if gimmicks else 0,
