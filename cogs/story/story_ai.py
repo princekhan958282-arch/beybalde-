@@ -401,6 +401,60 @@ class LeagueOpponent:
 
 
 
+class GalacticTrialOpponent(LeagueOpponent):
+    """Trial of Will: IQ 5 reads the opponent, but plays a glass cannon.
+
+    The generic search can value damage prevention so highly that it defends
+    indefinitely. Keep its opponent model and Attack/Charge ranking, but don't
+    let that defensive evaluation override this encounter's offensive role.
+    """
+    def select_move(self, session, okey, move, values):
+        from cogs.battle import button_profile
+
+        key = self.key
+        sm = session.stamina_manager
+        blade = session.blades[key]
+        gauge = sm.gauge.get(key, 0)
+        gauge_cost = special_gate.gauge_cost(blade)
+        reserve = sm.stamina.get(key, 0)
+        legal = legal_moves(session, key)
+        stability_active = session.stability_manager.is_effects_active(key, okey)
+
+        def safe(candidate):
+            return (candidate in legal and
+                    reserve > sm.cost_for(key, candidate) and
+                    (not stability_active or stability_after(session, key, candidate) > 0))
+
+        immune = session.status.is_invulnerable(okey)
+        # Don't spend Meteor Shower on a target it cannot hit.
+        if not immune and safe(MOVE_SPECIAL):
+            return MOVE_SPECIAL
+        if gauge >= gauge_cost:
+            # Preserve a loaded Special while immune or while recovering the
+            # stamina to cast it safely. Charging a full gauge wastes a turn.
+            return MOVE_STAMINA
+        if stability_active and stability_after(session, key, MOVE_ATTACK) <= 0:
+            return MOVE_STAMINA
+
+        # A Charge that completes the gauge is worth more than another small
+        # attack. Otherwise use IQ 5's pressure-move scores and predictions.
+        can_charge = safe(MOVE_CHARGE)
+        if immune:
+            return MOVE_CHARGE if can_charge else MOVE_STAMINA
+        if can_charge and gauge + button_profile.gauge_gain(blade, MOVE_CHARGE) >= gauge_cost:
+            if reserve > sm.cost_for(key, MOVE_CHARGE) + sm.cost_for(key, MOVE_SPECIAL):
+                return MOVE_CHARGE
+            return MOVE_STAMINA
+
+        pressure = [m for m in (MOVE_ATTACK, MOVE_CHARGE) if safe(m)]
+        if not pressure:
+            return MOVE_STAMINA
+        if move in pressure:
+            return move
+        scored = [m for m in pressure if m in values]
+        return max(scored, key=values.get) if scored else pressure[0]
+
+
 class UnknownProModel(ai.OpponentModel):
     """Read what follows the opponent's last move, not just overall frequency."""
 

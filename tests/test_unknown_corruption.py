@@ -190,7 +190,10 @@ async def test_story_entry_runs_normal_sessions_and_destroys_only_losing_unknown
                 assert session.npc_controller.iq == 5
                 assert session.npc_controller.difficulty == "nightmare"
                 assert session.blades[nk]["name"] == ("Void Longinus", "Vanish Fafnir", "Galactic Astral")[idx]
+                from cogs.story.story_ai import LeagueOpponent, GalacticTrialOpponent
+                assert type(session.npc_controller) is (GalacticTrialOpponent if idx == 2 else LeagueOpponent)
                 if idx == 2:
+                    assert session.moves[nk] in (MOVE_ATTACK, "charge", "special")
                     assert session.blades[nk]["id"] == "BB169"
                     assert session.blades[nk]["special_move"]["name"] == "Galactic Meteor Shower"
                     assert [ab["name"] for ab in session.blades[nk]["abilities"]] == [
