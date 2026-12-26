@@ -1373,7 +1373,12 @@ class ProfileCog(commands.Cog, name="Profile"):
             if _corruption.is_corrupted_query(name):
                 if not _corruption.has_corruption_access(ctx.author.id):
                     return
-                cs_blade = _corruption.build_corrupted_info_blade(get_beyblade("Storm Spriggan"))
+                from utils.corruption_progress import CS_PLUS_KEY
+                awakened = (await get_user(ctx.author.id)).get(CS_PLUS_KEY) is True
+                if _corruption.is_cs_plus_query(name) and not awakened:
+                    return
+                cs_blade = _corruption.build_corrupted_info_blade(
+                    get_beyblade("Storm Spriggan"), plus=awakened)
                 return await self._send_bey_card(ctx, cs_blade)
 
             # Boss blades get a STRICT check first. The fuzzy matcher below is

@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 from cogs.battle import corruption as C
 from cogs.battle.session import BattleSession, _InChannelControlPanel
-from cogs.core.constants import MOVE_ATTACK, MOVE_CHARGE, MOVE_DEFENSE, MOVE_SPECIAL
+from cogs.core.constants import MOVE_ATTACK, MOVE_CHARGE, MOVE_DEFENSE, MOVE_SPECIAL, MOVE_STAMINA
 from utils import corruption_progress as P, database as DB
 from utils.userstore import UserStore
 
@@ -95,16 +95,17 @@ class CorruptionBattleLifecycle(unittest.IsolatedAsyncioTestCase):
                 break
             await asyncio.sleep(.01)
         self.assertEqual(s.round, 3)
-        self.assertFalse(s.finished)
-        self.assertTrue(C.is_corrupted(s, "55"))
+        self.assertFalse(s.finished, (s.round, s.hp, s.stamina_manager.stamina, s.technical_abort))
+        self.assertFalse(C.is_corrupted(s, "55"))
         self.assertEqual(s.moves, {"55": None, "56": None})
-        self.assertEqual(C.state_for(s, "55")["corruption_turns_remaining"], 19)
+        self.assertEqual(C.state_for(s, "55")["completed_cycles"], 1)
+        self.assertTrue(C.can_activate_stage1(s, "55"))
         # Late duplicate requests and timeouts of replaced views cannot
         # resolve/forfeit the next round.
         await s._resolve_round(expected_round=2)
         await old.on_timeout()
         self.assertEqual(s.round, 3)
-        self.assertFalse(s.finished)
+        self.assertFalse(s.finished, (s.round, s.hp, s.stamina_manager.stamina, s.technical_abort))
 
     async def test_failed_corruption_edit_posts_replacement_and_boost_still_works(self):
         s = self.session
@@ -119,7 +120,7 @@ class CorruptionBattleLifecycle(unittest.IsolatedAsyncioTestCase):
         self.msg.edit.side_effect = None
         await current.btn_corruption.callback(interaction(self.players[0]))
         self.assertTrue(C.is_boost_active(s, "55"))
-        self.assertEqual(C.state_for(s, "55")["boost_turns_remaining"], 10)
+        self.assertEqual(C.state_for(s, "55")["boost_turns_remaining"], 1)
 
     async def test_failed_edit_and_fallback_keep_original_controls(self):
         s = self.session
@@ -164,6 +165,101 @@ class CorruptionBattleLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any("Battle Error" in str(c) for c in self.channel.send.call_args_list))
         await s._end_battle()
         self.assertEqual((await DB.get_user(55))["wins"], 1)
+
+    async def test_live_cs_plus_awakening_and_persistent_boost(self):
+        from cogs.battle.purification import effective_stats
+        s = self.session
+        stale = await DB.get_user(55)
+        st = C.state_for(s, "55")
+        for idx in range(4):
+            panel = s._current_view
+            await panel.btn_corruption.callback(interaction(self.players[0]))
+            self.assertTrue(C.is_corrupted(s, "55"))
+            self.assertEqual(s.blades["55"]["name"], C.CORRUPTED_NAME)
+            self.assertAlmostEqual(C.stat_multiplier(s, "55"), 2.0)
+            # A stale button cannot count as another activation.
+            await panel.btn_corruption.callback(interaction(self.players[0]))
+            self.assertFalse(C.can_activate_stage1(s, "55"))
+            move = MOVE_STAMINA if idx % 2 == 0 else MOVE_CHARGE
+            s.moves = {"55": move, "56": move}
+            await s._resolve_round()
+            self.assertFalse(s.finished, (s.round, s.hp, s.stamina_manager.stamina, s.technical_abort))
+            self.assertFalse(C.is_corrupted(s, "55"))
+            self.assertTrue(C.can_activate_stage1(s, "55"))
+            self.assertEqual(st["completed_cycles"], idx + 1)
+            self.assertFalse((await DB.get_user(55)).get(P.CS_PLUS_KEY))
+            self.assertTrue(any(C.INSTABILITY_HINTS[idx] in (e.description or "")
+                                for e in self.result_embeds()))
+
+        base_stats = effective_stats(s, "55")
+        # If the database fails, no upgrade/UI side effect; retry works.
+        with patch.object(DB, "mutate_user", AsyncMock(side_effect=RuntimeError("db unavailable"))):
+            await s._current_view.btn_corruption.callback(interaction(self.players[0]))
+        self.assertFalse(st["cs_plus"])
+        self.assertTrue(C.can_activate_stage1(s, "55"))
+        self.assertFalse(s.finished, (s.round, s.hp, s.stamina_manager.stamina, s.technical_abort))
+
+        await s._current_view.btn_corruption.callback(interaction(self.players[0]))
+        self.assertTrue(st["cs_plus"])
+        self.assertEqual(s.blades["55"]["name"], C.CS_PLUS_NAME)
+        self.assertTrue((await DB.get_user(55))[P.CS_PLUS_KEY])
+        self.assertEqual(sum("CS+ UNLOCKED" in (e.title or "") for e in self.result_embeds()), 1)
+        # A stale whole-profile writer cannot erase the awakening.
+        await DB.update_user(55, stale)
+        self.assertTrue((await DB.get_user(55))[P.CS_PLUS_KEY])
+        self.assertAlmostEqual(C.stat_multiplier(s, "55"), 2.3)
+        self.assertAlmostEqual(C.move_multiplier(s, "55"), 4)
+        for stacks in (1, 2):
+            await s._current_view.btn_corruption.callback(interaction(self.players[0]))
+            self.assertEqual(st["boost_stacks"], stacks)
+            expected = 2.3 * (1 + .7 * stacks)
+            self.assertAlmostEqual(C.stat_multiplier(s, "55"), expected)
+            self.assertAlmostEqual(C.special_damage_multiplier(s, "55"), expected)
+            self.assertEqual(C.special_effect_multiplier(s, "55"), 5)
+            first = effective_stats(s, "55")
+            self.assertEqual(first, effective_stats(s, "55"))
+            for stat in ("attack", "defense", "stamina"):
+                self.assertAlmostEqual(first[stat], base_stats[stat] * expected, places=4)
+        self.assertFalse(C.can_activate_stage2(s, "55"))
+        self.assertNotIn(s._current_view.btn_corruption, s._current_view.children)
+        for _ in range(30):
+            self.assertEqual(C.on_special_executed(s, "55"), ([], []))
+            self.assertEqual(C.end_of_turn(s, "55"), ([], []))
+        self.assertTrue(C.is_corrupted(s, "55"))
+        self.assertEqual(st["boost_stacks"], 2)
+        self.assertIsNone(st["corruption_turns_remaining"])
+        self.assertIsNone(st["boost_turns_remaining"])
+        # Actual boosted Special, normal battle completion and settlement.
+        s.hp["56"] = 1
+        s.stamina_manager.gauge["55"] = 150
+        s.moves = {"55": MOVE_SPECIAL, "56": MOVE_CHARGE}
+        await s._resolve_round()
+        self.assertTrue(s.finished and s._done_event.is_set() and not s.technical_abort)
+        self.assertEqual(s.winner_id, 55)
+        self.assertTrue((await DB.get_user(55))[P.CS_PLUS_KEY])
+        self.assertEqual((await DB.get_user(55))["wins"], 1)
+
+        # Re-open the SQLite database and start another real battle.
+        self.store.close()
+        with patch.object(DB, "USER_STORE", UserStore(str(Path(self.tmp.name) / "test.db"))) as reopened:
+            reopened.ensure_ready()
+            try:
+                next_battle = await BattleSession.create(
+                    bot=SimpleNamespace(dispatch=lambda *a: None), channel=self.channel,
+                    p1=self.players[0], p2=self.players[1],
+                    blade1=DB.get_beyblade("Storm Spriggan"),
+                    blade2=DB.get_beyblade("Victory Valkyrie"), avatars_enabled=False)
+                next_state = C.state_for(next_battle, "55")
+                self.assertTrue(next_state["cs_plus"])
+                self.assertEqual(next_state["boost_stacks"], 0)
+                next_state["unlocked"] = True
+                ok, _, embed = await C.activate_stage1_live(next_battle, "55")
+                self.assertTrue(ok)
+                self.assertNotIn("UNLOCKED", embed.title)
+                self.assertEqual(next_battle.blades["55"]["name"], C.CS_PLUS_NAME)
+                self.assertIsNone(C.state_for(next_battle, "56"))
+            finally:
+                reopened.close()
 
     async def test_completion_waits_until_result_delivery(self):
         s = self.session

@@ -147,12 +147,29 @@ class StormSprigganCSTests(unittest.TestCase):
 
         # Granted user gets the Storm Spriggan CS card without mutating registry
         ctx_granted = SimpleNamespace(author=SimpleNamespace(id=self.granted_id), send=AsyncMock())
-        asyncio.run(ProfileCog.beypedia.callback(prof_cog, ctx_granted, name="storm_spriggan_cs"))
+        with patch("cogs.economy.profile.get_user", AsyncMock(return_value={})):
+            asyncio.run(ProfileCog.beypedia.callback(prof_cog, ctx_granted, name="storm_spriggan_cs"))
         prof_cog._send_bey_card.assert_awaited_once()
         sent_blade = prof_cog._send_bey_card.call_args[0][1]
         self.assertEqual(sent_blade["name"], "Storm Spriggan CS")
         self.assertEqual(sent_blade["special_move"]["name"], "Abyssal Counter Break")
         self.assertEqual(REGISTRY.find_bey("Storm Spriggan")["name"], "Storm Spriggan")
+
+        # CS+ must stay hidden until the authorized owner's actual awakening.
+        from utils.corruption_progress import CS_PLUS_KEY
+        prof_cog._send_bey_card.reset_mock()
+        with patch("cogs.economy.profile.get_user", AsyncMock(return_value={})):
+            asyncio.run(ProfileCog.beypedia.callback(prof_cog, ctx_granted, name="Storm Spriggan CS+"))
+        prof_cog._send_bey_card.assert_not_called()
+        with patch("cogs.economy.profile.get_user", AsyncMock(return_value={CS_PLUS_KEY: True})):
+            asyncio.run(ProfileCog.beypedia.callback(prof_cog, ctx_ungranted, name="Storm Spriggan CS+"))
+            prof_cog._send_bey_card.assert_not_called()
+            asyncio.run(ProfileCog.beypedia.callback(prof_cog, ctx_granted, name="Storm Spriggan CS+"))
+        plus_card = prof_cog._send_bey_card.call_args[0][1]
+        self.assertEqual(plus_card["name"], C.CS_PLUS_NAME)
+        self.assertEqual(plus_card["stats"]["attack"], round(_storm_spriggan()["stats"]["attack"] * 2.3))
+        self.assertIn("no Corruption turn cost", plus_card["special_move"]["description"])
+        self.assertIn("storm spriggan cs", IC._art_aliases(C.CS_PLUS_NAME))
 
         # Revoke works cleanly
         res_rev = asyncio.run(
@@ -259,50 +276,60 @@ class StormSprigganCSTests(unittest.TestCase):
         )
         self.assertIn("Crimson Eclipse Launch", summary)
 
-    def test_turn_timers_special_drain_and_auto_cleanup(self):
+    def test_cs_plus_preserves_special_reflection_and_scope(self):
+        from utils.corruption_progress import CS_PLUS_KEY
+        A.grant_corruption_access(self.granted_id)
+        p1, p2 = str(self.granted_id), "999002"
+        sess = _DummySession(p1, _storm_spriggan(), p2)
+        sess._prefetch = {p1: {"profile": {CS_PLUS_KEY: True}}}
+        C.init_session(sess)
+        C.state_for(sess, p1)["unlocked"] = True
+        C.activate_stage1(sess, p1)
+        C.activate_stage2(sess, p1)
+        C.activate_stage2(sess, p1)
+        self.assertFalse(C.activate_stage2(sess, p1)[0])
+        sess.ability.apply(p1, p2, sess.blades[p1], sess.blades[p2], MOVE_SPECIAL, "win", 100, 0,
+                           is_first_hit=True, is_last_hit=True)
+        _, reflected, _ = sess.ability.apply(p2, p1, sess.blades[p2], sess.blades[p1], MOVE_ATTACK, "win", 40, 0)
+        self.assertEqual(reflected, 200)
+        C.cleanup_on_ringout(sess, p1)
+        self.assertFalse(C.is_corrupted(sess, p1))
+        self.assertEqual(C.stat_multiplier(sess, p1), 1)
+        # An entitlement without the legacy grant must not create CS+.
+        A.revoke_corruption_access(self.granted_id)
+        C.init_session(sess)
+        self.assertIsNone(C.state_for(sess, p1))
+
+    def test_instability_turn_and_auto_cleanup(self):
         A.grant_corruption_access(self.granted_id)
         p1 = str(self.granted_id)
         p2 = "999002"
         sess = _DummySession(p1, _storm_spriggan(), p2)
         base_eff = effective_stats(sess, p1)
-        C.state_for(sess, p1)["unlocked"] = True
+        st = C.state_for(sess, p1)
+        st["unlocked"] = True
         C.activate_stage1(sess, p1)
         C.activate_stage2(sess, p1)
-
-        st = C.state_for(sess, p1)
-        self.assertEqual(st["corruption_turns_remaining"], 20)
-        self.assertEqual(st["boost_turns_remaining"], 10)
-
-        # 9 end_of_turn ticks -> boost at 1, corruption at 11
-        for _ in range(9):
-            C.end_of_turn(sess, p1)
-        self.assertTrue(st["corruption_boost_active"])
+        self.assertEqual(st["corruption_turns_remaining"], 1)
         self.assertEqual(st["boost_turns_remaining"], 1)
-        self.assertEqual(st["corruption_turns_remaining"], 11)
-
-        # 10th tick -> boost expires and strips Stage 2 modifiers immediately
-        logs, embeds = C.end_of_turn(sess, p1)
-        self.assertFalse(st["corruption_boost_active"])
-        self.assertEqual(st["boost_turns_remaining"], 0)
-        self.assertEqual(st["corruption_turns_remaining"], 10)
-        self.assertTrue(embeds)
-        for stat in ("attack", "defense", "stamina"):
-            self.assertAlmostEqual(effective_stats(sess, p1)[stat], base_eff[stat] * 2.0, places=4)
-
-        # Special move drains 10 turns (10 -> 0) and ends the form
-        sp_logs, sp_embeds = C.on_special_executed(sess, p1)
-        self.assertEqual(st["corruption_turns_remaining"], 0)
-        self.assertTrue(sp_logs and sp_embeds)
-        self.assertFalse(st["is_corrupted"])
-
-        self.assertFalse(st["is_corrupted"])
-        self.assertEqual(st["corruption_turns_remaining"], 0)
-        self.assertEqual(sess.blades[p1]["name"], "Storm Spriggan")
-        self.assertEqual(sess.blades[p1]["special_move"]["name"], "Counter Break")
-        self.assertEqual(effective_stats(sess, p1), base_eff)
-        self.assertEqual(REGISTRY.find_bey("Storm Spriggan")["name"], "Storm Spriggan")
-
-        # Stability == 0 auto-cleanup strips Stage 2 & Stage 1 immediately
+        # Special cannot skip the completed-round requirement.
+        self.assertEqual(C.on_special_executed(sess, p1), ([], []))
+        self.assertTrue(st["is_corrupted"])
+        for i in range(4):
+            logs, embeds = C.end_of_turn(sess, p1)
+            self.assertEqual(st["completed_cycles"], i + 1)
+            self.assertIn(C.INSTABILITY_HINTS[i], embeds[0].description)
+            self.assertFalse(st["is_corrupted"])
+            self.assertFalse(st["corruption_boost_active"])
+            self.assertEqual(sess.blades[p1]["name"], "Storm Spriggan")
+            self.assertEqual(sess.blades[p1]["special_move"]["name"], "Counter Break")
+            self.assertEqual(effective_stats(sess, p1), base_eff)
+            self.assertTrue(C.can_activate_stage1(sess, p1))
+            if i < 3:
+                self.assertTrue(C.activate_stage1(sess, p1)[0])
+                self.assertFalse(C.activate_stage1(sess, p1)[0])
+        # The irreversible upgrade must use the persistent live path.
+        self.assertFalse(C.activate_stage1(sess, p1)[0])
         sess2 = _DummySession(p1, _storm_spriggan(), p2)
         C.state_for(sess2, p1)["unlocked"] = True
         C.activate_stage1(sess2, p1)
@@ -311,7 +338,7 @@ class StormSprigganCSTests(unittest.TestCase):
         st2 = C.state_for(sess2, p1)
         self.assertFalse(st2["corruption_boost_active"])
         self.assertFalse(st2["is_corrupted"])
-        self.assertEqual(sess2.blades[p1]["name"], "Storm Spriggan")
+        self.assertEqual(st2["completed_cycles"], 0)
 
     def test_battle_ui_button_visibility_and_stealth_click(self):
         from cogs.battle.session import _InChannelControlPanel, BattleSession

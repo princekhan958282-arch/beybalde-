@@ -136,6 +136,9 @@ def _blade_art(name: str, box: int) -> "Image.Image | None":
     Lenient filename matching (case/underscore/dash insensitive). Cached."""
     global _art_index
     name_key = _norm_name(name)
+    # CS+ shares the existing corrupted artwork.
+    if name_key == "storm spriggan cs+":
+        name_key = "storm spriggan cs"
     key = f"{name_key}@{box}"
     with _cache_lock:
         if _missing_art_hit_locked(name_key):
