@@ -411,6 +411,8 @@ def _update_user_sync(user_id: int, profile: dict, touch: bool = True) -> None:
                     profile['equipped_avatar'] = None
                 if profile.get('equipped_bit_beast') not in current['avatar_inventory']:
                     profile['equipped_bit_beast'] = None
+            from .vote_rewards import preserve_vote_rewards
+            preserve_vote_rewards(profile, current)
             from .bey_components import reconcile
             reconcile(profile)
             return profile, None
