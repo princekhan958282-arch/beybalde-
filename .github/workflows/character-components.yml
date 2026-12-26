@@ -13,6 +13,7 @@ on:
       - 'cogs/battle/**'
       - 'cogs/abilities/**'
       - 'cogs/story/story_ai.py'
+      - 'cogs/vote.py'
       - 'cogs/economy/**'
       - 'cogs/ui/**'
       - 'cogs/codes/backup.py'
@@ -47,6 +48,7 @@ jobs:
         run: python -m pip install 'discord.py>=2.6' python-dotenv pillow playwright 'PyMySQL[rsa]==1.1.1'
       - name: Migration, equipment and SQLite restart
         run: |
+          python -m unittest tools.test_vote_rewards
           python -m unittest tools.test_character_components
           python -m unittest tools.test_custom_bey_v2
           python -m unittest tools.test_custom_bey_balance
