@@ -25,9 +25,12 @@ class NemesisUnlock(unittest.IsolatedAsyncioTestCase):
         if npc:
             session.npc_controller = SimpleNamespace(key=E, profile={})
         saved = {}
-        async def save(uid, profile):
+        async def mutate(uid, fn):
+            profile = copy.deepcopy(saved.get(str(uid), session._profile_for(uid)))
+            result = fn(profile)
             saved[uid] = saved[str(uid)] = copy.deepcopy(profile)
-        with patch('cogs.battle.session.update_user', side_effect=save), \
+            return result
+        with patch('cogs.battle.session.mutate_user', side_effect=mutate), \
              patch('cogs.battle.session.get_user', AsyncMock(side_effect=lambda uid: copy.deepcopy(session._profile_for(uid)))), \
              patch('cogs.battle.session.grant_xp', return_value=(1, 0, False)), \
              patch.object(session, '_release_skills', AsyncMock()):

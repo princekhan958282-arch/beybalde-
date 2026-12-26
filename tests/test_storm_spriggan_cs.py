@@ -314,7 +314,7 @@ class StormSprigganCSTests(unittest.TestCase):
         self.assertEqual(sess2.blades[p1]["name"], "Storm Spriggan")
 
     def test_battle_ui_button_visibility_and_stealth_click(self):
-        from cogs.battle.session import _InChannelControlPanel
+        from cogs.battle.session import _InChannelControlPanel, BattleSession
 
         A.grant_corruption_access(self.granted_id)
         p1 = str(self.granted_id)
@@ -322,7 +322,9 @@ class StormSprigganCSTests(unittest.TestCase):
         sess = _DummySession(p1, _storm_spriggan(), p2)
         sess.channel = MagicMock()
         sess.channel.send = AsyncMock()
-        sess.panel_msg = None
+        sess.panel_msg = SimpleNamespace(edit=AsyncMock())
+        sess._send_battle_notice = BattleSession._send_battle_notice.__get__(sess)
+        sess._status_embed = lambda: None
         sess.story_match = None
         sess.avatars_enabled = False
         sess.skills_manager = None
