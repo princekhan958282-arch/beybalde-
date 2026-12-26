@@ -1477,6 +1477,15 @@ class ProfileCog(commands.Cog, name="Profile"):
                 sent = await ctx.send(
                     embed=await build_beypedia_embed(blade, ctx.author.id),
                                       view=view)
+            # The public card always shows the ordinary Special. Only a
+            # mastered viewer receives the hidden unlock privately.
+            from utils.mastery_special import private_description
+            mastery_note = private_description(_viewer_profile, blade)
+            if mastery_note:
+                try:
+                    await ctx.author.send(mastery_note)
+                except discord.HTTPException:
+                    pass
             if view is not None:
                 view.message = sent
             return sent

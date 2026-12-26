@@ -520,6 +520,13 @@ class BattleSession:
                 blade['level'] = bey_level
             if effective.get("component_snapshot"):
                 blade["component_snapshot"] = effective["component_snapshot"]
+            # Mastery is earned progression, not a fixed tournament Bey level.
+            # Only authenticate against the actual player's profile.
+            from utils.mastery_special import resolve as resolve_mastery_special
+            mastered = resolve_mastery_special(profile, blade)
+            if mastered is not blade:
+                blade["special_move"] = mastered["special_move"]
+
             avatar_id = await _AE.get_equipped_avatar_id(int(pid)) if avatars_enabled else None
             avatar    = _AE.get_avatar(avatar_id or "") if avatar_id else None
             if avatar:

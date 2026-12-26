@@ -175,8 +175,9 @@ def project(session, key: str, okey: str) -> ai.Fighter:
     morph_factor = gimmicks.stat_multiplier(key) if gimmicks else 1
     formula_damage = (resolve_special(blade, effective_stats=stats)[1]
                       if (blade.get("special_move") or {}).get("damage_formula") else None)
-    if unknown_blade:
-        # Unknown uses an authored flat Special, not the approximate
+    from utils.mastery_special import true_hits
+    if unknown_blade or true_hits(blade):
+        # Unknown and mastered Galactic Astral use an authored flat Special, not the approximate
         # attack-derived Special assumed by the generic boss search.
         formula_damage = sum(resolve_special_hits(blade, eff_sp, stats))
     from copy import deepcopy
@@ -212,6 +213,7 @@ def project(session, key: str, okey: str) -> ai.Fighter:
         dranzer_state=phoenix_state,
         combat_round=session.round - 1,
         special_damage=formula_damage,
+        special_hits=max(1, int((blade.get("special_move") or {}).get("hits", 1))) if true_hits(blade) else 1,
         special_true_damage=bool(unknown_blade and blade["special_move"].get("true_damage")),
         unknown_defense_break_until=unknown_rules.defense_break_until(session, key),
         bey_type=blade.get("type", ""), level=stats.get("level", 1),

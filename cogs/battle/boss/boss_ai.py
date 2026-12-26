@@ -840,6 +840,20 @@ def resolve(a: Fighter, b: Fighter, move_a: str, move_b: str, *, simulate=False)
     else:
         a.hp, actual_a = damage_hp(a.hp, dmg_a)
         b.hp, actual_b = damage_hp(b.hp, dmg_b)
+    # Fixed mastery Special riders use terminal damage after ordinary mitigation.
+    from utils.mastery_special import true_hits
+    for src, move, target in ((a, move_a, 'b'), (b, move_b, 'a')):
+        if move != MOVE_SPECIAL:
+            continue
+        for pulse in true_hits(src.ability_blade):
+            actual = final_damage(target, pulse)
+            if target == 'b':
+                actual_b += actual
+                dmg_b += actual
+            else:
+                actual_a += actual
+                dmg_a += actual
+            ability_logs.append(f"☄️ **Galactic Meteor Shower** — {actual} actual true damage!")
     if engine.returns_damage("a", "b", move_a):
         final_damage('a', actual_b, already_final=True)
         log["kinetic_return_a"] = actual_b

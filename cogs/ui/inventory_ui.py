@@ -823,8 +823,9 @@ class InventoryView(discord.ui.View):
             return await self._refresh(interaction)
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            buf = await info_card.render_info_card(
-                it.get("blade") or {}, parts=self._card_parts())
+            from utils.mastery_special import resolve as resolve_mastery_special
+            blade = resolve_mastery_special(await get_user(interaction.user.id), it.get("blade") or {})
+            buf = await info_card.render_info_card(blade, parts=self._card_parts())
         except Exception:
             buf = None
         if buf is None:
