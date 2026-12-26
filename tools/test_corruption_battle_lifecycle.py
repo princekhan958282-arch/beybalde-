@@ -162,6 +162,7 @@ class CorruptionBattleLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(w[P.REVISION], rev)
         self.assertEqual((await DB.get_user(56))["losses"], 1)
         self.assertTrue(any("WINS!" in (e.title or "") for e in self.result_embeds()))
+        self.assertFalse(any(e.title == "🌑 Unknown" for e in self.result_embeds()))
         self.assertFalse(any("Battle Error" in str(c) for c in self.channel.send.call_args_list))
         await s._end_battle()
         self.assertEqual((await DB.get_user(55))["wins"], 1)
@@ -238,6 +239,12 @@ class CorruptionBattleLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(s.winner_id, 55)
         self.assertTrue((await DB.get_user(55))[P.CS_PLUS_KEY])
         self.assertEqual((await DB.get_user(55))["wins"], 1)
+        result_embeds = self.result_embeds()
+        self.assertIn("WINS!", result_embeds[-2].title)
+        self.assertEqual(result_embeds[-1].title, "🌑 Unknown")
+        self.assertIn("I will return for you.", result_embeds[-1].description)
+        await s._end_battle()
+        self.assertEqual(sum(e.title == "🌑 Unknown" for e in self.result_embeds()), 1)
 
         # Re-open the SQLite database and start another real battle.
         self.store.close()
@@ -258,6 +265,9 @@ class CorruptionBattleLifecycle(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("UNLOCKED", embed.title)
                 self.assertEqual(next_battle.blades["55"]["name"], C.CS_PLUS_NAME)
                 self.assertIsNone(C.state_for(next_battle, "56"))
+                next_battle.hp["56"] = 0
+                await next_battle._end_battle()
+                self.assertEqual(sum(e.title == "🌑 Unknown" for e in self.result_embeds()), 1)
             finally:
                 reopened.close()
 

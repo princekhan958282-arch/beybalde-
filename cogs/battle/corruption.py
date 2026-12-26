@@ -466,6 +466,7 @@ def activate_stage1(session: Any, key: str, *, newly_awakened: bool = False) -> 
     blade["special_move"] = _corrupted_special_block(st["base_snapshot"].get("special_move"), plus=plus)
 
     if newly_awakened:
+        st["cs_plus_awakened_here"] = True
         message = (
             "The darkness no longer answers to Unknown.\n"
             "You have shattered his connection and claimed its power as your own.\n\n"
@@ -482,6 +483,18 @@ def activate_stage1(session: Any, key: str, *, newly_awakened: bool = False) -> 
         "+100% stats and 4× moves. Its resonance is unstable this round."
     )
     return True, message, _anime_embed("🌑 Storm Spriggan CS — CORRUPTED AWAKENING!", message)
+
+
+def awakening_final_dialogue(session: Any) -> Optional[discord.Embed]:
+    """Unknown's final warning, only in the match that unlocked CS+."""
+    if not any(st.get("cs_plus_awakened_here") for st in states(session).values()):
+        return None
+    return _anime_embed(
+        "🌑 Unknown",
+        "You may have broken our connection, but this is not the end. "
+        "I will return for you. Until that day comes… wait for me.",
+        color=0x4A004A,
+    )
 
 
 def activate_stage2(session: Any, key: str) -> tuple[bool, str, Optional[discord.Embed]]:
