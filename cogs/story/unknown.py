@@ -240,18 +240,24 @@ async def run_unknown(cog, interaction):
                                name="Unknown CM", difficulty="grandmaster", previous=first)
         if not _clean_win(final, uid):
             return await settle_unknown_defeat(channel, uid, iid, winning_id, final, token)
-        try:
-            record, created = await mutate_user(uid, lambda p: P.begin_fusion(p, iid, winning_id))
-        except P.CorruptionRejected as exc:
-            return await channel.send(embed=discord.Embed(
-                title=f"🌑 {entry['name']} — Corruption Rejected",
-                description=f"{exc}\n\n**Unknown was defeated.** Your Bey survives, but it refuses to inherit Corruption.",
-                colour=0x452758))
+        record, created, rejection = await mutate_user(uid, lambda p: P.settle_unknown_victory(
+            p, iid, winning_id, token))
+        if rejection:
+            from .corruption_notifications import rejection_embed
+            try:
+                return await channel.send(embed=rejection_embed(rejection))
+            finally:
+                # The same durable DM can be retried by the worker, even if
+                # the public channel is gone or the bot restarts after victory.
+                try:
+                    await cog.corruption_notifications.deliver_rejection(uid, token, recipient=player)
+                except Exception:
+                    log.exception("Rejection DM saved for retry")
         if created:
             await channel.send(embed=discord.Embed(title="Corruption inherited",
                 description=f"**{entry['name']}** begins its 24-hour fusion.\n"
                             f"Corruption unlocks <t:{int(P.fusion_ready_at(record))}:R>.\n"
-                            "Use `;corruption` to track fusion privately and `;info` after fusion.",
+                            "You will receive a private DM once fusion completes. Use `;corruption` to track fusion privately and `;info` after fusion.",
                 colour=0x79001D))
     except Exception:
         log.exception("Unknown encounter failed")

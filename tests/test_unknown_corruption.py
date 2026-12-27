@@ -157,7 +157,7 @@ async def test_story_entry_runs_normal_sessions_and_destroys_only_losing_unknown
     p["inventory"] = [winning_bey, winning_bey, "Victory Valkyrie"]
     p["active_beyblade"] = winning_bey
     store.put_one("55", p)
-    player = SimpleNamespace(id=55, display_name="Tester", mention="<@55>", bot=False)
+    player = SimpleNamespace(id=55, display_name="Tester", mention="<@55>", bot=False, send=AsyncMock())
     profile = await DB.get_user(55)
     iid = profile["active_bey_instance"]
     others = {e["instance_id"] for e in profile["bey_instances"] if e["instance_id"] != iid}
@@ -295,9 +295,15 @@ async def test_story_entry_runs_normal_sessions_and_destroys_only_losing_unknown
                            P.rejection_dialogue(P.bey_id({"name": winning_bey})) in e.description
                            for e in embeds)
                 assert not any(e.title == "Corruption inherited" for e in embeds)
+                player.send.assert_awaited_once()
+                dm = player.send.await_args.kwargs["embed"]
+                assert "Corruption Rejected" in dm.title
+                assert P.rejection_dialogue(P.bey_id({"name": winning_bey})) in dm.description
+                assert not current.get(P.REJECTION_NOTICES)
             else:
                 assert state and P.fusion_ready_at(state) >= time.time()+P.FUSION_SECONDS-5
                 assert P.form(state).code == "C"
+                player.send.assert_not_awaited()
                 assert any(e.title == "Corruption inherited" and "24-hour fusion" in e.description
                            for e in embeds)
         boss.launch.assert_not_awaited()
@@ -848,3 +854,102 @@ def test_allowed_valkyrie_exceptions_can_fuse(name):
     assert created and state["bey_id"] == bid
     assert not P.ready(state, now=1000+86399)
     assert P.ready(state, now=1000+86400)
+
+
+@pytest.mark.asyncio
+async def test_fusion_dm_worker_waits_until_ready_and_survives_restart(monkeypatch, tmp_path):
+    from cogs.story.corruption_notifications import CorruptionNotifications
+    from utils import database as DB
+    from utils.userstore import UserStore
+
+    path = str(tmp_path / "fusion-notices.db")
+    store = UserStore(path)
+    store.ensure_ready()
+    monkeypatch.setattr(DB, "USER_STORE", store)
+    uid = 55
+    p = DB._default_profile(str(uid))
+    p.update(inventory=["Ace Dragon", "Ace Dragon"], active_beyblade="Ace Dragon")
+    BC.reconcile(p)
+    iid, pending_iid = [e["instance_id"] for e in p["bey_instances"]]
+    bid = P.bey_id({"name": "Ace Dragon"})
+    now = time.time()
+    P.begin_fusion(p, iid, bid, now=now-P.FUSION_SECONDS-10)
+    P.begin_fusion(p, pending_iid, bid, now=now)
+    store.put_one(str(uid), p)
+    dm = AsyncMock(side_effect=[RuntimeError("temporary Discord outage"), None, None])
+    bot = SimpleNamespace(get_user=lambda u: SimpleNamespace(send=dm), fetch_user=AsyncMock())
+    try:
+        # Failure is retried; it never changes the actual form or its deadline.
+        await CorruptionNotifications(bot).poll()
+        assert dm.await_count == 1
+        stale = await DB.get_user(uid)
+        assert not P.owned_record(stale, iid).get(P.FUSION_NOTICE_STATUS)
+        assert P.ready(P.owned_record(stale, iid))
+        store.close()
+        store = UserStore(path)
+        store.ensure_ready()
+        monkeypatch.setattr(DB, "USER_STORE", store)
+        notifier = CorruptionNotifications(bot)
+        await asyncio.gather(notifier.poll(), notifier.poll())
+        assert dm.await_count == 2
+        message = dm.await_args.kwargs["embed"]
+        assert message.title == "🌑 Corruption fusion complete"
+        assert "Ace Dragon" in message.description and "**C**" in message.description
+        current = await DB.get_user(uid)
+        assert P.owned_record(current, iid)[P.FUSION_NOTICE_STATUS] == "sent"
+        assert not P.owned_record(current, pending_iid).get(P.FUSION_NOTICE_STATUS)
+        # A stale battle save cannot resurrect a delivered notice.
+        await DB.update_user(uid, stale, touch=False)
+        await CorruptionNotifications(bot).poll()
+        assert dm.await_count == 2
+        assert P.owned_record(await DB.get_user(uid), iid)[P.FUSION_NOTICE_STATUS] == "sent"
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_rejection_dm_retry_and_closed_dms_do_not_change_rewards(monkeypatch, tmp_path):
+    import discord
+    from cogs.story.corruption_notifications import CorruptionNotifications
+    from utils import database as DB
+    from utils.userstore import UserStore
+
+    store = UserStore(str(tmp_path / "rejection-notices.db"))
+    store.ensure_ready()
+    monkeypatch.setattr(DB, "USER_STORE", store)
+    p = DB._default_profile("55")
+    p.update(inventory=["NEMESIS ÆTHERION org", "Ace Dragon"], active_beyblade="NEMESIS ÆTHERION org")
+    BC.reconcile(p)
+    iid, other = [e["instance_id"] for e in p["bey_instances"]]
+    bid = P.bey_id({"name": "NEMESIS ÆTHERION org"})
+    result = P.settle_unknown_victory(p, iid, bid, "attempt")
+    assert result[:2] == (None, False) and "god" in result[2]["dialogue"]
+    P.begin_fusion(p, other, P.bey_id({"name": "Ace Dragon"}), now=time.time()-P.FUSION_SECONDS-10)
+    store.put_one("55", p)
+    closed = discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "DMs closed")
+    dm = AsyncMock(side_effect=[RuntimeError("temporary Discord outage"), None, closed])
+    sender = SimpleNamespace(send=dm)
+    bot = SimpleNamespace(get_user=lambda u: sender, fetch_user=AsyncMock())
+    try:
+        first = CorruptionNotifications(bot)
+        await first.deliver_rejection(55, "attempt", recipient=sender)
+        stale = await DB.get_user(55)
+        assert "attempt" in stale[P.REJECTION_NOTICES]
+        assert not P.owned_record(stale, iid)
+        assert P.instance(stale, iid)
+        notifier = CorruptionNotifications(bot)
+        await notifier.poll()
+        assert dm.await_count == 3
+        assert "Corruption Rejected" in dm.await_args_list[1].kwargs["embed"].title
+        assert "You dare offer corruption to a god?" in dm.await_args_list[1].kwargs["embed"].description
+        assert dm.await_args_list[2].kwargs["embed"].title == "🌑 Corruption fusion complete"
+        current = await DB.get_user(55)
+        assert not current.get(P.REJECTION_NOTICES)
+        assert P.owned_record(current, other)[P.FUSION_NOTICE_STATUS] == "unavailable"
+        assert P.ready(P.owned_record(current, other))
+        assert not P.owned_record(current, iid) and P.instance(current, iid)
+        await DB.update_user(55, stale, touch=False)
+        await notifier.poll()
+        assert dm.await_count == 3
+    finally:
+        store.close()

@@ -15,6 +15,8 @@ on:
       - 'cogs/story/story_ai.py'
       - 'cogs/story/unknown.py'
       - 'cogs/story/corruption_panel.py'
+      - 'cogs/story/corruption_notifications.py'
+      - 'cogs/story/story_cog.py'
       - 'tests/test_unknown_corruption.py'
       - 'cogs/vote.py'
       - 'cogs/economy/**'

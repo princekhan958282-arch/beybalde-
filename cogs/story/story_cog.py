@@ -19,7 +19,7 @@ import random
 from typing import Optional
 
 import discord
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 from utils import bey_levels as BL
 from utils.database import (
@@ -30,6 +30,7 @@ from . import story_data as SD
 from . import story_permissions as SP
 from . import story_store as SS
 from .story_match import LeagueMatch
+from .corruption_notifications import CorruptionNotifications, POLL_SECONDS
 
 log = logging.getLogger("beyblade_bot.story")
 
@@ -325,6 +326,21 @@ class StoryCog(commands.Cog, name="Story Mode"):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
         self._active: set[int] = set()
+        self.corruption_notifications = CorruptionNotifications(bot)
+
+    async def cog_load(self):
+        self.corruption_notice_worker.start()
+
+    async def cog_unload(self):
+        self.corruption_notice_worker.cancel()
+
+    @tasks.loop(seconds=POLL_SECONDS)
+    async def corruption_notice_worker(self):
+        await self.corruption_notifications.poll()
+
+    @corruption_notice_worker.before_loop
+    async def before_corruption_notice_worker(self):
+        await self.bot.wait_until_ready()
 
     def release(self, user_id: int) -> None:
         self._active.discard(int(user_id))
