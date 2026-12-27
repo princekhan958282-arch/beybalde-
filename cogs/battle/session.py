@@ -1449,8 +1449,8 @@ class BattleSession:
             if awakened:
                 blade["is_awakened"] = True
                 blade["image_url"] = AWAKENED_URL
-                from .unknown_rules import healing_locked
-                heal_amt = 0 if healing_locked(self, key) else min(max_hp - self.hp[key], 100)
+                from .purification import hp_healing_locked
+                heal_amt = 0 if hp_healing_locked(self, key) else min(max_hp - self.hp[key], 100)
                 self.hp[key] += heal_amt
                 self.status.add_buff(key, "attack", 100, 99)
                 self.status.add_buff(key, "special", 80, 99)

@@ -206,9 +206,10 @@ class DranzerRuntime:
             logs.append('🔥 Phoenix Guard grants 25% DEF and 10% damage reduction for 2 rounds!')
 
     def after_incoming(self, key, logs):
+        from .purification import hp_healing_locked
         d = self.states.setdefault(key, {})
         if (self.s.hp[key] <= 0 and self.secondary(key) and self.owned(key) == 'V2'
-                and not d.get('rebirth_used') and not unknown_rules.healing_locked(self.s, key)):
+                and not d.get('rebirth_used') and not hp_healing_locked(self.s, key)):
             d['rebirth_used'], d['rebirth_until'] = True, self.s.round + 2
             self.s.hp[key] = max(1, math.floor(self.s.max_hp_per_player[key] * .20))
             protected = [b for b in self.s.status.active_buffs.get(key, [])

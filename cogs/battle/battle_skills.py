@@ -33,7 +33,7 @@ Architecture & Mechanics:
 
 from __future__ import annotations
 
-from . import unknown_rules
+from . import unknown_rules, azeroth
 
 import math
 import random
@@ -554,6 +554,8 @@ class BattleSkillManager:
                 out = []
                 for i, raw in enumerate(target_bb["skills"][:3], 1):
                     cost = raw.get("cost") or raw.get("energy_cost") or (25 if i == 1 else (50 if i == 2 else 75))
+                    if azeroth.paired(self.s, key, target_bb):
+                        cost = math.ceil(cost / 2)
                     out.append({
                         "slot": i,
                         "name": raw.get("name", f"Bit Beast Skill {i}"),
@@ -827,13 +829,18 @@ class BattleSkillManager:
                 if health > .45:
                     continue
                 score += 5
-            if effect in {"attack_flat", "attack_pct_crit", "apex_strike"}:
+            if effect == "azeroth_authority" and self.effect(key, "azeroth_authority"):
+                continue
+            if effect in {"attack_flat", "attack_pct_crit", "apex_strike", "azeroth_authority"}:
                 if not attacking:
                     continue
                 score += 3
-            if effect in {"stamina_recover", "eternal_spin", "spiritual_shift"}:
+            if effect in {"stamina_recover", "eternal_spin", "spiritual_shift", "azeroth_fallen_knight"}:
                 if stm > .75 and stable > .75 and health > .8:
-                    continue
+                    engine = getattr(self.s, "ability", None)
+                    if not (effect == "azeroth_fallen_knight" and azeroth.paired(self.s, key)
+                            and getattr(engine, "counters", {}).get((key, azeroth.CONQUEST_COUNTER), 0) < 10):
+                        continue
                 if stm <= .35 or stable <= .35:
                     score += 5
             if any(bonuses.get(k) for k in ("stability_flat", "stability_percent")):
@@ -971,7 +978,11 @@ class BattleSkillManager:
                     blade = (getattr(self.s, "blades", None) or {}).get(key) or {}
                     bb_card = (getattr(self.s, "bit_beast_cards", None) or {}).get(key) or {}
                     bname = bb_card.get("name") or blade.get("name") or "Bit Beast"
-                    logs.append(f"🐉 **{bname}: {bbsk['name']}** — {bbsk['cost']}⚡ Bit Beast Energy!")
+                    if (bbsk.get("raw") or {}).get("effect_type", "").startswith("azeroth_"):
+                        # The owner sees their actual cost privately; never announce the set discount.
+                        logs.append(f"🐉 **{bname}: {bbsk['name']}**!")
+                    else:
+                        logs.append(f"🐉 **{bname}: {bbsk['name']}** — {bbsk['cost']}⚡ Bit Beast Energy!")
                     self._apply_bit_beast_skill_effect(key, other, bbsk, logs)
 
         # Execute conditional skill effects
@@ -1126,7 +1137,30 @@ class BattleSkillManager:
         raw = skill.get("raw") or {}
         eff_type = raw.get("effect_type")
 
-        if eff_type == "glacial_crown_guard":
+        if eff_type == "azeroth_authority":
+            self.put(key, "azeroth_authority", int(raw.get("turns", 3)), pct=float(raw.get("atk_pct", .30)))
+            azeroth.grant_conquest(self.s, key, other, 1)
+            logs.append("👑 **Emperor's Authority** — ATK increased for 3 turns!")
+        elif eff_type == "azeroth_execution":
+            # Invulnerability protects against this damaging skill and its rider.
+            if self.s.status.is_invulnerable(other):
+                logs.append("🛡️ **Imperial Execution** — blocked by invulnerability!")
+            elif self.s.hp.get(other, 0) > 0:
+                self.put(other, "azeroth_heal_lock", int(raw.get("heal_lock_turns", 2)))
+                self.rider(key, other, int(raw.get("damage", 700)), "Imperial Execution", logs,
+                           def_ignore=float(raw.get("def_ignore", .50)))
+                logs.append("⚔️ **Imperial Execution** — enemy HP recovery blocked for 2 turns!")
+        elif eff_type == "azeroth_fallen_knight":
+            stamina = getattr(self.s, "stamina_manager", None)
+            stability = getattr(self.s, "stability_manager", None)
+            if stamina and stamina.stamina.get(key, 0) > 0:
+                before = stamina.stamina[key]
+                self.stamina(key, int(raw.get("stamina", 10)))
+                logs.append(f"👑 **Fallen Knight** — restored {stamina.stamina[key] - before:g} battle stamina!")
+            if stability and stability.stability.get(key, 0) > 0:
+                logs.extend(stability._apply(key, int(raw.get("stability", 60))))
+            azeroth.grant_conquest(self.s, key, other, 6)
+        elif eff_type == "glacial_crown_guard":
             self.put(key, "shield", max(1, int(raw.get("turns", 2))), hp=int(raw.get("shield", 300)))
             self.put(key, "glacial_crown_counter", max(1, int(raw.get("turns", 2))),
                      damage=int(raw.get("counter_damage", 200)))
@@ -1315,6 +1349,9 @@ class BattleSkillManager:
             mult += gdef.get('pct', 0)
         if stat == 'attack' and chill:
             mult += chill.get('pct', 0)
+        authority = self.effect(key, "azeroth_authority")
+        if stat == "attack" and authority:
+            mult += authority["pct"]
         return max(0.0, mult)
 
     def pierce(self, key: str) -> float:
@@ -1531,12 +1568,13 @@ class BattleSkillManager:
         from .purification import effective_stats
         return effective_stats(self.s, key)['attack']
 
-    def rider(self, key: str, other: str, raw: float, label: str, logs: list[str], critical: bool = False) -> None:
+    def rider(self, key: str, other: str, raw: float, label: str, logs: list[str], critical: bool = False, *, def_ignore: float = 0.0) -> None:
         """Normal DEF/type/status mitigation, with no offensive proc dispatch."""
         from .purification import effective_stats
         from .combat_rules import damage_hp
         from . import avatar_combat
         defense = effective_stats(self.s, other)['defense']
+        defense *= 1 - unknown_rules.resist_fraction(self.s, other, max(0.0, min(1.0, def_ignore)))
         damage = raw * 100 / max(1, defense)
         if hasattr(self.s, "attack_manager"):
             damage, _ = self.s.attack_manager._apply_passive_reduction(other, self.s.blades[other], damage, [])

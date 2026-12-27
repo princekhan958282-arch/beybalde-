@@ -135,9 +135,15 @@ def reduce_debuff(session, key, amount):
     return math.copysign(math.ceil(abs(amount) / 2), amount)
 
 
-def heal_amount(session, key, amount):
+def hp_healing_locked(session, key):
     from .unknown_rules import healing_locked
-    if healing_locked(session, key):
+    skills = getattr(session, "skills_manager", None) or getattr(session, "original_generation", None)
+    return healing_locked(session, key) or bool(
+        skills and hasattr(skills, "effect") and skills.effect(key, "azeroth_heal_lock"))
+
+
+def heal_amount(session, key, amount):
+    if hp_healing_locked(session, key):
         return 0
     burst = getattr(getattr(session, 'ability', None), 'burst', None)
     if burst is not None:

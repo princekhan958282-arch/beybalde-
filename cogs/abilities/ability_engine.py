@@ -1602,6 +1602,9 @@ class AbilityEngine:
                     base = (self.session.blades.get(key) or {}).get("stats") or {}
                     self.counters[(key, cname)] = cur + 1
                     parts = []
+                    if op.get("crit_per_stack"):
+                        self.crit_chance_bonus[key] = max(self.crit_chance_bonus.get(key, 0.0),
+                                                         (cur + 1) * float(op["crit_per_stack"]))
                     # One shared stack can grant several stats. All grants use
                     # the same source so spending it removes the whole bonus.
                     for stat in dict.fromkeys(stats):
@@ -2815,8 +2818,8 @@ class AbilityEngine:
                        okey: str = "", move: str = "",
                        matchup: str = "") -> list[str]:
         logs: list[str] = []
-        from cogs.battle.unknown_rules import healing_locked
-        if incoming <= 0 or healing_locked(self.session, key):
+        from cogs.battle.purification import hp_healing_locked
+        if incoming <= 0 or hp_healing_locked(self.session, key):
             return logs
         # Revival is armed by the 'revive'/'revive_pct' ops; fires when HP
         # would hit 0. Flat and percentage grants stack into one HP total.
