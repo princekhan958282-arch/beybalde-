@@ -170,6 +170,7 @@ class AbilityEngine:
         self.pending_critical_rewards: dict[str, bool] = {}
         self.pending_lifesteal_hits: dict[str, list] = {}
         self.pending_landed_hits: dict[str, list] = {}
+        self.partial_true_attack: dict[str, int] = {}
         self.staged_landed_ops: dict[str, list] = {}
         self.pending_hit_once: set[tuple] = set()
         self.projected_hit_counters: dict[str, dict] = {}
@@ -302,6 +303,7 @@ class AbilityEngine:
             ("pending_critical_rewards", dict),
             ("pending_lifesteal_hits", dict),
             ("pending_landed_hits", dict),
+            ("partial_true_attack", dict),
             ("staged_landed_ops", dict),
             ("pending_hit_once", set),
             ("projected_hit_counters", dict),
@@ -1594,7 +1596,8 @@ class AbilityEngine:
                         pass
             elif kind == "stacking_buff":
                 cname = op.get("name", f"{ab_name}_stacks")
-                mx    = int(op.get("max", 99))
+                from cogs.battle.azeroth import conquest_limit
+                mx    = conquest_limit(self.session, key, cname, int(op.get("max", 99)))
                 cur   = self.counters.get((key, cname), 0)
                 if cur < mx:
                     stats = op.get("stats") or [op.get("stat", "attack")]
@@ -2306,7 +2309,9 @@ class AbilityEngine:
             # in authored order, without awarding them for a dodged hit.
             if kind == 'stacking_buff':
                 token = (key, op.get('name', f'{name}_stacks'))
-                self.counters[token] = min(int(op.get('max', 99)), self.counters.get(token, 0) + 1)
+                from cogs.battle.azeroth import conquest_limit
+                limit = conquest_limit(self.session, key, token[1], int(op.get('max', 99)))
+                self.counters[token] = min(limit, self.counters.get(token, 0) + 1)
             elif kind in ('gain_counter', 'add_counter', 'stack_gain', 'reset_counter'):
                 self._run_ops(dict(rule, do=[op]), name, key, other, move, 0, 0, [], matchup)
             elif kind == 'counter_burst' and op.get('reset', True):
@@ -2412,7 +2417,9 @@ class AbilityEngine:
         logs: list[str] = []
         from cogs.battle import requiem
         hit_move = requiem.damage_move(self.session, mover_key, move)
+        partial_true = 0
         if is_first_hit:
+            self.partial_true_attack.pop(mover_key, None)
             self.pending_critical_rewards.pop(mover_key, None)
             self.pending_lifesteal_hits[mover_key] = []
             self.pending_landed_hits[mover_key] = []
@@ -2674,15 +2681,29 @@ class AbilityEngine:
             if dmg_dealt > before_unknown and self.last_hit_was_crit and unknown_rules.is_unknown(self.session, other_key):
                 logs.append(f"🌑 **Unknown weakness** — critical damage +{70 if exclusive_crit else 50}%!")
             true = self.st.get_duration("true_damage_turns", mover_key) > 0
+            from cogs.battle import veyrath
+            fraction = veyrath.true_fraction(self.session, mover_key, move) if not true else 0.0
+            contact_checked = bool(fraction and dmg_dealt > 0)
+            if contact_checked:
+                # Preserve exactly half the offensive hit. A single dodge or
+                # invulnerable contact blocks both halves; only the ordinary
+                # half passes through shields and defensive reduction.
+                dmg_dealt, contact_logs = self.damage_filter.contact_gate(
+                    mover_key, other_key, mover_blade, other_blade,
+                    hit_move, dmg_dealt, is_first_hit)
+                logs.extend(contact_logs)
+                evaded = dmg_dealt == 0 and any("EVADED" in line for line in contact_logs)
+                partial_true = math.floor(max(0, dmg_dealt) * max(0.0, min(1.0, fraction)))
+                dmg_dealt -= partial_true
             # A nullified normal hit must not consume shields or invoke reflects.
             if engine.nullifies(mover_key, other_key, hit_move, true_damage=true):
                 dmg_dealt = 0
                 dmg_taken = 0
             dmg_dealt, defensive_logs = self.damage_filter.defensive(
                 mover_key, other_key, mover_blade, other_blade,
-                move, dmg_dealt, is_first_hit)
+                move, dmg_dealt, is_first_hit, **({"contact_checked": True} if contact_checked else {}))
             logs.extend(defensive_logs)
-            evaded = dmg_dealt == 0 and any("EVADED" in l for l in defensive_logs)
+            evaded = evaded or (dmg_dealt == 0 and any("EVADED" in l for l in defensive_logs))
 
         # Defender reactive triggers (blocked only by evasion, not mover silence)
         if not evaded and dmg_dealt > 0:
@@ -2729,6 +2750,11 @@ class AbilityEngine:
 
         from cogs.battle import requiem
         dmg_dealt = requiem.absorb(self.session, other_key, hit_move, dmg_dealt, logs)
+        if partial_true:
+            if dmg_dealt <= 0:
+                self.damage_filter._break_charge_stacks(other_key, other_blade, logs)
+            self.partial_true_attack[mover_key] = self.partial_true_attack.get(mover_key, 0) + partial_true
+            dmg_dealt += partial_true
 
         # A rolled critical is not a landed hit. Reward only after final
         # avatar dodge/resistance and HP commit in AttackManager.

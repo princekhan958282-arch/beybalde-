@@ -33,7 +33,7 @@ Architecture & Mechanics:
 
 from __future__ import annotations
 
-from . import unknown_rules, azeroth
+from . import unknown_rules, azeroth, veyrath
 
 import math
 import random
@@ -519,6 +519,8 @@ class BattleSkillManager:
                     cost = authored_cost
                 else:
                     cost = default_cost
+                if veyrath.paired(self.s, key, card):
+                    cost = math.ceil(cost / 2)
 
                 out.append({
                     "slot": i,
@@ -666,6 +668,9 @@ class BattleSkillManager:
         skills = self.get_blader_skills(key)
         if not (1 <= slot <= len(skills)):
             return False, "Invalid skill slot."
+        card = (getattr(self.s, "avatar_cards", None) or {}).get(key) or {}
+        if veyrath.is_blader(card) and slot == 2 and not veyrath.paired(self.s, key, card):
+            return False, "This sealed skill requires Azeroth Veyrath."
         block_reason = self._blader_slot_block_reason(key, slot, skill_name=skills[slot - 1].get("name"))
         if block_reason:
             return False, block_reason
@@ -816,6 +821,16 @@ class BattleSkillManager:
             bonuses = raw.get("bonuses") or {}
             effect = raw.get("effect_type")
             score = float(slot)
+            if effect == "veyrath_knight_dominion":
+                count = getattr(getattr(self.s, "ability", None), "counters", {}).get((key, azeroth.CONQUEST_COUNTER), 0)
+                if count >= 30:
+                    continue
+                score += 4
+            elif effect == "veyrath_raven_omen":
+                if not self.effect(key, "veyrath_raven_omen"):
+                    score += 4
+            elif effect == "veyrath_fallen_emperor":
+                score += 4
             # Match signature Specials (e.g. Dyrroth/Tyson) to the actual
             # committed move rather than consuming 75 energy on Stamina.
             special_bonus = bonuses.get("special_move_percent") or bonuses.get("ult_adds_attack_stat")
@@ -958,8 +973,12 @@ class BattleSkillManager:
                     st.cooldowns[slot] = self.round + COOLDOWNS[slot - 1]
                     st.ultimate_used |= slot == 3
                     st.last_skill = slot
-                    logs.append(f"⚡ **{card.get('name', 'Blader')}: {name}** — {cost} energy!")
-                    self._apply_blader_slot_window(key, card, slot, name, logs)
+                    from cogs.avatar.avatar_utils import skills_hidden
+                    if skills_hidden(card):
+                        logs.append(f"⚡ **{card.get('name', 'Blader')}** activated a sealed skill!")
+                    else:
+                        logs.append(f"⚡ **{card.get('name', 'Blader')}: {name}** — {cost} energy!")
+                    self._apply_blader_slot_window(key, card, slot, "Sealed Skill" if skills_hidden(card) else name, logs)
                     self.activate(key, card.get('character'), slot, logs)
                     from cogs.avatar import avatar_config as C
                     levels = card.get('_skill_levels', [])
@@ -1091,7 +1110,9 @@ class BattleSkillManager:
                     self.put(key, 'guard_def', 1, defense=bval)
 
         eff_type = raw.get("effect_type")
-        if eff_type == "cold_calculation":
+        if eff_type in {"veyrath_raven_omen", "veyrath_knight_dominion", "veyrath_fallen_emperor"}:
+            veyrath.activate(self, key, other, raw)
+        elif eff_type == "cold_calculation":
             self._signature_damage(key, other, int(raw.get("damage", 250)), "Cold Calculation", logs)
             self.put(key, "guard_def_pct", max(1, int(raw.get("def_buff_turns", 2))), pct=float(raw.get("def_buff_pct", 0.12)))
             self._sap_energy(other, int(raw.get("energy_sap", 10)))

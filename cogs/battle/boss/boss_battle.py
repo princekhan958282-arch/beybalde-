@@ -1038,7 +1038,7 @@ class BossView(discord.ui.View):
             btn.callback = self._make_cb(move)
             self.add_item(btn)
 
-        if f.foe.avatar_card.get("active_battle_skills"):
+        if f.foe.avatar_card.get("active_battle_skills") and not f.foe.avatar_card.get("normal_battle_only"):
             btn=discord.ui.Button(label="Avatar Skill",emoji="✨",style=discord.ButtonStyle.primary,row=1,disabled=f.finished)
             btn.callback=self._avatar_skill
             self.add_item(btn)
@@ -1085,6 +1085,9 @@ class BossView(discord.ui.View):
         from ..original_generation import COSTS
         owner=f.active.id
         fighter=f.foe
+        if fighter.avatar_card.get("normal_battle_only"):
+            return await interaction.response.send_message(
+                "This card's sealed skills are available in normal PvP and Story battles.", ephemeral=True)
         round_no=fighter.combat_round+1
         bridge=project(f.boss,fighter,TypeGimmickEngine({'a':f.boss.bey_type,'b':fighter.bey_type}),{'a':None,'b':None})
         og=bridge.og

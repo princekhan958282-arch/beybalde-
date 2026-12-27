@@ -19,6 +19,7 @@ on:
       - 'cogs/story/story_cog.py'
       - 'tests/test_unknown_corruption.py'
       - 'tests/test_azeroth_bit_beast.py'
+      - 'tests/test_veyrath_blader.py'
       - 'cogs/vote.py'
       - 'cogs/economy/**'
       - 'cogs/ui/**'
@@ -67,7 +68,7 @@ jobs:
           python tools/test_component_battles.py
           python tools/sim_inventory_ui.py
       - name: Unknown encounter and physical Corruption progression
-        run: python -m pytest -q tests/test_unknown_corruption.py tests/test_azeroth_bit_beast.py
+        run: python -m pytest -q tests/test_unknown_corruption.py tests/test_azeroth_bit_beast.py tests/test_veyrath_blader.py
       - name: Startup registration without a Discord login
         env:
           BEYCORD_AUTO_INSTALL: '0'

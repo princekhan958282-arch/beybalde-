@@ -1078,6 +1078,11 @@ class BattleSession:
         av = (getattr(self, "avatar_cards", None) or {}).get(key) or {}
         return skills_hidden(bb or (av if is_bit_beast(av) else {}))
 
+    def _blader_skills_hidden(self, key: str) -> bool:
+        from cogs.avatar.avatar_utils import skills_hidden, is_bit_beast
+        av = (getattr(self, "avatar_cards", None) or {}).get(key) or {}
+        return skills_hidden(av) and not is_bit_beast(av)
+
     def _active_skill_names(self, key: str) -> list[str]:
         sm = getattr(self, "skills_manager", None) or getattr(self, "original_generation", None)
         if not sm:
@@ -1087,12 +1092,12 @@ class BattleSession:
         if st.blader_active_skill or st.blader_pending:
             sk = st.blader_active_skill or (sm.get_blader_skills(key)[st.blader_pending - 1] if st.blader_pending else None)
             if sk:
-                active.append(sk["name"])
+                active.append("Sealed Skill" if self._blader_skills_hidden(key) else sk["name"])
         elif hasattr(sm, "effect"):
             win = sm.effect(key, "blader_skill_window")
             if win and win.get("skill_name"):
                 left = max(1, int(win["until"]) - int(getattr(self, "round", 1)) + 1)
-                active.append(f"{win['skill_name']} ({left}r)")
+                active.append("Sealed Skill" if self._blader_skills_hidden(key) else f"{win['skill_name']} ({left}r)")
         if st.bit_beast_active_skill or st.bit_beast_pending:
             sk = st.bit_beast_active_skill or (sm.get_bit_beast_skills(key)[st.bit_beast_pending - 1] if st.bit_beast_pending else None)
             if sk:
@@ -1108,7 +1113,8 @@ class BattleSession:
             active = self._active_skill_names(key)
             act_str = f" · Active: {', '.join(active)}" if active else ""
             bb_label = "Sealed" if self._bit_beast_skills_hidden(key) else f"{bbe}/100⚡"
-            return f"Blader {be}/100⚡ · Bit Beast {bb_label}{act_str}"
+            blader_label = "Sealed" if self._blader_skills_hidden(key) else f"{be}/100⚡"
+            return f"Blader {blader_label} · Bit Beast {bb_label}{act_str}"
         return ""
 
     @property
@@ -1263,7 +1269,7 @@ class BattleSession:
                 bb_blocks = min(5, round(5 * bbe / 100))
                 bb_bar = "▰" * bb_blocks + "▱" * (5 - bb_blocks)
                 skill_block = (
-                    f"👤 Blader: **{be}**/100⚡\n"
+                    ("👤 Blader: **Sealed**\n" if self._blader_skills_hidden(key) else f"👤 Blader: **{be}**/100⚡\n")
                     + ("🐉 Bit Beast: **Sealed**\n" if self._bit_beast_skills_hidden(key)
                        else f"🐉 Bit Beast: `[{bb_bar}]` **{bbe}**/100⚡\n")
                 )

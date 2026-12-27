@@ -48,6 +48,7 @@ class TypeGimmickEngine:
         # Extension points, keyed (player, gimmick). Force/disable can override
         # natural type/action eligibility explicitly; suppression always wins.
         self.chance_bonus = {}
+        self.critical_strike_grants = {}
         self.suppressed = set()
         self.forced = set()
         self.morph_bonus = {}
@@ -157,10 +158,12 @@ class TypeGimmickEngine:
                     if name == 'adaptive_morph':
                         state.adaptive_morph_rounds = 0
                     continue
-                if not (valid or forced):
+                granted = (self.critical_strike_grants.get(key, 0.0)
+                           if name == "critical_strike" and action == "attack" else 0.0)
+                if not (valid or forced or granted):
                     continue
                 red = float(crit_reds.get(key, 0.0) or 0.0) if name == 'critical_strike' else 0.0
-                chance = min(1.0, max(0.0, .05 + self.chance_bonus.get((key, name), 0)
+                chance = min(1.0, max(0.0, (.05 if valid or forced else 0.0) + granted + self.chance_bonus.get((key, name), 0)
                                       + sum(self._values(key, name, 'gimmick_chance')) - red))
                 if not forced and self.rng() >= chance:
                     continue
