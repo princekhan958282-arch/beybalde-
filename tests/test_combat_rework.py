@@ -291,7 +291,12 @@ class RealRounds(unittest.IsolatedAsyncioTestCase):
             pierce_results.append(before - s_pierce.hp[E])
             pierce_logs.append(" ".join(str(m["embed"].to_dict() if isinstance(m, dict) and m.get("embed") else m)
                                         for m in s_pierce.channel.sent))
-        self.assertGreater(pierce_results[0], pierce_results[1])
+        self.assertGreater(
+            pierce_results[0], pierce_results[1],
+            f"pierce results={pierce_results}; logs={pierce_logs}; "
+            f"type={s_pierced.type_gimmicks.types.get(E)}; "
+            f"special={s_pierced.blades[P].get(\"special_move\")}",
+        )
         self.assertIn("40%", pierce_logs[0])
 
         # At 10 Conquest stacks, Critical Strike and Critical Hit each get
