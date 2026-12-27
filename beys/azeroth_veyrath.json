@@ -17,9 +17,9 @@
   "ability": {
     "name": "Imperial Conquest",
     "trigger": "on_attack_win",
-    "description": "Every successful win grants 1 Conquest Stack (max 10). Each stack: +4% ATK, +2% Crit Rate.",
+    "description": "Every successful win grants 1 Conquest Stack (max 10). Each stack: +4% ATK, +6% Critical Strike chance, and +6% Critical Hit chance.",
     "stack_atk_pct": 0.04,
-    "stack_crit_rate": 0.02,
+    "stack_crit_rate": 0.06,
     "max_stacks": 10,
     "chain": [
       {
@@ -47,9 +47,9 @@
     {
       "name": "Imperial Conquest",
       "trigger": "on_attack_win",
-      "description": "Every successful win grants 1 Conquest Stack (max 10). Each stack: +4% ATK, +2% Crit Rate.",
+      "description": "Every successful win grants 1 Conquest Stack (max 10). Each stack: +4% ATK, +6% Critical Strike chance, and +6% Critical Hit chance.",
       "stack_atk_pct": 0.04,
-      "stack_crit_rate": 0.02,
+      "stack_crit_rate": 0.06,
       "max_stacks": 10,
       "chain": [
         {
