@@ -2674,11 +2674,11 @@ class AbilityEngine:
                     logs.append(f"💥 **Avatar** — critical strike! Damage ×{eff_mult:g}!")
                 if forced:
                     self.guaranteed_crit_turns[mover_key] = max(0, forced - 1)
+            from cogs.battle import azeroth
             elif move in (MOVE_ATTACK, MOVE_SPECIAL) and crit_hit and (
                 not natural or (
                     move == MOVE_ATTACK
-                    and __import__("cogs.battle.azeroth", fromlist=["is_veyrath_bey"])
-                    .is_veyrath_bey(self.session, mover_key)
+                    and azeroth.is_veyrath_bey(self.session, mover_key)
                 )
             ):
                 eff_mult = self.mitigate_crit_multiplier(other_key, crit_dmg_mult)
