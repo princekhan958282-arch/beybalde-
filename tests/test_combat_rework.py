@@ -298,6 +298,7 @@ class RealRounds(unittest.IsolatedAsyncioTestCase):
             f"special={s_pierced.blades[P].get('special_move')}",
         )
         self.assertIn("40%", pierce_logs[0])
+        self.assertIn("36%", pierce_logs[0])
 
         # At 10 Conquest stacks, Critical Strike and Critical Hit each get
         # their 65% chance. A Critical Strike must not cancel the separate Hit roll.
