@@ -2645,6 +2645,7 @@ class AbilityEngine:
                     self.session, mover_key, False,
                     chance_reduction=self.incoming_crit_chance_reduction(other_key),
                 )
+            from cogs.battle import azeroth
             if negate_crit and (
                 forced_special
                 or (move == MOVE_ATTACK and (forced or forced_hit or crit_hit))
@@ -2674,7 +2675,6 @@ class AbilityEngine:
                     logs.append(f"💥 **Avatar** — critical strike! Damage ×{eff_mult:g}!")
                 if forced:
                     self.guaranteed_crit_turns[mover_key] = max(0, forced - 1)
-            from cogs.battle import azeroth
             elif move in (MOVE_ATTACK, MOVE_SPECIAL) and crit_hit and (
                 not natural or (
                     move == MOVE_ATTACK
