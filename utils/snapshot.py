@@ -79,7 +79,7 @@ KEEP_DAILY = 14
 SECTIONS: dict[str, tuple[str, ...]] = {
     "beys": ("inventory", "bey_progress", "active_beyblade", "boss_copies",
              "active_copy", "equipped_parts", "parts", "mastery", "equipped_deck",
-             "bey_instances", "active_bey_instance", "component_equipment_version", "part_instances", "marketplace_listings"),
+             "bey_instances", "active_bey_instance", "component_equipment_version", "part_instances", "marketplace_listings", "favorite_bey_ids"),
     "avatars": ("equipped_avatar", "avatar_inventory", "avatar_copies", "avatar", "avatar_skill", "avatar_energy", "avatar_energy_ts"),        # plus the avatars side file
     "community": ("community_xp", "com_level", "com_day", "com_last_msg",
                   "com_recent_hashes"),
@@ -332,7 +332,7 @@ async def restore(snap: dict, sections: Iterable[str] = (ALL,)) -> dict:
                 # Old backups predate physical ownership. Retaining today's
                 # ledger/marker would mix two inventories and duplicate grants.
                 for key in ("bey_instances", "active_bey_instance", "component_equipment_version",
-                            "part_instances", "marketplace_listings"):
+                            "part_instances", "marketplace_listings", "favorite_bey_ids"):
                     if key not in saved:
                         profile.pop(key, None)
             if 'avatars' in wanted and 'avatar_inventory' not in saved:

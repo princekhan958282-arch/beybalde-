@@ -411,6 +411,13 @@ def _update_user_sync(user_id: int, profile: dict, touch: bool = True) -> None:
                     profile['equipped_avatar'] = None
                 if profile.get('equipped_bit_beast') not in current['avatar_inventory']:
                     profile['equipped_bit_beast'] = None
+            # Favorites are independently owned by the exact-copy star action.
+            # A legacy save from a previously fetched profile cannot undo it.
+            from .bey_favorites import KEY as FAVORITES_KEY
+            if current and FAVORITES_KEY in current:
+                profile[FAVORITES_KEY] = copy.deepcopy(current[FAVORITES_KEY])
+            else:
+                profile.pop(FAVORITES_KEY, None)
             from .vote_rewards import preserve_vote_rewards
             preserve_vote_rewards(profile, current)
             from .bey_components import reconcile
@@ -667,11 +674,15 @@ async def get_stat_multiplier(user_id: int, blade_name: Optional[str] = None) ->
 
 
 def add_beyblade_to_inventory(user_id: int, beyblade_name: str) -> bool:
+    return add_beyblade_instance_to_inventory(user_id, beyblade_name) is not None
+
+
+def add_beyblade_instance_to_inventory(user_id: int, beyblade_name: str) -> str | None:
     """
     Append a Beyblade to a user's inventory.
     If the user has no active Beyblade, automatically equip this one.
     Always adds the Beyblade, even if the user already owns a copy (duplicates allowed).
-    Returns True on success, False when the inventory is at capacity — callers
+    Returns the new physical instance ID on success, None at capacity — callers
     must report that refusal rather than assume the bey landed.
     """
     from utils.inventory import can_add
@@ -684,14 +695,14 @@ def add_beyblade_to_inventory(user_id: int, beyblade_name: str) -> bool:
         # through here, and the other six check `inventory.require_room`
         # themselves BEFORE they take anyone's money.
         if not can_add(profile):
-            return False
+            return None
         profile.setdefault("inventory", []).append(beyblade_name)
         if profile.get("active_beyblade") is None:
             profile["active_beyblade"] = beyblade_name
         from .bey_components import reconcile
         reconcile(profile)
         USER_STORE.put_one(uid, profile)
-    return True
+        return profile["bey_instances"][-1]["instance_id"]
 
 
 def set_active_beyblade(user_id: int, beyblade_name: str) -> bool:

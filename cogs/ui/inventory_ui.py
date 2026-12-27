@@ -8,7 +8,7 @@ Unified Inventory System — mobile-first UI.
 Design rules (phone-screen optimised):
   • 6 items per page, 2 short lines each — fits one screen, no scrolling
   • Row 0: category dropdown — Beys, Bladers, Bit Beasts, Parts, Copies
-  • Row 1: Previous | Page x/y (tap to jump) | Next
+  • Row 1: Previous | Page x/y (tap to jump) | Next | Favorites (on Bey tabs)
   • Row 2: equipment dropdown → exact copy or detail → action dropdown
   • Optional rarity filter below equipment; all navigation edits the SAME message
   • Inventory snapshot cached on the view; refreshed only after an equip action
@@ -47,14 +47,14 @@ VIEW_TIMEOUT   = 180
 # Per-tab page size. Beys get the big page — their line is two short ones and
 # a page of 12 is ~900 characters against Discord's 4,096-character embed
 # description limit, so there is headroom even at the longest blade names.
-PAGE_SIZE = {"bey": 12, "all": 12, "copy": 8, "blader": 6, "bit_beast": 6, "avatar": 6}
+PAGE_SIZE = {"favorite": 12, "bey": 12, "all": 12, "copy": 8, "blader": 6, "bit_beast": 6, "avatar": 6}
 
 # Discord's hard limit on an item or rarity select. The numeric page modal
 # reaches every page without consuming another select row.
 MAX_SELECT_OPTIONS = 25
 
 # Filterable tabs are the ones whose items carry a rarity. Parts do not.
-RARITY_TABS = ("bey", "copy", "blader", "bit_beast", "avatar", "all")
+RARITY_TABS = ("favorite", "bey", "copy", "blader", "bit_beast", "avatar", "all")
 
 # The "no filter" option's value. It CANNOT be the empty string: Discord
 # requires a select option's value to be 1–100 characters and rejects the whole
@@ -68,7 +68,8 @@ ALL_RARITIES = "__all__"
 
 TYPE_EMOJI = {"attack": "⚔️", "defense": "🛡️", "stamina": "🌀", "balance": "⚖️"}
 CATEGORIES = [("bey", "🌀 Beys"), ("blader", "👤 Bladers"),
-              ("bit_beast", "🐉 Bit Beasts"), ("part", "⚙️ Parts"), ("copy", "🧬 Copies")]
+              ("bit_beast", "🐉 Bit Beasts"), ("part", "⚙️ Parts"), ("copy", "🧬 Copies"),
+              ("favorite", "⭐ Favorites")]
 
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _AVATAR_PATH = os.path.join(_PROJECT_ROOT, "cogs", "avatar", "avatar_data.json")
@@ -117,6 +118,7 @@ class InventoryView(discord.ui.View):
         self.copy_group: str | None = None
         self.copy_page = 0
         self._bey_groups: dict[str, dict] = {}
+        self._favorite_groups: dict[str, dict] = {}
         self._bey_copies: dict[str, dict] = {}
         self._bey_part_records: dict[str, dict] = {}
         self.parts_mode = False            # "Change Parts" sub-view
@@ -158,6 +160,8 @@ class InventoryView(discord.ui.View):
                     if entry and entry["kind"] == "instance"}
         custom_slot = next((idx for idx, entry in enumerate(deck, 1)
                             if entry and entry["kind"] == "custom"), None)
+        from utils.bey_favorites import favorite_ids
+        favorites = favorite_ids(prof) if self.can_edit else set()
         groups = {}
         self._bey_copies = {}
         self._bey_part_records = {part["instance_id"]: part for part in prof.get("part_instances", [])}
@@ -176,7 +180,7 @@ class InventoryView(discord.ui.View):
             if group is None:
                 group = groups[key] = {
                     "kind": "bey", "name": str(blade.get("name") or name),
-                    "group_key": key, "count": 0, "instances": [],
+                    "group_key": key, "count": 0, "instances": [], "favorite_count": 0,
                     "custom": is_custom, "rarity": blade.get("rarity", "?"),
                     "type": str(blade.get("type", "")).lower(),
                     "stats": blade.get("stats", {}), "hp": blade_hp_stat(blade),
@@ -190,12 +194,13 @@ class InventoryView(discord.ui.View):
                         (str(name).lower() == active and iid == prof.get("active_bey_instance")))
             group["count"] += 1
             group["instances"].append(iid)
+            group["favorite_count"] += int(iid in favorites)
             group["equipped"] = group["equipped"] or equipped
             group["deck_slot"] = group["deck_slot"] or dslot
             self._bey_copies[iid] = {
                 "instance": instance, "inventory_slot": slot,
                 "copy_number": group["count"], "group_key": key,
-                "equipped": equipped, "deck_slot": dslot,
+                "equipped": equipped, "deck_slot": dslot, "favorite": iid in favorites,
             }
         self._bey_groups = groups
         beys = list(groups.values())
@@ -204,6 +209,21 @@ class InventoryView(discord.ui.View):
             if group["count"] == 1:
                 group["instance_id"] = group["instances"][0]
                 group["inventory_slot"] = self._bey_copies[group["instance_id"]]["inventory_slot"]
+
+        # Favorite view groups only starred copies, not their unstarred twins.
+        self._favorite_groups = {}
+        for group in beys:
+            if not group["favorite_count"]:
+                continue
+            ids = [iid for iid in group["instances"] if iid in favorites]
+            filtered = {k: v for k, v in group.items() if k not in ("instance_id", "inventory_slot")}
+            filtered.update(count=len(ids), instances=ids,
+                            equipped=any(self._bey_copies[i]["equipped"] for i in ids),
+                            deck_slot=next((self._bey_copies[i]["deck_slot"] for i in ids
+                                            if self._bey_copies[i]["deck_slot"]), None))
+            if len(ids) == 1:
+                filtered.update(instance_id=ids[0], inventory_slot=self._bey_copies[ids[0]]["inventory_slot"])
+            self._favorite_groups[group["group_key"]] = filtered
 
         # Boss copies are rolled INSTANCES, not entries in beyblades.json, so
         # they can't ride along in prof["inventory"] without breaking equip,
@@ -314,6 +334,7 @@ class InventoryView(discord.ui.View):
 
         self._cache = {
             "bey": beys,
+            "favorite": list(self._favorite_groups.values()),
             "copy": copies,
             "blader": bladers,
             "bit_beast": bit_beasts,
@@ -368,7 +389,8 @@ class InventoryView(discord.ui.View):
         return item
 
     def _opened_group(self) -> dict | None:
-        return self._bey_groups.get(self.copy_group)
+        groups = self._favorite_groups if self.category == "favorite" else self._bey_groups
+        return groups.get(self.copy_group)
 
     def _copy_pages(self) -> int:
         group = self._opened_group()
@@ -394,7 +416,8 @@ class InventoryView(discord.ui.View):
             parts = self._copy_part_names(iid)
             slot = rec["deck_slot"]
             badge = f" ✅ [S{slot}]" if slot else (" ✅" if rec["equipped"] else "")
-            lines.append(f"**Copy {rec['copy_number']}** · Inventory slot #{rec['inventory_slot']}{badge}\n"
+            star = " ⭐" if rec.get("favorite") else ""
+            lines.append(f"**Copy {rec['copy_number']}** · Inventory slot #{rec['inventory_slot']}{badge}{star}\n"
                          f"💿 {_trunc(parts.get('disk', '—'), 60)} · 🔩 {_trunc(parts.get('driver', '—'), 60)}")
         embed = discord.Embed(
             title=f"{_trunc(group['name'], 150)} · {group['count']:,}x (Page {self.copy_page + 1}/{self._copy_pages()})",
@@ -470,7 +493,9 @@ class InventoryView(discord.ui.View):
         dslot = it.get("deck_slot")
         eq = f" ✅`[S{dslot}]`" if dslot else (" ✅" if it.get("equipped") else "")
         cnt_badge = f" `{it['count']}x`" if it.get("count", 1) > 1 else ""
-        head = f"**{idx}.** {self._icon(it)} **{it['name']}**{cnt_badge}{eq}"
+        star = (f" ⭐ {it['favorite_count']}/{it['count']}" if it.get("favorite_count") and it.get("count", 1) > 1
+                else (" ⭐" if it.get("favorite_count") else ""))
+        head = f"**{idx}.** {self._icon(it)} **{it['name']}**{cnt_badge}{eq}{star}"
         if it["kind"] == "bey":
             em  = RARITY_EMOJIS.get(it["rarity"], "")
             sub = f"{em} Base {self._stat_sub(it)}"
@@ -522,7 +547,7 @@ class InventoryView(discord.ui.View):
         # pushing the title past Discord's 256 characters on a long nickname.
         foot = (f"{shown:,} of {total:,} shown · {self.rarity}"
                 if self.rarity else f"{total:,} item(s)")
-        if self.category == "bey":
+        if self.category in ("bey", "favorite"):
             foot += f" · {len(self._items()):,} distinct Beys"
         if self.category in ("bey", "all") and self._slots:
             foot += f" · 🎒 {self._slots[0]:,}/{self._slots[1]:,} slots"
@@ -546,6 +571,8 @@ class InventoryView(discord.ui.View):
                 f"❤️ **{it.get('hp', '?')} HP** — `{it.get('max_hp', '?')}` battle pool"
                 + eq_line
             )
+            if it.get("favorite"):
+                e.description += "\n⭐ **Favorite — protected from automatic selling**"
             if it.get("copy_number"):
                 e.description += f"\n📦 Copy {it['copy_number']}/{it.get('group_count', 1)} · Inventory slot #{it['inventory_slot']}"
                 parts = it.get("part_names", {})
@@ -618,7 +645,7 @@ class InventoryView(discord.ui.View):
             discord.SelectOption(
                 label=f"{label} ({self._count_items(self._cache.get(key, [])):,})",
                 value=key, default=key == self.category)
-            for key, label in CATEGORIES
+            for key, label in CATEGORIES if key != "favorite" or self.can_edit
         ]
         category = discord.ui.Select(placeholder="Select a category…", options=options, row=0)
         category.callback = self._category_cb
@@ -649,6 +676,16 @@ class InventoryView(discord.ui.View):
 
             button.callback = turn
             self.add_item(button)
+        if self.can_edit and self.category in ("bey", "favorite"):
+            fav = discord.ui.Button(label="All Beys" if self.category == "favorite" else "⭐ Favorites",
+                                    row=1, style=discord.ButtonStyle.secondary)
+            async def open_favorites(interaction):
+                self.category = "bey" if self.category == "favorite" else "favorite"
+                self.page, self.detail, self.rarity = 0, None, None
+                self.copy_group, self.copy_page = None, 0
+                await self._refresh(interaction)
+            fav.callback = open_favorites
+            self.add_item(fav)
 
     def _build_list_components(self) -> None:
         self._clamp_page()
@@ -667,7 +704,8 @@ class InventoryView(discord.ui.View):
                     label=f"{self.page * per + i + 1}. "
                           + (f"[S{it['deck_slot']}] " if it.get("deck_slot") else "")
                           + f"{_trunc(str(it['name']), 65) or '?'}"
-                          + (f" {it['count']}x" if it.get("count", 1) > 1 else ""),
+                          + (f" {it['count']}x" if it.get("count", 1) > 1 else "")
+                          + (f" ⭐ {it['favorite_count']}" if it.get("favorite_count") else ""),
                     description=(f"{it['count']:,} copies — choose one" if it["kind"] == "bey" and it.get("count", 1) > 1
                                  else (f"Inventory slot #{it['inventory_slot']}" if it.get("inventory_slot") else None)),
                     value=str(i),
@@ -677,7 +715,7 @@ class InventoryView(discord.ui.View):
             sel = discord.ui.Select(placeholder={
                 "bey": "Select a Beyblade…", "blader": "Select a Blader…",
                 "bit_beast": "Select a Bit Beast…", "part": "Select a Part…",
-                "copy": "Select a Copy…",
+                "copy": "Select a Copy…", "favorite": "Select a favorite Bey…",
             }.get(self.category, "Select equipment…"), options=opts, row=2)
             async def select_item(interaction):
                 if self.detail or self._opened_group() or self._page_items() != items:
@@ -717,6 +755,8 @@ class InventoryView(discord.ui.View):
             rec = self._bey_copies[iid]
             parts = self._copy_part_names(iid)
             label = f"Copy {rec['copy_number']} · Slot #{rec['inventory_slot']}"
+            if rec.get("favorite"):
+                label += " ⭐"
             if rec["deck_slot"]:
                 label += f" [S{rec['deck_slot']}]"
             options.append(discord.SelectOption(
@@ -771,6 +811,8 @@ class InventoryView(discord.ui.View):
                 add("equip", "Equip", self._equip_cb, "⚙️")
             if it["kind"] == "bey":
                 add("parts", "Change Parts", self._parts_mode_cb, "🔄")
+                add("favorite", "Remove Favorite" if it.get("favorite") else "Add Favorite",
+                    self._favorite_cb, "⭐")
             elif it["kind"] == "copy":
                 from cogs.battle.boss import boss_copy as _bc
                 worth = _bc.sell_value(it["copy"], it.get("src"))
@@ -832,7 +874,7 @@ class InventoryView(discord.ui.View):
 
     async def _category_cb(self, interaction: discord.Interaction):
         key = (interaction.data.get("values") or [""])[0]
-        if key not in dict(CATEGORIES):
+        if key not in dict(CATEGORIES) or (key == "favorite" and not self.can_edit):
             return await interaction.response.send_message("Choose a valid category.", ephemeral=True)
         self.category = key
         self.page, self.detail = 0, None
@@ -885,6 +927,22 @@ class InventoryView(discord.ui.View):
         if not self.detail:
             self.copy_group, self.copy_page = None, 0
         self.detail, self.parts_mode = None, False
+        await self._refresh(interaction)
+
+    async def _favorite_cb(self, interaction: discord.Interaction):
+        it = self.detail
+        if not self.can_edit or not it or it["kind"] != "bey" or not it.get("instance_id"):
+            return await self._error(interaction, "Select an owned Bey copy first.")
+        from utils.bey_favorites import set_favorite
+        from utils.bey_components import EquipmentError
+        await self._defer_update(interaction)
+        try:
+            await mutate_user(self.owner.id,
+                              lambda p: set_favorite(p, it["instance_id"], not it.get("favorite")))
+        except EquipmentError as exc:
+            return await self._error(interaction, str(exc))
+        await self._load_cache()
+        self.detail = self._find_refreshed(it)
         await self._refresh(interaction)
 
     async def _parts_mode_cb(self, interaction: discord.Interaction):

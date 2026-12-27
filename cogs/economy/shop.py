@@ -797,6 +797,13 @@ class ShopCog(commands.Cog, name="Shop"):
                 f"Unequip or swap it in `;deck` before quick-selling."
             )
 
+        from utils.bey_favorites import protected_sale_ids
+        protected = protected_sale_ids(profile)
+        sale_id = next((e["instance_id"] for e in profile.get("bey_instances", [])
+                        if e["name"].casefold() == match.casefold() and e["instance_id"] not in protected), None)
+        if sale_id is None:
+            return await ctx.send("⭐ No sellable copy. Unstar or unequip the copy in `;inv` first.")
+
         # Look up rarity
         all_beys = load_beyblades()
         bey_data = all_beys.get(match, {})
@@ -848,16 +855,12 @@ class ShopCog(commands.Cog, name="Shop"):
 
         # Re-fetch in case of concurrent updates; use detach_bey so unequipped copies detach cleanly
         from utils.bey_components import detach_bey, EquipmentError
-        from utils.bey_deck import is_equipped_in_deck
         def do_quicksell(current):
-            inv = current.get("inventory", [])
-            copies_count = sum(1 for b in inv if str(b).lower() == match.lower())
-            if copies_count == 0:
-                raise EquipmentError(f"**{match}** is no longer in your inventory.")
-            slot_num = is_equipped_in_deck(current, name=match)
-            if slot_num is not None and copies_count <= 1:
-                raise EquipmentError(f"**{match}** is equipped in Deck Slot {slot_num}. Swap or clear it first.")
-            detach_bey(current, match, prefer_unequipped=True)
+            if not any(e["instance_id"] == sale_id for e in current.get("bey_instances", [])):
+                raise EquipmentError("The selected copy is no longer owned.")
+            if sale_id in protected_sale_ids(current):
+                raise EquipmentError("That copy is now favorited or otherwise protected.")
+            detach_bey(current, sale_id, prefer_unequipped=True)
             current["coins"] = current.get("coins", 0) + payout
             return current["coins"]
         try:
@@ -1288,6 +1291,14 @@ class BoosterCog(commands.Cog, name="Booster"):
         }
         # extra_counts tracks how many extras (copies beyond 1) to remove if sold
         extra_counts: dict[str, int] = {name: count - 1 for name, count in seen.items() if count > 1}
+        new_entries = user["bey_instances"][-len(pack_results):]
+        pack_seen = set()
+        extra_ids = {}
+        for entry in new_entries:
+            name = entry["name"]
+            if name in pack_seen and name in extra_counts:
+                extra_ids[entry["instance_id"]] = name
+            pack_seen.add(name)
 
         # Show initial results and ask about duplicates
         if amount == 1:
@@ -1327,7 +1338,7 @@ class BoosterCog(commands.Cog, name="Booster"):
 
             # ── Handle duplicates ──
             if duplicates:
-                await self._handle_duplicate_sale_prompt(ctx, duplicates, extra_counts)
+                await self._handle_duplicate_sale_prompt(ctx, duplicates, extra_counts, extra_ids)
         
 
     async def _handle_duplicate_sale_prompt(
@@ -1335,6 +1346,7 @@ class BoosterCog(commands.Cog, name="Booster"):
         ctx: commands.Context,
         duplicates: dict[str, dict],
         extra_counts: dict[str, int],
+        extra_ids: dict[str, str],
     ) -> None:
         """
         Prompt user to auto-sell duplicate Beys from booster packs.
@@ -1344,6 +1356,7 @@ class BoosterCog(commands.Cog, name="Booster"):
         all_beys = load_beyblades()
         total_refund = 0
         dup_list = []
+        prices_by_id = {}
 
         for bey_name, bey_data in duplicates.items():
             bey_lookup = all_beys.get(bey_name, bey_data)
@@ -1353,6 +1366,8 @@ class BoosterCog(commands.Cog, name="Booster"):
             # Use quicksell value for this rarity, multiplied by number of extra copies
             refund = BEY_QUICKSELL_VALUE.get(rarity, BEY_QUICKSELL_VALUE["Common"]) * extras
             total_refund += refund
+            prices_by_id.update({iid: BEY_QUICKSELL_VALUE.get(rarity, BEY_QUICKSELL_VALUE["Common"])
+                                 for iid, name in extra_ids.items() if name == bey_name})
             r_emoji = RARITY_EMOJIS.get(rarity, "⚪")
             dup_list.append(f"{r_emoji} **{bey_name}** ×{extras} ({rarity}) → {refund:,} coins")
 
@@ -1394,27 +1409,20 @@ class BoosterCog(commands.Cog, name="Booster"):
         await prompt_msg.edit(view=None)
 
         if view.sell_duplicates:
-            # Re-fetch to avoid stomping the pack-open save
-            user_profile = await get_user(ctx.author.id)
-            inventory: list[str] = user_profile.get("inventory", [])
-
-            # Remove exactly (count - 1) extra copies of each duplicate
-            for dup_name, extras in extra_counts.items():
-                removed = 0
-                while removed < extras and dup_name in inventory:
-                    inventory.remove(dup_name)
-                    removed += 1
-
-            user_profile["inventory"] = inventory
-            user_profile["coins"] = user_profile.get("coins", 0) + total_refund
-            await update_user(ctx.author.id, user_profile)
-
+            from utils.bey_favorites import settle_auto_sale
+            sold, earned, balance = await mutate_user(
+                ctx.author.id, lambda p: settle_auto_sale(p, prices_by_id))
+            if not sold:
+                return await ctx.send("⭐ All previewed copies are protected or unavailable. Nothing was sold.")
+            from collections import Counter
+            sold_counts = Counter(e["name"] for e in sold)
+            sold_text = "\n".join(f"**{name}** ×{count}" for name, count in sold_counts.items())
             embed = discord.Embed(
                 title="💸 Duplicates Auto-Sold!",
                 description=(
-                    f"**Sold:**\n{dup_text}\n\n"
-                    f"💰 Refunded: **{total_refund:,} coins**\n"
-                    f"New balance: **{user_profile['coins']:,} coins**"
+                    f"**Sold:**\n{sold_text}\n\n"
+                    f"💰 Refunded: **{earned:,} coins**\n"
+                    f"New balance: **{balance:,} coins**"
                 ),
                 color=discord.Color.gold(),
             )

@@ -46,7 +46,7 @@ from discord.ext import commands
 from discord import ui
 
 from utils.database import (
-    add_beyblade_to_inventory,
+    add_beyblade_instance_to_inventory,
     clear_active_spawn,
     get_spawn_channel,
     load_active_spawns,
@@ -711,9 +711,9 @@ class SpawnCog(commands.Cog):
 
         # A full inventory refuses the claim outright. It must bail BEFORE the
         # catch counter and the duplicate-sale prompt below — that prompt
-        # re-fetches and removes the last matching copy, so running it after a
-        # refused claim would pop a bey the player still owns.
-        if not add_beyblade_to_inventory(user.id, spawned["name"]):
+        # must only see the exact physical ID of a successful newly caught Bey.
+        caught_id = add_beyblade_instance_to_inventory(user.id, spawned["name"])
+        if caught_id is None:
             from utils.inventory import full_message
             try:
                 await channel.send(
@@ -760,7 +760,7 @@ class SpawnCog(commands.Cog):
             pass
 
         if already_owned:
-            await self._prompt_spawn_duplicate_sale(channel, user, spawned, rarity)
+            await self._prompt_spawn_duplicate_sale(channel, user, spawned, rarity, caught_id)
 
     # ── on_message ────────────────────────────────────────────────────────────
 
@@ -944,7 +944,8 @@ class SpawnCog(commands.Cog):
         channel,
         user,
         spawned_bey: dict,
-        rarity: str
+        rarity: str,
+        caught_id: str,
     ) -> None:
         """
         Prompt user if they want to auto-sell a duplicate Beyblade they caught from a spawn.
@@ -989,27 +990,18 @@ class SpawnCog(commands.Cog):
         await prompt_msg.edit(view=None)
 
         if view.sell_duplicate:
-            # Re-fetch fresh profile after add_beyblade_to_inventory was called
-            user_profile = await get_user(user.id)
-            inventory: list[str] = user_profile.get("inventory", [])
-
-            # Remove the LAST matching copy — that's the one just claimed (the duplicate).
-            # Removing the first copy would silently delete the user's original.
-            for i in range(len(inventory) - 1, -1, -1):
-                if inventory[i].lower() == bey_name.lower():
-                    inventory.pop(i)
-                    break
-
-            user_profile["inventory"] = inventory
-            user_profile["coins"] = user_profile.get("coins", 0) + refund
-            await update_user(user.id, user_profile)
+            from utils.bey_favorites import settle_auto_sale
+            sold, earned, balance = await mutate_user(
+                user.id, lambda p: settle_auto_sale(p, {caught_id: refund}))
+            if not sold:
+                return await channel.send("⭐ That copy is protected or no longer available. Nothing was sold.")
 
             embed = discord.Embed(
                 title="💸 Duplicate Auto-Sold!",
                 description=(
                     f"{r_emoji} **{bey_name}** sold for **{refund:,} coins**!\n"
                     f"Rarity: {rarity}\n"
-                    f"💰 New balance: **{user_profile['coins']:,} coins**"
+                    f"💰 New balance: **{balance:,} coins**"
                 ),
                 color=discord.Color.gold(),
             )
@@ -1027,8 +1019,8 @@ class SpawnCog(commands.Cog):
         """
         Scan your inventory for duplicate Beyblades and sell all extras.
 
-        Keeps ONE copy of each Bey, sells every duplicate for its quicksell
-        value, and shows you a summary before you confirm.
+        Keeps at least one copy of each Bey and all favorites/equipped/protected
+        copies; previews the eligible duplicates at quicksell value.
 
         Usage:  ;duplicatesell
         """
@@ -1038,19 +1030,14 @@ class SpawnCog(commands.Cog):
         if not inventory:
             return await ctx.send("❌ Your inventory is empty!")
 
-        # ── Build duplicate map ───────────────────────────────────────────────
-        # { normalised_name: [original_string, original_string, ...] }
-        seen: dict[str, list[str]] = {}
-        for bey in inventory:
-            name = bey.get("name") if isinstance(bey, dict) else bey
-            key = str(name).lower().strip()
-            seen.setdefault(key, []).append(str(name))
+        from utils.bey_favorites import duplicate_candidates, settle_auto_sale
+        candidates = duplicate_candidates(user_profile)
+        if not candidates:
+            return await ctx.send("✅ No eligible duplicates. ⭐ Favorites and equipped or protected Beys are kept.")
 
-        # Only entries with more than 1 copy
-        duplicates = {k: v for k, v in seen.items() if len(v) > 1}
-
-        if not duplicates:
-            return await ctx.send("✅ No duplicates found — your inventory is clean!")
+        duplicates: dict[str, list[dict]] = {}
+        for entry in candidates:
+            duplicates.setdefault(entry["name"].casefold().strip(), []).append(entry)
 
         # ── Load bey data for rarity lookup ──────────────────────────────────
         try:
@@ -1069,12 +1056,14 @@ class SpawnCog(commands.Cog):
         # For each duplicate group: keep 1, sell the rest
         to_sell: list[tuple[str, str, int, int, int]] = []  # (display_name, rarity, extras, sell_value, earned)
         total_coins = 0
+        prices_by_id = {}
 
         for key, copies in duplicates.items():
-            display_name = copies[0]          # use the stored capitalisation
+            display_name = copies[0]["name"]
             rarity       = rarity_lookup.get(key, "Common")
             sell_value   = BEY_QUICKSELL_VALUE.get(rarity, BEY_QUICKSELL_VALUE["Common"])
-            extras       = len(copies) - 1   # how many will be sold
+            extras       = len(copies)
+            prices_by_id.update({e["instance_id"]: sell_value for e in copies})
             earned       = sell_value * extras
             total_coins += earned
             to_sell.append((display_name, rarity, extras, sell_value, earned))
@@ -1094,7 +1083,7 @@ class SpawnCog(commands.Cog):
             title       = "🗑️ Duplicate Sell — Preview",
             description = (
                 f"The following duplicates will be **removed** from your inventory.\n"
-                f"You will keep **1 copy** of each.\n\n"
+                f"You will keep at least **1 copy** of each, and all ⭐ favorites and protected Beys.\n\n"
                 f"{preview_text}\n\n"
                 f"💰 **Total payout: {total_coins:,} coins**"
             ),
@@ -1133,40 +1122,22 @@ class SpawnCog(commands.Cog):
         if not view.confirmed:
             return await ctx.send("❌ Duplicate sell cancelled. Nothing was changed.")
 
-        # ── Execute the sale ──────────────────────────────────────────────────
-        # ONE pass, not one per duplicate group. This rebuilt the whole
-        # inventory list once per unique blade — with 91 possible names and a
-        # large collection that is tens of thousands of comparisons and 91
-        # list allocations, synchronously, on the event loop. A budget of how
-        # many of each name to drop turns it into a single sweep.
-        budget = {display_name.lower().strip(): extras
-                  for display_name, _r, extras, _sv, _e in to_sell}
+        # Sell only the previewed copies, rechecking newly starred or equipped
+        # items under the same transaction as the coin payout.
+        sold, earned, balance = await mutate_user(
+            ctx.author.id, lambda p: settle_auto_sale(p, prices_by_id))
+        if not sold:
+            return await ctx.send("No eligible previewed duplicates remain. Nothing was sold.")
+        sold_count = len(sold)
+        sold_species = len({e["name"].casefold() for e in sold})
 
-        def apply_dupe_sale(prof):
-            inv = prof.get("inventory", [])
-            b = dict(budget)
-            kept = []
-            for bey in inv:
-                name = bey.get("name") if isinstance(bey, dict) else bey
-                key = str(name).lower().strip()
-                if b.get(key, 0) > 0:
-                    b[key] -= 1        # sell this copy
-                    continue
-                kept.append(bey)
-            prof["inventory"] = kept
-            prof["coins"] = prof.get("coins", 0) + total_coins
-
-        user_profile = await mutate_user(ctx.author.id, apply_dupe_sale)
-
-        # ── Result embed ──────────────────────────────────────────────────────
-        sold_count = sum(extras for _, _, extras, _, _ in to_sell)
         result_embed = discord.Embed(
             title       = "💸 Duplicates Sold!",
             description = (
                 f"Sold **{sold_count}** duplicate Beyblade(s) across "
-                f"**{len(to_sell)}** unique blade(s).\n\n"
-                f"💰 Earned: **{total_coins:,} coins**\n"
-                f"💳 New balance: **{user_profile['coins']:,} coins**"
+                f"**{sold_species}** unique blade(s).\n\n"
+                f"💰 Earned: **{earned:,} coins**\n"
+                f"💳 New balance: **{balance:,} coins**"
             ),
             color = discord.Color.gold(),
         )
