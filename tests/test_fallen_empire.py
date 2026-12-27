@@ -184,6 +184,33 @@ async def test_boss_uses_exact_blader_schedule_and_holds_recovery_energy():
     assert mgr.get_blader_energy(B) == 12
 
 
+def test_og5_uses_charged_skills_after_round_10():
+    s = make_boss()
+    mgr = s.skills_manager
+    st = mgr.states[B]
+
+    s.round = 11
+    st.blader_energy = 100
+    st.bit_beast_energy = 100
+    s.npc_controller.select_signature_skills(mgr, B)
+    assert st.blader_pending == 2
+    assert st.bit_beast_pending == 3  # Fallen Knight takes late-game priority.
+
+    # At Conquest cap, Dominion is no longer useful; the AI spends the
+    # available Blader energy on Raven's Omen instead.
+    s.round = 12
+    st.blader_pending = None
+    st.bit_beast_pending = None
+    st.blader_used_round = 11
+    st.bit_beast_used_round = 11
+    st.blader_energy = 100
+    st.bit_beast_energy = 100
+    s.ability.counters[(B, azeroth.CONQUEST_COUNTER)] = 30
+    s.npc_controller.select_signature_skills(mgr, B)
+    assert st.blader_pending == 1
+    assert st.bit_beast_pending == 3
+
+
 @pytest.mark.asyncio
 async def test_og5_reacts_only_after_human_choice_and_uses_correct_special_gate():
     s = make_boss()
