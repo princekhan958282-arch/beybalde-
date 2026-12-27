@@ -2732,7 +2732,18 @@ class AbilityEngine:
             special = mover_blade.get("special_move") or {}
             true = self.st.get_duration("true_damage_turns", mover_key) > 0 or (move == MOVE_SPECIAL and special.get("true_damage", False))
             bypass = (move == MOVE_SPECIAL and special.get("ignores_defense", False)) or self.st.get_duration("ignore_defense_turns", mover_key) > 0 or getattr(self.session, "_damage_bypass", {}).get(mover_key, False)
-            pierce = special.get("pierce_defense_pct", 0) if move == MOVE_SPECIAL else 0
+            # Accept both current percentage-point data (pierce_defense_pct: 40)
+            # and legacy fractional data (ignore_def_pct: 0.4).
+            pierce = 0.0
+            if move == MOVE_SPECIAL:
+                raw_pierce = special.get("pierce_defense_pct", special.get("ignore_def_pct", 0))
+                try:
+                    pierce = float(raw_pierce or 0)
+                    if 0 < pierce <= 1:
+                        pierce *= 100
+                except (TypeError, ValueError):
+                    pierce = 0.0
+                pierce = max(0.0, min(100.0, pierce))
             has_strike_override = natural or (
                 move == MOVE_ATTACK and (forced or forced_hit or avatar_crit)
             ) or (
