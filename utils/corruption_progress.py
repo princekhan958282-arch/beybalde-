@@ -8,17 +8,35 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
-from .character_registry import REGISTRY
+from .character_registry import REGISTRY, slug
 
-FUSION_SECONDS = 48 * 3600
+FUSION_SECONDS = 24 * 3600
+LEGACY_FUSION_SECONDS = 48 * 3600
 KEY = "corruption_progress"
 ESSENCE_KEY = "dark_essence"
 REVISION = "corruption_inventory_revision"
 RISK_KEY = "unknown_risk_lease"
 RISK_SECONDS = 15 * 60
 CS_PLUS_KEY = "storm_spriggan_cs_plus"
-PERSISTENT_FIELDS = (KEY, ESSENCE_KEY, REVISION, RISK_KEY, CS_PLUS_KEY, "corruption_win_receipts", "corruption_opponents")
+REJECTION_NOTICES = "corruption_rejection_notices"
+FUSION_NOTICE_STATUS = "fusion_notice_status"
+PERSISTENT_FIELDS = (KEY, ESSENCE_KEY, REVISION, RISK_KEY, CS_PLUS_KEY, REJECTION_NOTICES, "corruption_win_receipts", "corruption_opponents")
 AZEROTH_ID = "BB041"
+
+# Use canonical registry names, not user-visible aliases or equipped labels.
+# These lineages can fight Unknown, but will not accept a new Corruption fusion.
+NEMESIS_ID = "BB168"
+# Canonical IDs keep allowed variants independent from the family-wide rule.
+VALKYRIE_FUSION_EXCEPTIONS = frozenset(("BB089", "BB142"))
+NEMESIS_REJECTION_DIALOGUE = "You dare offer corruption to a god? I do not inherit power. I am its origin. Even the abyss kneels before me."
+REJECTION_DIALOGUES = {
+    "longinus": "The dragon roars, shattering the chains of darkness. ‘I bow to no master. My power is my own.’",
+    "azeroth": "Azeroth's ancient abyss consumes the foreign darkness. ‘Your corruption cannot corrupt the void itself.’",
+    "valkyrie": "A brilliant light erupts from the blade. ‘I will carry my blader to victory, but never at the cost of my soul.’",
+    "fafnir": "The dragon absorbs the darkness, then dispels it. ‘I take power on my own terms. Your curse has no hold over me.’",
+    "lionheart": "A golden lion rises, scattering the curse. ‘A sovereign does not kneel to the shadows. My pride remains unbroken.’",
+}
+
 
 
 @dataclass(frozen=True)
@@ -53,6 +71,23 @@ class CorruptionError(ValueError):
     pass
 
 
+class CorruptionRejected(CorruptionError):
+    """An otherwise eligible winning physical Bey refuses a new fusion."""
+
+
+def rejection_dialogue(bid):
+    canonical = REGISTRY.find_bey(bid)
+    if canonical is None:
+        return None
+    if canonical["id"] in VALKYRIE_FUSION_EXCEPTIONS:
+        return None
+    if canonical["id"] == NEMESIS_ID:
+        return NEMESIS_REJECTION_DIALOGUE
+    tokens = set(slug(canonical["name"]).split("_"))
+    return next((line for family, line in REJECTION_DIALOGUES.items()
+                 if family in tokens), None)
+
+
 def instance(profile, iid):
     return next((x for x in profile.get("bey_instances", [])
                  if x.get("instance_id") == iid), None)
@@ -72,8 +107,16 @@ def owned_record(profile, iid):
     return state if blade and bey_id(blade) == state.get("bey_id") else None
 
 
+def fusion_ready_at(state):
+    # Older records stored a 48-hour deadline without a duration marker.
+    # Shorten those in place logically, without resetting a timer or altering
+    # the owner's earned form. New records carry their original duration.
+    original_duration = float(state.get("fusion_seconds", LEGACY_FUSION_SECONDS))
+    return float(state["ready_at"]) - max(0, original_duration - FUSION_SECONDS)
+
+
 def ready(state, now=None):
-    return bool(state and (time.time() if now is None else now) >= float(state["ready_at"]))
+    return bool(state and (time.time() if now is None else now) >= fusion_ready_at(state))
 
 
 def form(state):
@@ -93,15 +136,52 @@ def begin_fusion(profile, iid, expected_bey_id, *, now=None):
     blade = REGISTRY.find_bey(entry["name"]) if entry else None
     if not blade or bey_id(blade) != expected_bey_id:
         raise CorruptionError("The winning Bey is no longer owned.")
-    records = profile.setdefault(KEY, {})
+    records = profile.get(KEY) or {}
     if iid in records:
         return records[iid], False
+    dialogue = rejection_dialogue(expected_bey_id)
+    if dialogue:
+        raise CorruptionRejected(dialogue)
+    records = profile.setdefault(KEY, {})
     now = time.time() if now is None else now
     records[iid] = {
         "bey_id": expected_bey_id, "ready_at": now + FUSION_SECONDS,
+        "fusion_seconds": FUSION_SECONDS,
         "form": 1, "boost": 0, "cs": False, "exclusive_wins": [],
     }
     return records[iid], True
+
+
+def settle_unknown_victory(profile, iid, expected_bey_id, token, *, now=None):
+    """Save the win's fusion, or persist a private rejection notice atomically."""
+    try:
+        record, created = begin_fusion(profile, iid, expected_bey_id, now=now)
+    except CorruptionRejected as exc:
+        notice = {
+            "name": instance(profile, iid)["name"],
+            "dialogue": str(exc),
+        }
+        pending = profile.setdefault(REJECTION_NOTICES, {})
+        pending.setdefault(token, notice)
+        return None, False, pending[token]
+    return record, created, None
+
+
+def pending_fusion_notices(profile, *, now=None):
+    """Filter the durable records (including fusions that finished offline)."""
+    return [iid for iid, state in (profile.get(KEY) or {}).items()
+            if isinstance(state, dict) and not state.get(FUSION_NOTICE_STATUS)
+            and ready(state, now) and owned_record(profile, iid)]
+
+
+def finish_fusion_notice(profile, iid, expected_bey_id, deadline, status):
+    state = owned_record(profile, iid)
+    if state and state.get("bey_id") == expected_bey_id and fusion_ready_at(state) == deadline:
+        state.setdefault(FUSION_NOTICE_STATUS, status)
+
+
+def finish_rejection_notice(profile, token):
+    (profile.get(REJECTION_NOTICES) or {}).pop(token, None)
 
 
 def risk_instance(profile, now=None):

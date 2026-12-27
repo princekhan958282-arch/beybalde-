@@ -129,7 +129,7 @@ class CorruptionPanel(discord.ui.View):
             return e
         e.description = f"**{entry['name']}**"
         if not P.ready(state):
-            e.add_field(name="Fusion", value=f"Completes <t:{int(state['ready_at'])}:R>", inline=False)
+            e.add_field(name="Fusion", value=f"Completes <t:{int(P.fusion_ready_at(state))}:R>", inline=False)
             return e
         f = P.form(state)
         e.add_field(name="Form", value=f.code)

@@ -14,7 +14,7 @@ from cogs.battle import corruption as C
 from cogs.story import unknown
 
 
-def profile_with(name="Victory Valkyrie", count=2):
+def profile_with(name="Ace Dragon", count=2):
     p = {"inventory": [name] * count, "active_beyblade": name, "parts": []}
     BC.reconcile(p)
     return p, p["active_bey_instance"]
@@ -95,7 +95,7 @@ def test_essence_receipts_and_opponent_cooldown():
 def test_c_runtime_hits_multiplier_boost_lock_and_expiry(monkeypatch):
     p, iid = profile_with()
     st = mature(p, iid, now=time.time()-P.FUSION_SECONDS-1)
-    blade = get_beyblade("Victory Valkyrie")
+    blade = get_beyblade("Ace Dragon")
     blade["component_snapshot"] = {"instance_id": iid}
     monkeypatch.setattr(C, "has_corruption_access", lambda _: False)
     s = SimpleNamespace(blades={"1": blade}, _prefetch={"1": {"profile": p}},
@@ -128,8 +128,11 @@ def test_c_runtime_hits_multiplier_boost_lock_and_expiry(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("lose_at", [None, 0, 3, 4])
-async def test_story_entry_runs_normal_sessions_and_destroys_only_losing_unknown_copy(monkeypatch, tmp_path, lose_at):
+@pytest.mark.parametrize("lose_at,winning_bey", [
+    (None, "Void Longinus"), (None, "Ace Dragon"),
+    (0, "Void Longinus"), (3, "Void Longinus"), (4, "Void Longinus"),
+])
+async def test_story_entry_runs_normal_sessions_and_destroys_only_losing_unknown_copy(monkeypatch, tmp_path, lose_at, winning_bey):
     from cogs.story.story_cog import StoryCog
     from cogs.battle.session import BattleSession
     from cogs.battle import session as S
@@ -151,10 +154,10 @@ async def test_story_entry_runs_normal_sessions_and_destroys_only_losing_unknown
             return SimpleNamespace(edit=AsyncMock(), delete=AsyncMock())
 
     p = DB._default_profile("55")
-    p["inventory"] = ["Void Longinus", "Void Longinus", "Victory Valkyrie"]
-    p["active_beyblade"] = "Void Longinus"
+    p["inventory"] = [winning_bey, winning_bey, "Victory Valkyrie"]
+    p["active_beyblade"] = winning_bey
     store.put_one("55", p)
-    player = SimpleNamespace(id=55, display_name="Tester", mention="<@55>", bot=False)
+    player = SimpleNamespace(id=55, display_name="Tester", mention="<@55>", bot=False, send=AsyncMock())
     profile = await DB.get_user(55)
     iid = profile["active_bey_instance"]
     others = {e["instance_id"] for e in profile["bey_instances"] if e["instance_id"] != iid}
@@ -225,18 +228,26 @@ async def test_story_entry_runs_normal_sessions_and_destroys_only_losing_unknown
                 assert session.blades[nk]["name"] == unknown.BASE["name"]
                 assert session.blades[nk]["stats"] == unknown.BASE["stats"]
                 assert session.max_hp_per_player[nk] == int(6150 * 1.033)
-                assert session.blades[nk]["abilities"] == session.blades[pk]["abilities"]
+                if winning_bey == "Void Longinus":
+                    assert session.blades[nk]["abilities"] == session.blades[pk]["abilities"]
+                else:
+                    # Ace Dragon's signature finisher is intentionally not copied.
+                    assert session.blades[nk]["abilities"] == unknown.original_bey(idx-2, session.blades[pk])[0]["abilities"]
             if idx == 4:
                 assert session.npc_controller.iq == 6 and session.npc_controller.iq_label == "Grandmaster Pro"
                 assert session.blades[nk]["name"] == unknown.CORRUPTED["name"]
                 assert session.blades[nk]["stats"] == unknown.CORRUPTED["stats"]
                 assert session.max_hp_per_player[nk] == int(12300 * 1.033)
-                assert session.blades[nk]["abilities"] == session.blades[pk]["abilities"]
+                if winning_bey == "Void Longinus":
+                    assert session.blades[nk]["abilities"] == session.blades[pk]["abilities"]
+                else:
+                    # Ace Dragon's signature finisher is intentionally not copied.
+                    assert session.blades[nk]["abilities"] == unknown.original_bey(idx-2, session.blades[pk])[0]["abilities"]
                 assert session.hp[pk] == pytest.approx(session.max_hp_per_player[pk]*.75, abs=2)
                 assert session.stamina_manager.stamina[pk] == pytest.approx(session.stamina_manager.cap_for(pk)*.75, abs=.01)
                 assert session.stability_manager.stability[pk] == pytest.approx(session.stability_manager.max[pk]*.75, abs=1)
                 assert not P.owned_record(await DB.get_user(55), iid)
-            if idx == 3:
+            if idx == 3 and winning_bey == "Void Longinus":
                 # Normal attack hits trigger the authored rule through the
                 # shared AbilityEngine. Avoid randomness from NPC move choice.
                 from cogs.core.constants import MOVE_STAMINA
@@ -277,8 +288,24 @@ async def test_story_entry_runs_normal_sessions_and_destroys_only_losing_unknown
                 assert P.instance(current, iid) is not None
         else:
             assert P.instance(current, iid) is not None
-            assert state and state["ready_at"] >= time.time()+P.FUSION_SECONDS-5
-            assert P.form(state).code == "C"
+            embeds = [k["embed"] for _, k in channel.sent if "embed" in k]
+            if winning_bey == "Void Longinus":
+                assert state is None and current["inventory"].count(winning_bey) == 2
+                assert any("Corruption Rejected" in (e.title or "") and
+                           P.rejection_dialogue(P.bey_id({"name": winning_bey})) in e.description
+                           for e in embeds)
+                assert not any(e.title == "Corruption inherited" for e in embeds)
+                player.send.assert_awaited_once()
+                dm = player.send.await_args.kwargs["embed"]
+                assert "Corruption Rejected" in dm.title
+                assert P.rejection_dialogue(P.bey_id({"name": winning_bey})) in dm.description
+                assert not current.get(P.REJECTION_NOTICES)
+            else:
+                assert state and P.fusion_ready_at(state) >= time.time()+P.FUSION_SECONDS-5
+                assert P.form(state).code == "C"
+                player.send.assert_not_awaited()
+                assert any(e.title == "Corruption inherited" and "24-hour fusion" in e.description
+                           for e in embeds)
         boss.launch.assert_not_awaited()
         assert not store.get_one("9017")
         assert 55 not in battle.active_battles and 55 not in battle.pending_picks
@@ -307,11 +334,11 @@ async def test_actual_pvp_win_awards_essence_and_forfeit_never_does(monkeypatch,
             return SimpleNamespace(edit=AsyncMock())
 
     p1 = DB._default_profile("101")
-    p1["inventory"] = ["Victory Valkyrie"]
-    p1["active_beyblade"] = "Victory Valkyrie"
+    p1["inventory"] = ["Ace Dragon"]
+    p1["active_beyblade"] = "Ace Dragon"
     BC.reconcile(p1)
     iid = p1["active_bey_instance"]
-    P.begin_fusion(p1, iid, P.bey_id(get_beyblade("Victory Valkyrie")), now=0)
+    P.begin_fusion(p1, iid, P.bey_id(get_beyblade("Ace Dragon")), now=0)
     store.put_one("101", p1)
     p2 = DB._default_profile("102")
     p2["inventory"] = ["Void Longinus"]
@@ -323,7 +350,7 @@ async def test_actual_pvp_win_awards_essence_and_forfeit_never_does(monkeypatch,
         for forfeited in (True, False):
             s = await BattleSession.create(bot=SimpleNamespace(dispatch=lambda *args: None),
                 channel=Channel(), p1=player(101), p2=player(102),
-                blade1=get_beyblade("Victory Valkyrie"), blade2=get_beyblade("Void Longinus"))
+                blade1=get_beyblade("Ace Dragon"), blade2=get_beyblade("Void Longinus"))
             assert C.state_for(s, "101")["instance_id"] == iid
             s.corruption_forfeit = forfeited
             s.stability_manager.stability["102"] = 0
@@ -367,7 +394,7 @@ async def test_info_corruption_is_private_and_bound_to_equipped_copy(monkeypatch
                                         if x["instance_id"] != iid)
     if case == "custom":
         p["active_custom_bey"] = True
-    blade = get_beyblade("Vanish Fafnir" if case == "wrong_bey" else "Victory Valkyrie")
+    blade = get_beyblade("Vanish Fafnir" if case == "wrong_bey" else "Ace Dragon")
     blade["component_snapshot"] = {"instance_id": p["active_bey_instance"]}
     monkeypatch.setattr(boss_copy, "equipped_blade", AsyncMock(return_value=(blade, None)))
     monkeypatch.setattr(loadout, "effective_blade", AsyncMock(return_value=(blade, {}, None)))
@@ -536,7 +563,7 @@ async def test_unknown_special_critical_resistance_and_damage_in_normal_engine(m
 
 def test_unknown_destroy_exact_copy_is_idempotent_and_deck_safe():
     from utils.bey_deck import get_deck_slots, set_deck_slot
-    p, iid = profile_with(count=3)
+    p, iid = profile_with(name="Victory Valkyrie", count=3)
     p["inventory"].append("Vanish Fafnir")
     BC.reconcile(p)
     spare = {e["instance_id"] for e in p["bey_instances"] if e["instance_id"] != iid}
@@ -602,7 +629,7 @@ def test_generic_duplicate_removal_preserves_fused_physical_identity_and_expired
     BC.reconcile(p)
     assert P.owned_record(p, iid) is st
     # A crashed encounter cannot lock a copy forever.
-    q, qid = profile_with()
+    q, qid = profile_with(name="Victory Valkyrie")
     P.reserve_risk(q, qid, P.bey_id({"name":"Victory Valkyrie"}), "expired", now=0)
     assert P.risk_instance(q, now=P.RISK_SECONDS+1) is None
 
@@ -688,7 +715,7 @@ def test_corruption_counts_individual_landed_hits_not_projected_counters():
     from cogs.battle.attack_manager import AttackManager
     p,iid=profile_with()
     mature(p,iid,now=0)
-    blade=get_beyblade("Victory Valkyrie")
+    blade=get_beyblade("Ace Dragon")
     blade["component_snapshot"]={"instance_id":iid}
     s=SimpleNamespace(blades={"1":blade},_prefetch={"1":{"profile":p}},_is_npc=lambda k:False)
     C.init_session(s)
@@ -761,5 +788,168 @@ async def test_iq5_chooses_both_skill_pools_in_normal_combat(monkeypatch, tmp_pa
         assert manager.get_blader_skills(nk)[choice-1]["name"] in " ".join(logs)
         assert manager.get_bit_beast_skills(nk)[bb_choice-1]["name"] in " ".join(logs)
         assert manager.states[pk].blader_energy == 100
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("name", [
+    "Void Longinus", "Bloody Longinus", "Guilty Longinus", "Rage Longinus",
+    "Nightmare Longinus", "Lost Longinus", "Deathscyth Longinus", "Strike Longinus",
+    "Azeroth Veyrath", "Victory Valkyrie", "Victory Valkyrie X", "Vanish Fafnir",
+    "Drain Fafnir", "Drain Fafnir (Black Edition)", "Geist Fafnir",
+    "LIONHEART SOVEREIGN org", "NEMESIS ÆTHERION org", "Astral Valkyrie — Starbreaker",
+    "Astral Valkyrie — Skyrend", "Ultimate Valkyrie", "Dark Strike Valkyrie",
+    "Silver Valkyrie", "Radiant Valkyrie", "Savior Valkyrie", "Cyclone Valkyrie",
+    "Cyber Valkyrie", "Cho-Z Valkyrie", "Brave Valkyrie", "Black Valkyrie",
+    "Black Brave Valkyrie",
+])
+def test_rejected_families_cannot_start_fusion(name):
+    p, iid = profile_with(name)
+    bid = P.bey_id({"name": name})
+    before = copy.deepcopy(p)
+    assert P.rejection_dialogue(bid)
+    with pytest.raises(P.CorruptionRejected) as exc:
+        P.begin_fusion(p, iid, bid, now=123)
+    assert str(exc.value) == P.rejection_dialogue(name)
+    assert p == before
+    assert P.owned_record(p, iid) is None
+
+
+def test_rejection_dialogue_is_unique_per_family_and_ordinary_beys_unaffected():
+    names = ["Void Longinus", "Azeroth Veyrath", "Brave Valkyrie", "Vanish Fafnir",
+             "LIONHEART SOVEREIGN org", "NEMESIS ÆTHERION org"]
+    assert len({P.rejection_dialogue(name) for name in names}) == 6
+    for name in ("Ace Dragon", "Storm Spriggan", "Galactic Astral", "Prime Whisper", "Twin Nemesis"):
+        assert P.rejection_dialogue(name) is None
+
+
+def test_fusion_24h_and_legacy_deadlines_shortened_without_revoking_existing_records():
+    start = 1000
+    p, iid = profile_with()
+    st = mature(p, iid, now=start)
+    assert P.FUSION_SECONDS == 86400
+    assert st["ready_at"] == P.fusion_ready_at(st) == start + 86400
+    assert not P.ready(st, now=start+86399)
+    assert P.ready(st, now=start+86400)
+    legacy, old_iid = profile_with("Void Longinus")
+    old = {"bey_id": P.bey_id({"name": "Void Longinus"}), "ready_at": start+172800,
+           "form": 2, "boost": 0, "cs": False, "exclusive_wins": []}
+    legacy[P.KEY] = {old_iid: old}
+    assert P.fusion_ready_at(old) == start+86400
+    assert not P.ready(old, now=start+86399)
+    assert P.ready(old, now=start+86400)
+    assert P.owned_record(legacy, old_iid) is old
+    assert P.begin_fusion(legacy, old_iid, old["bey_id"], now=start+90000) == (old, False)
+    assert old["form"] == 2 and old["ready_at"] == start+172800
+
+
+@pytest.mark.parametrize("name", [
+    "Ultimate Valkyrie (Black Edition)", "Ultimate Dark Valkyrie",
+])
+def test_allowed_valkyrie_exceptions_can_fuse(name):
+    p, iid = profile_with(name)
+    bid = P.bey_id({"name": name})
+    assert P.rejection_dialogue(bid) is None
+    state, created = P.begin_fusion(p, iid, bid, now=1000)
+    assert created and state["bey_id"] == bid
+    assert not P.ready(state, now=1000+86399)
+    assert P.ready(state, now=1000+86400)
+
+
+@pytest.mark.asyncio
+async def test_fusion_dm_worker_waits_until_ready_and_survives_restart(monkeypatch, tmp_path):
+    from cogs.story.corruption_notifications import CorruptionNotifications
+    from utils import database as DB
+    from utils.userstore import UserStore
+
+    path = str(tmp_path / "fusion-notices.db")
+    store = UserStore(path)
+    store.ensure_ready()
+    monkeypatch.setattr(DB, "USER_STORE", store)
+    uid = 55
+    p = DB._default_profile(str(uid))
+    p.update(inventory=["Ace Dragon", "Ace Dragon"], active_beyblade="Ace Dragon")
+    BC.reconcile(p)
+    iid, pending_iid = [e["instance_id"] for e in p["bey_instances"]]
+    bid = P.bey_id({"name": "Ace Dragon"})
+    now = time.time()
+    P.begin_fusion(p, iid, bid, now=now-P.FUSION_SECONDS-10)
+    P.begin_fusion(p, pending_iid, bid, now=now)
+    store.put_one(str(uid), p)
+    dm = AsyncMock(side_effect=[RuntimeError("temporary Discord outage"), None, None])
+    bot = SimpleNamespace(get_user=lambda u: SimpleNamespace(send=dm), fetch_user=AsyncMock())
+    try:
+        # Failure is retried; it never changes the actual form or its deadline.
+        await CorruptionNotifications(bot).poll()
+        assert dm.await_count == 1
+        stale = await DB.get_user(uid)
+        assert not P.owned_record(stale, iid).get(P.FUSION_NOTICE_STATUS)
+        assert P.ready(P.owned_record(stale, iid))
+        store.close()
+        store = UserStore(path)
+        store.ensure_ready()
+        monkeypatch.setattr(DB, "USER_STORE", store)
+        notifier = CorruptionNotifications(bot)
+        await asyncio.gather(notifier.poll(), notifier.poll())
+        assert dm.await_count == 2
+        message = dm.await_args.kwargs["embed"]
+        assert message.title == "🌑 Corruption fusion complete"
+        assert "Ace Dragon" in message.description and "**C**" in message.description
+        current = await DB.get_user(uid)
+        assert P.owned_record(current, iid)[P.FUSION_NOTICE_STATUS] == "sent"
+        assert not P.owned_record(current, pending_iid).get(P.FUSION_NOTICE_STATUS)
+        # A stale battle save cannot resurrect a delivered notice.
+        await DB.update_user(uid, stale, touch=False)
+        await CorruptionNotifications(bot).poll()
+        assert dm.await_count == 2
+        assert P.owned_record(await DB.get_user(uid), iid)[P.FUSION_NOTICE_STATUS] == "sent"
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_rejection_dm_retry_and_closed_dms_do_not_change_rewards(monkeypatch, tmp_path):
+    import discord
+    from cogs.story.corruption_notifications import CorruptionNotifications
+    from utils import database as DB
+    from utils.userstore import UserStore
+
+    store = UserStore(str(tmp_path / "rejection-notices.db"))
+    store.ensure_ready()
+    monkeypatch.setattr(DB, "USER_STORE", store)
+    p = DB._default_profile("55")
+    p.update(inventory=["NEMESIS ÆTHERION org", "Ace Dragon"], active_beyblade="NEMESIS ÆTHERION org")
+    BC.reconcile(p)
+    iid, other = [e["instance_id"] for e in p["bey_instances"]]
+    bid = P.bey_id({"name": "NEMESIS ÆTHERION org"})
+    result = P.settle_unknown_victory(p, iid, bid, "attempt")
+    assert result[:2] == (None, False) and "god" in result[2]["dialogue"]
+    P.begin_fusion(p, other, P.bey_id({"name": "Ace Dragon"}), now=time.time()-P.FUSION_SECONDS-10)
+    store.put_one("55", p)
+    closed = discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "DMs closed")
+    dm = AsyncMock(side_effect=[RuntimeError("temporary Discord outage"), None, closed])
+    sender = SimpleNamespace(send=dm)
+    bot = SimpleNamespace(get_user=lambda u: sender, fetch_user=AsyncMock())
+    try:
+        first = CorruptionNotifications(bot)
+        await first.deliver_rejection(55, "attempt", recipient=sender)
+        stale = await DB.get_user(55)
+        assert "attempt" in stale[P.REJECTION_NOTICES]
+        assert not P.owned_record(stale, iid)
+        assert P.instance(stale, iid)
+        notifier = CorruptionNotifications(bot)
+        await notifier.poll()
+        assert dm.await_count == 3
+        assert "Corruption Rejected" in dm.await_args_list[1].kwargs["embed"].title
+        assert "You dare offer corruption to a god?" in dm.await_args_list[1].kwargs["embed"].description
+        assert dm.await_args_list[2].kwargs["embed"].title == "🌑 Corruption fusion complete"
+        current = await DB.get_user(55)
+        assert not current.get(P.REJECTION_NOTICES)
+        assert P.owned_record(current, other)[P.FUSION_NOTICE_STATUS] == "unavailable"
+        assert P.ready(P.owned_record(current, other))
+        assert not P.owned_record(current, iid) and P.instance(current, iid)
+        await DB.update_user(55, stale, touch=False)
+        await notifier.poll()
+        assert dm.await_count == 3
     finally:
         store.close()

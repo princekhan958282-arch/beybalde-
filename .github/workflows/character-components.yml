@@ -13,6 +13,11 @@ on:
       - 'cogs/battle/**'
       - 'cogs/abilities/**'
       - 'cogs/story/story_ai.py'
+      - 'cogs/story/unknown.py'
+      - 'cogs/story/corruption_panel.py'
+      - 'cogs/story/corruption_notifications.py'
+      - 'cogs/story/story_cog.py'
+      - 'tests/test_unknown_corruption.py'
       - 'cogs/vote.py'
       - 'cogs/economy/**'
       - 'cogs/ui/**'
@@ -45,7 +50,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install test dependencies
-        run: python -m pip install 'discord.py>=2.6' python-dotenv pillow playwright 'PyMySQL[rsa]==1.1.1'
+        run: python -m pip install 'discord.py>=2.6' python-dotenv pillow playwright 'PyMySQL[rsa]==1.1.1' pytest pytest-asyncio
       - name: Migration, equipment and SQLite restart
         run: |
           python -m unittest tools.test_vote_rewards
@@ -56,6 +61,8 @@ jobs:
           python -m unittest tools.test_hp_balance
       - name: PvP, Boss, Story, inventory controls and battle snapshots
         run: python tools/test_component_battles.py
+      - name: Unknown encounter and physical Corruption progression
+        run: python -m pytest -q tests/test_unknown_corruption.py
       - name: Startup registration without a Discord login
         env:
           BEYCORD_AUTO_INSTALL: '0'

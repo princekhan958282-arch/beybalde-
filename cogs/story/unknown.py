@@ -240,12 +240,24 @@ async def run_unknown(cog, interaction):
                                name="Unknown CM", difficulty="grandmaster", previous=first)
         if not _clean_win(final, uid):
             return await settle_unknown_defeat(channel, uid, iid, winning_id, final, token)
-        record, created = await mutate_user(uid, lambda p: P.begin_fusion(p, iid, winning_id))
+        record, created, rejection = await mutate_user(uid, lambda p: P.settle_unknown_victory(
+            p, iid, winning_id, token))
+        if rejection:
+            from .corruption_notifications import rejection_embed
+            try:
+                return await channel.send(embed=rejection_embed(rejection))
+            finally:
+                # The same durable DM can be retried by the worker, even if
+                # the public channel is gone or the bot restarts after victory.
+                try:
+                    await cog.corruption_notifications.deliver_rejection(uid, token, recipient=player)
+                except Exception:
+                    log.exception("Rejection DM saved for retry")
         if created:
             await channel.send(embed=discord.Embed(title="Corruption inherited",
-                description=f"**{entry['name']}** begins its 48-hour fusion.\n"
-                            f"Corruption unlocks <t:{int(record['ready_at'])}:R>.\n"
-                            "Use `;corruption` to track fusion privately and `;info` after fusion.",
+                description=f"**{entry['name']}** begins its 24-hour fusion.\n"
+                            f"Corruption unlocks <t:{int(P.fusion_ready_at(record))}:R>.\n"
+                            "You will receive a private DM once fusion completes. Use `;corruption` to track fusion privately and `;info` after fusion.",
                 colour=0x79001D))
     except Exception:
         log.exception("Unknown encounter failed")
@@ -306,7 +318,7 @@ class UnknownView(discord.ui.View):
     def embed(self):
         return discord.Embed(title="🌑 Unknown's Return",
             description="Complete the Trial of the Abyss: Power → Endurance → Will.\n"
-                        "Defeat Unknown in both phases to inherit Corruption for your equipped Bey.\n\n"
+                        "Defeat Unknown in both phases to inherit Corruption for an eligible equipped Bey (24-hour fusion). Some Beys reject the dark power even after victory.\n\n"
                         "⚠️ **Risk:** a loss or forfeit against Unknown (either phase) permanently destroys the exact Bey you used. Trials and draws do not destroy it.\n"
                         "🌑 Unknown’s Special deals true damage and breaks 50% DEF for the next 3 turns. After every third turn, Unknown steals up to 3 battle stamina. After turn 10 of either phase, all your HP recovery is sealed. Battle Stamina recovery remains available.",
             colour=0x452758)
