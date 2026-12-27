@@ -302,21 +302,21 @@ class RealRounds(unittest.IsolatedAsyncioTestCase):
 
         # At 10 Conquest stacks, Critical Strike and Critical Hit each get
         # their 65% chance. A Critical Strike must not cancel the separate Hit roll.
-        async def dual_crit_attack(rolls):
+        async def dual_crit_attack(rolls, critical_hit_roll):
             s_dual = make_session(azeroth_veyrath, "Defense")
             s_dual.ability.counters[(P, "Imperial Conquest_stacks")] = 10
             roll_iter = iter(rolls)
             s_dual.type_gimmicks.rng = lambda it=roll_iter: next(it, 0.99)
             before = s_dual.hp[E]
             s_dual.moves = {P: "attack", E: "charge"}
-            with patch("cogs.abilities.ability_engine.random.random", return_value=0.99):
+            with patch("cogs.abilities.ability_engine.random.random", return_value=critical_hit_roll):
                 await s_dual._BattleSession__resolve_round_body()
             rendered = " ".join(str(m["embed"].to_dict() if isinstance(m, dict) and m.get("embed") else m)
                                 for m in s_dual.channel.sent)
             return before - s_dual.hp[E], rendered
 
-        strike_only_damage, strike_only_log = await dual_crit_attack([0.01, 0.99])
-        both_crit_damage, both_crit_log = await dual_crit_attack([0.01, 0.01])
+        strike_only_damage, strike_only_log = await dual_crit_attack([0.01, 0.99], 0.99)
+        both_crit_damage, both_crit_log = await dual_crit_attack([0.01, 0.99], 0.01)
         self.assertNotIn("Critical Hit!", strike_only_log)
         self.assertIn("Critical Hit!", both_crit_log)
         self.assertGreater(both_crit_damage, strike_only_damage)
