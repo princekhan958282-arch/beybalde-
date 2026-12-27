@@ -64,7 +64,7 @@ def _dummy_interaction(user: SimpleNamespace, *, values: list[str] | None = None
     )
     followup = SimpleNamespace(send=AsyncMock())
     data = {"values": values} if values is not None else {}
-    return SimpleNamespace(user=user, response=resp, followup=followup, data=data)
+    return SimpleNamespace(user=user, response=resp, followup=followup, data=data, edit_original_response=AsyncMock())
 
 
 class DeckPersistenceAndSyncTests(unittest.TestCase):
@@ -543,6 +543,100 @@ class DeckAsyncIntegrationTests(unittest.IsolatedAsyncioTestCase):
         p1_after = await DB.get_user(1)
         self.assertEqual(BD.get_deck_slots(p1_after)[2]["name"], "Dead Phoenix")
 
+    async def test_blind_pick_acknowledges_before_expensive_preview_and_computes_once(self):
+        import threading
+        self._seed_player(70, ["Dranzer"] + ["Victory Valkyrie"] * 57)
+        p = await DB.get_user(70)
+        m = _member(70, "SlowInventory")
+        view = BlindDeckPickView([(m, BD.filled_deck_slots(p))], profiles={m.id:p})
+        choose = next(c for c in view.children if c.label == "Choose Beyblade")
+        inter = _dummy_interaction(m)
+        inter.edit_original_response = AsyncMock()
+        event_loop_thread = threading.get_ident()
+        render_calls = []
+        original = view._slot_previews_for
+
+        def render(uid):
+            render_calls.append((inter.response.defer.await_count, threading.get_ident()))
+            return original(uid)
+
+        with patch.object(view, "_slot_previews_for", side_effect=render):
+            await choose.callback(inter)
+        inter.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+        inter.edit_original_response.assert_awaited_once()
+        self.assertEqual(len(render_calls), 1)
+        self.assertEqual(render_calls[0][0], 1, "Must acknowledge before building any fighter stats")
+        self.assertNotEqual(render_calls[0][1], event_loop_thread, "Preview must not block Discord's event loop")
+        self.assertNotIn("view", inter.response.send_message.call_args.kwargs if inter.response.send_message.called else {})
+        self.assertIsInstance(inter.edit_original_response.call_args.kwargs["view"], PrivateSlotPickView)
+
+    async def test_blind_pick_repeated_clicks_share_preview_and_keep_it_private(self):
+        import asyncio, time
+        self._seed_player(71, ["Dranzer","Draciel F","Dead Phoenix"]+["Victory Valkyrie"]*1997)
+        await DB.mutate_user(71, lambda p:(BD.set_deck_slot(p,1,bey_name="Draciel F"),BD.set_deck_slot(p,2,bey_name="Dead Phoenix")))
+        p = await DB.get_user(71)
+        m = _member(71, "LargeInventory")
+        view = BlindDeckPickView([(m, BD.filled_deck_slots(p))], profiles={m.id:p})
+        choose = next(c for c in view.children if c.label == "Choose Beyblade")
+        first, second = _dummy_interaction(m), _dummy_interaction(m)
+        original = view._slot_previews_for
+        calls = []
+        def slow_preview(uid):
+            calls.append(uid)
+            time.sleep(.05)
+            return original(uid)
+        with patch.object(view, "_slot_previews_for", side_effect=slow_preview):
+            await asyncio.gather(choose.callback(first), choose.callback(second))
+        self.assertEqual(calls, [m.id])
+        for inter in (first, second):
+            inter.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+            for name in ("Dranzer","Draciel F","Dead Phoenix"):
+                self.assertIn(name, str(inter.edit_original_response.call_args.kwargs["embed"].to_dict()))
+            self.assertIsInstance(inter.edit_original_response.call_args.kwargs["view"], PrivateSlotPickView)
+            inter.response.send_message.assert_not_awaited()
+
+    async def test_blind_pick_expired_interaction_no_render_and_retry_works(self):
+        self._seed_player(72, ["Dranzer"])
+        p = await DB.get_user(72)
+        m = _member(72, "Retry")
+        view = BlindDeckPickView([(m, BD.filled_deck_slots(p))], profiles={m.id:p})
+        choose = next(c for c in view.children if c.label == "Choose Beyblade")
+        expired = _dummy_interaction(m)
+        expired.response.defer.side_effect = discord.NotFound(
+            SimpleNamespace(status=404, reason="Not Found"),
+            {"code":10062, "message":"Unknown interaction"})
+        with patch.object(view, "_slot_previews_for", wraps=view._slot_previews_for) as render:
+            await choose.callback(expired)
+            render.assert_not_called()
+            retry = _dummy_interaction(m)
+            await choose.callback(retry)
+            self.assertEqual(render.call_count,1)
+            retry.edit_original_response.assert_awaited_once()
+        self.assertFalse(view.cancelled)
+
+    async def test_blind_pick_preview_timeout_preserves_privacy_and_cancels(self):
+        import asyncio
+        self._seed_player(73, ["Dranzer"])
+        p = await DB.get_user(73)
+        m = _member(73,"Timeout")
+        view = BlindDeckPickView([(m,BD.filled_deck_slots(p))],profiles={m.id:p})
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def slow(_uid):
+            entered.set()
+            await release.wait()
+            return view._slot_previews_for(m.id)
+        choose = next(c for c in view.children if c.label == "Choose Beyblade")
+        inter = _dummy_interaction(m)
+        with patch.object(view, "_previews_for", side_effect=slow):
+            task = asyncio.create_task(choose.callback(inter))
+            await entered.wait()
+            inter.response.defer.assert_awaited_once_with(ephemeral=True,thinking=True)
+            await view.mark_timed_out()
+            release.set()
+            await task
+        self.assertIn("timed out", inter.edit_original_response.call_args.kwargs["content"])
+        self.assertNotIn("view", inter.edit_original_response.call_args.kwargs)
+
     async def test_1v1_blind_3slot_ephemeral_ui_reveal_and_launch(self):
         copy_doc = BC_BOSS.roll_copy(BI_BOSS.REGISTRY["drakos"], rng=random.Random(23))
         self._seed_player(
@@ -605,9 +699,8 @@ class DeckAsyncIntegrationTests(unittest.IsolatedAsyncioTestCase):
             # Player 10 opens private ephemeral UI
             p10_open = _dummy_interaction(m10)
             await choose_btn.callback(p10_open)
-            p10_open.response.send_message.assert_awaited_once()
-            p10_kw = p10_open.response.send_message.call_args.kwargs
-            self.assertTrue(p10_kw["ephemeral"])
+            p10_open.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+            p10_kw = p10_open.edit_original_response.call_args.kwargs
             priv10_embed: discord.Embed = p10_kw["embed"]
             priv10_view: PrivateSlotPickView = p10_kw["view"]
             priv10_text = str(priv10_embed.to_dict())
@@ -646,8 +739,8 @@ class DeckAsyncIntegrationTests(unittest.IsolatedAsyncioTestCase):
             # Player 11 opens private ephemeral UI and locks in Slot 2 (Vanish Fafnir)
             p11_open = _dummy_interaction(m11)
             await choose_btn.callback(p11_open)
-            p11_kw = p11_open.response.send_message.call_args.kwargs
-            self.assertTrue(p11_kw["ephemeral"])
+            p11_open.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+            p11_kw = p11_open.edit_original_response.call_args.kwargs
             priv11_view: PrivateSlotPickView = p11_kw["view"]
             self.assertEqual(
                 [c.label for c in priv11_view.children if isinstance(c, discord.ui.Button)],
@@ -733,13 +826,13 @@ class DeckAsyncIntegrationTests(unittest.IsolatedAsyncioTestCase):
             # m20 locks in Slot 2 (Draciel F)
             open20 = _dummy_interaction(m20)
             await choose_btn.callback(open20)
-            priv20: PrivateSlotPickView = open20.response.send_message.call_args.kwargs["view"]
+            priv20: PrivateSlotPickView = open20.edit_original_response.call_args.kwargs["view"]
             await priv20.children[1].callback(_dummy_interaction(m20))
 
             # m21 opens menu but fails to pick before timeout
             open21 = _dummy_interaction(m21)
             await choose_btn.callback(open21)
-            late_priv["view"] = open21.response.send_message.call_args.kwargs["view"]
+            late_priv["view"] = open21.edit_original_response.call_args.kwargs["view"]
 
             await view_obj.on_timeout()
 
@@ -828,13 +921,13 @@ class DeckAsyncIntegrationTests(unittest.IsolatedAsyncioTestCase):
             # Verify spin_direction appears in private preview for left-spin Vanish Fafnir
             o41 = _dummy_interaction(m41)
             await choose_btn.callback(o41)
-            self.assertIn("LEFT-Spin", str(o41.response.send_message.call_args.kwargs["embed"].to_dict()))
-            priv41: PrivateSlotPickView = o41.response.send_message.call_args.kwargs["view"]
+            self.assertIn("LEFT-Spin", str(o41.edit_original_response.call_args.kwargs["embed"].to_dict()))
+            priv41: PrivateSlotPickView = o41.edit_original_response.call_args.kwargs["view"]
             await priv41.children[1].callback(_dummy_interaction(m41))  # Vanish Fafnir (Slot 2)
 
             o40 = _dummy_interaction(m40)
             await choose_btn.callback(o40)
-            priv40: PrivateSlotPickView = o40.response.send_message.call_args.kwargs["view"]
+            priv40: PrivateSlotPickView = o40.edit_original_response.call_args.kwargs["view"]
             await priv40.children[2].callback(_dummy_interaction(m40))  # Dead Phoenix (Slot 3)
 
         async def fake_send(*args, **kwargs):

@@ -472,8 +472,8 @@ class BattleCog(commands.Cog, name="Battle"):
             if not blade1 or not blade2:
                 return await ctx.send("❌ One of the selected Beyblades could not be resolved.")
 
-            vs_embed = build_vs_reveal_embed(
-                ctx.author, c_profile, c_entry,
+            vs_embed = await asyncio.to_thread(
+                build_vs_reveal_embed, ctx.author, c_profile, c_entry,
                 opponent, o_profile, o_entry,
                 ranked=ranked,
                 bey_level=bey_level,
