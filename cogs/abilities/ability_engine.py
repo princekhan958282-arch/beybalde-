@@ -2681,6 +2681,15 @@ class AbilityEngine:
                     and azeroth.is_veyrath_bey(self.session, mover_key)
                 )
             ):
+                # Azeroth can land both independent effects: preserve the
+                # already-active type Critical Strike before applying Hit.
+                if natural:
+                    before_crit = dmg_dealt
+                    after_crit = engine.critical(mover_key, move, dmg_dealt, logs)
+                    dmg_dealt = self.apply_incoming_crit_mitigation(
+                        other_key, before_crit, after_crit
+                    )
+                    self.last_hit_was_crit = True
                 eff_mult = self.mitigate_crit_multiplier(other_key, crit_dmg_mult)
                 dmg_dealt *= eff_mult
                 self.last_hit_was_crit = True
