@@ -66,6 +66,73 @@ class BulkSaleTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(view.bulk_sale)
         return view
 
+    async def test_stale_profile_write_cannot_resurrect_sold_beys(self):
+        cached = await DB.get_user(self.me.id)
+        quote = build_quote(cached, self.me.id)
+        sold, earned, balance = await DB.mutate_user(
+            self.me.id, lambda p: settle_bulk_sale(p, self.me.id, quote))
+        self.assertEqual(len(sold), 57)
+        cached["xp"] += 10
+        with self.assertRaisesRegex(ValueError, "Stale .*sale"):
+            await DB.update_user(self.me.id, cached)
+        fresh = await DB.get_user(self.me.id)
+        self.assertEqual(fresh["inventory"], ["Dranzer"])
+        self.assertEqual(fresh["coins"], balance)
+
+    async def test_sale_receipt_survives_discord_edit_failure(self):
+        view = await self.open()
+        await self.button(view, "Select All").callback(self.interaction())
+        await self.button(view, "Preview Sale").callback(self.interaction())
+        inter = self.interaction()
+        inter.edit_original_response.side_effect = discord.HTTPException(
+            SimpleNamespace(status=500, reason="Server Error"), "test failure")
+        await self.button(view, "Confirm Sell 57").callback(inter)
+        self.assertEqual((await DB.get_user(self.me.id))["inventory"], ["Dranzer"])
+        inter.followup.send.assert_awaited_once()
+        self.assertIn("57", str(inter.followup.send.call_args))
+
+    async def test_transaction_failure_has_explicit_message_and_no_sale(self):
+        view = await self.open()
+        await self.button(view, "Select All").callback(self.interaction())
+        await self.button(view, "Preview Sale").callback(self.interaction())
+        inter = self.interaction()
+        with patch("cogs.ui.inventory_bulk_sale.mutate_user", AsyncMock(side_effect=RuntimeError("db offline"))):
+            await self.button(view, "Confirm Sell 57").callback(inter)
+        inter.followup.send.assert_awaited_once()
+        self.assertIn("Couldn't verify the sale", str(inter.followup.send.call_args))
+        self.assertEqual(len((await DB.get_user(self.me.id))["inventory"]),58)
+        self.assertIsNone(view.bulk_sale.preview)
+
+    async def test_chat_xp_and_bulk_sale_do_not_clobber_inventory_or_coins(self):
+        import asyncio
+        from cogs.economy import chat_xp
+        from utils import trainer_levels as TL
+        quote = build_quote(await DB.get_user(self.me.id), self.me.id)
+        message = SimpleNamespace(channel=SimpleNamespace(send=AsyncMock()), author=self.me)
+        cog = chat_xp.ChatXPCog(None)
+        with patch.object(chat_xp.random, "randint", return_value=50):
+            _, outcome = await asyncio.gather(cog._award(message, self.me.id),
+                DB.mutate_user(self.me.id, lambda p: settle_bulk_sale(p,self.me.id,quote)))
+        p = await DB.get_user(self.me.id)
+        self.assertEqual(p["inventory"], ["Dranzer"])
+        self.assertEqual(len(outcome[0]),57)
+        self.assertEqual(p["xp"],50)
+        self.assertEqual(p["bey_progress"]["Dranzer"]["xp"],50)
+        self.assertEqual(p["coins"],100 + outcome[1] + TL.level_up_payout(TL.level_from_xp(0), TL.level_from_xp(50)))
+
+    async def test_two_rapid_confirmation_clicks_pay_once(self):
+        import asyncio
+        view = await self.open()
+        await self.button(view, "Select All").callback(self.interaction())
+        await self.button(view, "Preview Sale").callback(self.interaction())
+        first, second = self.interaction(), self.interaction()
+        confirm = self.button(view, "Confirm Sell 57")
+        await asyncio.gather(confirm.callback(first), confirm.callback(second))
+        p = await DB.get_user(self.me.id)
+        price = BEY_QUICKSELL_VALUE[DB.get_beyblade("Victory Valkyrie")["rarity"]]
+        self.assertEqual(p["coins"], 100 + price * 57)
+        self.assertEqual(p["inventory"], ["Dranzer"])
+
     async def test_select_57_whole_stack_and_confirm_exact_value(self):
         view = await self.open()
         options = self.selector(view).options

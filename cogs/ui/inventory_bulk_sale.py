@@ -1,6 +1,8 @@
 """Inventory-owned, paginated multiselect and explicit bulk-sale confirmation."""
 from __future__ import annotations
 
+import logging
+
 import discord
 
 from utils.database import get_user, mutate_user
@@ -8,6 +10,7 @@ from utils.bey_bulk_sale import build_quote, restrict_quote, settle_bulk_sale
 from utils.mobile_ui import trunc
 
 PAGE_SIZE = 12
+log = logging.getLogger(__name__)
 
 
 class BulkSalePanel:
@@ -168,6 +171,9 @@ class BulkSalePanel:
             self.preview = restrict_quote(chosen, fresh)
             self.page = 0
             await self.view._refresh(interaction)
+        except Exception:
+            log.exception("Could not refresh bulk-sale preview")
+            await self.view._error(interaction, "Couldn't refresh the sale preview. Reopen inventory and try again.")
         finally:
             self.busy = False
 
@@ -181,13 +187,31 @@ class BulkSalePanel:
         requested = sum(g.count for g in snapshot)
         try:
             await self.view._defer_update(interaction)
-            sold, earned, balance = await mutate_user(
-                self.view.owner.id,
-                lambda p: settle_bulk_sale(p, self.view.owner.id, snapshot))
+            try:
+                sold, earned, balance = await mutate_user(
+                    self.view.owner.id,
+                    lambda p: settle_bulk_sale(p, self.view.owner.id, snapshot))
+            except Exception:
+                log.exception("Bulk-sale settlement failed")
+                # Do not silently repeat a destructive transaction if the
+                # connection failed while returning its result.
+                self.preview = None
+                self.selected.clear()
+                await self.view._error(interaction, "Couldn't verify the sale. Reopen inventory to check your balance before retrying.")
+                return
             self.receipt = (len(sold), earned, balance, requested)
             self.preview = None
             self.selected.clear()
-            await self.view._refresh(interaction)
+            try:
+                await self.view._refresh(interaction)
+            except discord.HTTPException:
+                # The transaction is already committed. A broken message edit
+                # must not lose the receipt or repeat the sale.
+                log.warning("Bulk-sale receipt edit failed; sending follow-up")
+                await interaction.followup.send(
+                    f"Sold {len(sold):,} Bey(s) for {earned:,} coins. New balance: {balance:,}. "
+                    f"{requested-len(sold):,} skipped. Reopen `;inv` to refresh.",
+                    ephemeral=True)
         finally:
             self.busy = False
 

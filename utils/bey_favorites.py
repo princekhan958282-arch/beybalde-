@@ -6,6 +6,11 @@ physical IDs, never a name/count that might select another copy after a trade.
 from collections import Counter
 
 KEY = "favorite_bey_ids"
+SALE_REVISION = "inventory_sale_revision"
+
+
+def bump_sale_revision(profile):
+    profile[SALE_REVISION] = int(profile.get(SALE_REVISION, 0) or 0) + 1
 
 
 def favorite_ids(profile):
@@ -98,4 +103,6 @@ def settle_auto_sale(profile, prices_by_id, *, keep_one=True):
     removed = remove_auto_sale_ids(profile, prices_by_id, keep_one=keep_one)
     earned = sum(prices_by_id[e["instance_id"]] for e in removed)
     profile["coins"] = profile.get("coins", 0) + earned
+    if removed:
+        bump_sale_revision(profile)
     return removed, earned, profile["coins"]

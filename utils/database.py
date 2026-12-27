@@ -393,6 +393,9 @@ def _update_user_sync(user_id: int, profile: dict, touch: bool = True) -> None:
     with _users_lock:
         def save(current):
             if current:
+                from .bey_favorites import SALE_REVISION
+                if int(profile.get(SALE_REVISION, 0) or 0) != int(current.get(SALE_REVISION, 0) or 0):
+                    raise ValueError("Stale inventory sale; reload before saving.")
                 from .corruption_progress import PERSISTENT_FIELDS, REVISION
                 if int(profile.get(REVISION, 0)) != int(current.get(REVISION, 0)):
                     raise ValueError("Stale Corruption inventory; reload before saving.")
@@ -686,23 +689,19 @@ def add_beyblade_instance_to_inventory(user_id: int, beyblade_name: str) -> str 
     must report that refusal rather than assume the bey landed.
     """
     from utils.inventory import can_add
+    from .bey_components import reconcile
     with _users_lock:
-        uid     = str(user_id)
-        profile = USER_STORE.get_one(uid) or _default_profile(uid)
-        # Refuse rather than overflow. Returning False was already this
-        # function's contract, so every caller has somewhere to put the
-        # refusal — but only three of the nine sites that add a bey come
-        # through here, and the other six check `inventory.require_room`
-        # themselves BEFORE they take anyone's money.
-        if not can_add(profile):
-            return None
-        profile.setdefault("inventory", []).append(beyblade_name)
-        if profile.get("active_beyblade") is None:
-            profile["active_beyblade"] = beyblade_name
-        from .bey_components import reconcile
-        reconcile(profile)
-        USER_STORE.put_one(uid, profile)
-        return profile["bey_instances"][-1]["instance_id"]
+        uid = str(user_id)
+        def grant(profile):
+            profile = profile or _default_profile(uid)
+            if not can_add(profile):
+                return None, None
+            profile.setdefault("inventory", []).append(beyblade_name)
+            if profile.get("active_beyblade") is None:
+                profile["active_beyblade"] = beyblade_name
+            reconcile(profile)
+            return profile, profile["bey_instances"][-1]["instance_id"]
+        return USER_STORE.mutate_one(uid, grant)
 
 
 def set_active_beyblade(user_id: int, beyblade_name: str) -> bool:

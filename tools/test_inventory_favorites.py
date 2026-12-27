@@ -50,6 +50,40 @@ class InventoryFavoriteTests(unittest.IsolatedAsyncioTestCase):
     def select(view, row):
         return next(c for c in view.children if c.row == row and isinstance(c, discord.ui.Select))
 
+    async def test_refresh_same_name_boss_copies_by_exact_id(self):
+        from cogs.battle.boss import boss_copy as BC, boss_info as BI
+        import random
+        a = BC.roll_copy(BI.REGISTRY["drakos"], rng=random.Random(1))
+        b = BC.roll_copy(BI.REGISTRY["drakos"], rng=random.Random(2))
+        await DB.mutate_user(10, lambda p: [BC.grant_copy(p, e) for e in (a,b)])
+        view = await InventoryView.create(self.me,self.me)
+        old = view._cache["copy"][-1]
+        self.assertEqual(view._find_refreshed(old)["id"], old["id"])
+
+    async def test_boss_copy_sell_requires_confirmation_and_pays_exact_roll_once(self):
+        from cogs.battle.boss import boss_copy as BC, boss_info as BI
+        import random, asyncio
+        a = BC.roll_copy(BI.REGISTRY["drakos"], rng=random.Random(1))
+        b = BC.roll_copy(BI.REGISTRY["drakos"], rng=random.Random(2))
+        await DB.mutate_user(10, lambda p: [BC.grant_copy(p,e) for e in (a,b)])
+        v = await InventoryView.create(self.me,self.me)
+        await self.select(v,0).callback(self.interaction("copy"))
+        target = v._page_items()[-1]
+        await self.select(v,2).callback(self.interaction(str(len(v._page_items())-1)))
+        self.assertEqual(v.detail["id"], target["id"])
+        await self.select(v,0).callback(self.interaction("sell"))
+        self.assertEqual(len((await DB.get_user(10))["boss_copies"]), 2)
+        cancel = next(c for c in v.children if isinstance(c,discord.ui.Button) and c.label=="Cancel")
+        await cancel.callback(self.interaction(""))
+        self.assertEqual(len((await DB.get_user(10))["boss_copies"]), 2)
+        await self.select(v,0).callback(self.interaction("sell"))
+        confirm = next(c for c in v.children if isinstance(c,discord.ui.Button) and "Confirm Sell" in c.label)
+        await asyncio.gather(confirm.callback(self.interaction("")), confirm.callback(self.interaction("")))
+        p = await DB.get_user(10)
+        self.assertEqual(len(p["boss_copies"]),1)
+        self.assertNotEqual(p["boss_copies"][0]["id"],target["id"])
+        self.assertEqual(p["coins"], 1000000 + BC.sell_value(target["copy"],target["src"]))
+
     async def test_star_exact_copy_from_select_and_browse(self):
         view = await InventoryView.create(self.me, self.me)
         await self.select(view, 2).callback(self.interaction("0"))

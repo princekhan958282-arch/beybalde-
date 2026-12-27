@@ -797,7 +797,7 @@ class ShopCog(commands.Cog, name="Shop"):
                 f"Unequip or swap it in `;deck` before quick-selling."
             )
 
-        from utils.bey_favorites import protected_sale_ids
+        from utils.bey_favorites import protected_sale_ids, bump_sale_revision
         protected = protected_sale_ids(profile)
         sale_id = next((e["instance_id"] for e in profile.get("bey_instances", [])
                         if e["name"].casefold() == match.casefold() and e["instance_id"] not in protected), None)
@@ -862,6 +862,7 @@ class ShopCog(commands.Cog, name="Shop"):
                 raise EquipmentError("That copy is now favorited or otherwise protected.")
             detach_bey(current, sale_id, prefer_unequipped=True)
             current["coins"] = current.get("coins", 0) + payout
+            bump_sale_revision(current)
             return current["coins"]
         try:
             new_coins = await mutate_user(ctx.author.id, do_quicksell)

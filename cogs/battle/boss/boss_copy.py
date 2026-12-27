@@ -30,7 +30,7 @@ import time
 import uuid
 from typing import Optional
 
-from utils.database import get_user, update_user
+from utils.database import get_user, update_user, mutate_user
 
 # ── Roll odds ─────────────────────────────────────────────────────────────────
 # One in ten million, as specified. Worth knowing what that means in practice:
@@ -406,17 +406,12 @@ def _copy_theme(copy: dict, profile_src: dict) -> dict:
 # instance; active_copy empty -> active_beyblade names a database blade. Use
 # equipped_blade() rather than reading either field directly.
 
-async def remove_copy(user_id: int, copy_id: str) -> Optional[dict]:
-    """Delete one copy by id. Returns the removed instance, or None."""
-    profile = await get_user(user_id)
-    copies  = list(profile.get("boss_copies") or [])
+def _remove_copy(profile: dict, copy_id: str) -> Optional[dict]:
+    copies = list(profile.get("boss_copies") or [])
     for i, c in enumerate(copies):
         if str(c.get("id", "")).lower() == str(copy_id).lower():
             gone = copies.pop(i)
             profile["boss_copies"] = copies
-            # An equipped copy that gets sold must not leave the profile
-            # pointing at an instance that no longer exists — every battle
-            # would then fall back to "Unequipped" with no explanation.
             if str(profile.get("active_copy") or "").lower() == str(copy_id).lower():
                 profile["active_copy"] = None
                 profile["active_beyblade"] = None
@@ -427,9 +422,32 @@ async def remove_copy(user_id: int, copy_id: str) -> Optional[dict]:
                     if isinstance(slot, dict) and slot.get("kind") == "copy" and str(slot.get("id", "")).lower() == str(copy_id).lower():
                         deck[idx] = None
             reconcile_deck(profile)
-            await update_user(user_id, profile)
             return gone
     return None
+
+
+async def remove_copy(user_id: int, copy_id: str) -> Optional[dict]:
+    """Delete one copy by exact ID, atomically."""
+    return await mutate_user(user_id, lambda p: _remove_copy(p, copy_id))
+
+
+async def sell_copy(user_id: int, copy_id: str, quoted_value: int) -> Optional[dict]:
+    """Settle the visible quote and exact removal in the same transaction."""
+    from . import boss_info
+    from utils.bey_favorites import bump_sale_revision
+    def settle(profile):
+        copy = next((c for c in profile.get("boss_copies", [])
+                     if str(c.get("id", "")).casefold() == str(copy_id).casefold()), None)
+        if copy is None:
+            return None
+        value = sell_value(copy, boss_info.REGISTRY.get(copy.get("source")))
+        if value != quoted_value:
+            raise ValueError("That copy's sale value changed. Reopen the panel to review it.")
+        gone = _remove_copy(profile, copy_id)
+        profile["coins"] = profile.get("coins", 0) + value
+        bump_sale_revision(profile)
+        return gone
+    return await mutate_user(user_id, settle)
 
 
 async def equipped_copy(user_id: int) -> Optional[dict]:

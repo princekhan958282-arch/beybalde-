@@ -24,6 +24,7 @@ and 12-entry Bey pages still support large collections within Discord limits.
 from __future__ import annotations
 
 import json
+import logging
 import os
 
 import discord
@@ -43,6 +44,7 @@ from cogs.economy.shop import part_penalties as _part_penalties
 
 ITEMS_PER_PAGE = 6
 VIEW_TIMEOUT   = 180
+log = logging.getLogger(__name__)
 
 # Per-tab page size. Beys get the big page — their line is two short ones and
 # a page of 12 is ~900 characters against Discord's 4,096-character embed
@@ -123,6 +125,8 @@ class InventoryView(discord.ui.View):
         self._bey_part_records: dict[str, dict] = {}
         self.parts_mode = False            # "Change Parts" sub-view
         self.bulk_sale = None               # owner-only bulk sale chooser
+        self.copy_sale_quote = None
+        self._copy_sale_busy = False
         self.message: discord.Message | None = None
         self._cache: dict[str, list[dict]] = {}
         self._view_cache: dict[tuple, list[dict]] = {}
@@ -608,6 +612,8 @@ class InventoryView(discord.ui.View):
                 + eq_line
             )
             e.set_footer(text=f"{it['loadout']}  •  ;copy {it['id']} for the card")
+            if self.copy_sale_quote:
+                e.description += f"\n\n⚠️ Sell this exact boss copy for **{self.copy_sale_quote[1]:,} coins**? This cannot be undone."
         elif it["kind"] in ("blader", "avatar", "bit_beast"):
             bn = it.get("bonuses", {}) or {}
             perks = " ".join(
@@ -670,6 +676,8 @@ class InventoryView(discord.ui.View):
                 style=discord.ButtonStyle.secondary)
 
             async def turn(interaction, step=step):
+                if self.detail or self.bulk_sale is not None or self.copy_sale_quote is not None:
+                    return await self._error(interaction, "Return to inventory first.")
                 if step == 0:
                     return await interaction.response.send_modal(
                         InventoryPageModal(self, copies=copies))
@@ -685,6 +693,8 @@ class InventoryView(discord.ui.View):
             fav = discord.ui.Button(label="All Beys" if self.category == "favorite" else "⭐ Favorites",
                                     row=1, style=discord.ButtonStyle.secondary)
             async def open_favorites(interaction):
+                if self.detail or self.bulk_sale is not None or self.copy_sale_quote is not None:
+                    return await self._error(interaction, "Return to inventory first.")
                 self.category = "bey" if self.category == "favorite" else "favorite"
                 self.page, self.detail, self.rarity = 0, None, None
                 self.copy_group, self.copy_page = None, 0
@@ -779,6 +789,23 @@ class InventoryView(discord.ui.View):
 
     def _build_detail_components(self) -> None:
         it = self.detail
+        if self.copy_sale_quote is not None and it["kind"] == "copy":
+            quote = self.copy_sale_quote
+            confirm = discord.ui.Button(label=f"Confirm Sell · {quote[1]:,}", row=0,
+                                        style=discord.ButtonStyle.danger)
+            cancel = discord.ui.Button(label="Cancel", row=0)
+            async def confirm_sale(interaction):
+                await self._confirm_copy_sale(interaction, quote)
+            async def cancel_sale(interaction):
+                if self.copy_sale_quote is not quote or self._copy_sale_busy:
+                    return await self._error(interaction, "That confirmation is no longer current.")
+                self.copy_sale_quote = None
+                await self._refresh(interaction)
+            confirm.callback = confirm_sale
+            cancel.callback = cancel_sale
+            self.add_item(confirm)
+            self.add_item(cancel)
+            return
         if self.parts_mode:
             # Part-swap select for owned parts
             owned = self._cache.get("part", [])
@@ -843,7 +870,7 @@ class InventoryView(discord.ui.View):
 
         async def act(interaction):
             key = (interaction.data.get("values") or [""])[0]
-            if self.detail is not it or self.parts_mode or key not in actions:
+            if self.detail is not it or self.parts_mode or self.bulk_sale is not None or self.copy_sale_quote is not None or key not in actions:
                 return await interaction.response.send_message(
                     "That equipment panel changed. Select the item again.", ephemeral=True)
             await actions[key][1](interaction)
@@ -882,7 +909,7 @@ class InventoryView(discord.ui.View):
             await interaction.response.send_message(message, ephemeral=True)
 
     async def _category_cb(self, interaction: discord.Interaction):
-        if self.bulk_sale is not None:
+        if self.bulk_sale is not None or self.copy_sale_quote is not None:
             return await self._error(interaction, "Return to inventory first.")
         key = (interaction.data.get("values") or [""])[0]
         if key not in dict(CATEGORIES) or (key == "favorite" and not self.can_edit):
@@ -926,6 +953,8 @@ class InventoryView(discord.ui.View):
         await self._refresh(interaction)
 
     async def _select_copy_cb(self, interaction: discord.Interaction):
+        if self.detail or self.bulk_sale is not None or self.copy_sale_quote is not None:
+            return await self._error(interaction, "Return to the copy list first.")
         iid = (interaction.data.get("values") or [""])[0]
         if iid == "__back__":
             return await self._back_cb(interaction)
@@ -938,17 +967,23 @@ class InventoryView(discord.ui.View):
         if not self.detail:
             self.copy_group, self.copy_page = None, 0
         self.detail, self.parts_mode = None, False
+        self.copy_sale_quote = None
         await self._refresh(interaction)
 
     async def _bulk_sale_cb(self, interaction: discord.Interaction):
-        if not self.can_edit or interaction.user.id != self.owner.id or self.bulk_sale is not None:
-            return await self._error(interaction, "Open your own inventory to bulk sell.")
+        if (not self.can_edit or interaction.user.id != self.owner.id or self.bulk_sale is not None
+                or self.detail or self.copy_sale_quote is not None):
+            return await self._error(interaction, "Open your own Bey inventory to bulk sell.")
         from cogs.ui.inventory_bulk_sale import BulkSalePanel
         from utils.bey_bulk_sale import build_quote
         await self._defer_update(interaction)
-        groups = build_quote(await get_user(self.owner.id), self.owner.id)
-        if self.bulk_sale is not None:
-            return await self._error(interaction, "The bulk-sale panel is already open.")
+        try:
+            groups = build_quote(await get_user(self.owner.id), self.owner.id)
+        except Exception:
+            log.exception("Could not open bulk sale")
+            return await self._error(interaction, "Couldn't load the bulk-sale inventory; try again.")
+        if self.bulk_sale is not None or self.detail or self.copy_sale_quote is not None:
+            return await self._error(interaction, "The inventory panel changed. Open Bulk Sell again.")
         self.bulk_sale = BulkSalePanel(self, groups)
         await self._refresh(interaction)
 
@@ -997,11 +1032,14 @@ class InventoryView(discord.ui.View):
         if old["kind"] == "bey":
             return self._physical_bey(old.get("instance_id"))
         for it in self._cache.get(old["kind"], []):
-            if old.get("kind") == "part":
+            if old["kind"] in ("copy", "blader", "avatar", "bit_beast"):
+                if it.get("id") == old.get("id"):
+                    return it
+            elif old["kind"] == "part":
                 if str(it.get("name")).casefold() == str(old.get("name")).casefold():
                     return it
-            elif (it.get("instance_id") == old.get("instance_id") if old.get("instance_id")
-                    else it["name"] == old["name"]):
+            elif (it.get("instance_id") == old.get("instance_id")
+                  if old.get("instance_id") else it["name"] == old["name"]):
                 return it
         return None
 
@@ -1124,21 +1162,47 @@ class InventoryView(discord.ui.View):
         it = self.detail
         if not (it and self.can_edit and it.get("kind") == "copy"):
             return await self._refresh(interaction)
-        await self._defer_update(interaction)
         from cogs.battle.boss import boss_copy as _bc
-        value = _bc.sell_value(it["copy"], it.get("src"))
-        gone  = await _bc.remove_copy(self.owner.id, it["id"])
-        if gone is None:
-            return await self._error(interaction, "That copy is already gone.")
-        prof = await get_user(self.owner.id)
-        prof["coins"] = prof.get("coins", 0) + value
-        await update_user(self.owner.id, prof)
-        await self._load_cache()
-        self.detail = None
+        self.copy_sale_quote = (it["id"], _bc.sell_value(it["copy"], it.get("src")))
         await self._refresh(interaction)
-        await interaction.followup.send(
-            f"🧬 Sold **{gone['name']}** ({gone['grade']} · `#{gone['id']}`) "
-            f"for 🪙 **{value:,}**.", ephemeral=True)
+
+    async def _confirm_copy_sale(self, interaction: discord.Interaction, quote):
+        if (interaction.user.id != self.owner.id or not self.can_edit
+                or self.copy_sale_quote is not quote or self._copy_sale_busy
+                or self.bulk_sale is not None or not self.detail
+                or self.detail.get("id") != quote[0]):
+            return await self._error(interaction, "That confirmation is no longer current.")
+        self._copy_sale_busy = True
+        try:
+            await self._defer_update(interaction)
+            from cogs.battle.boss import boss_copy as _bc
+            try:
+                gone = await _bc.sell_copy(self.owner.id, quote[0], quote[1])
+            except ValueError as exc:
+                self.copy_sale_quote = None
+                await self._refresh(interaction)
+                return await self._error(interaction, str(exc))
+            except Exception:
+                log.exception("Could not settle boss copy sale")
+                self.copy_sale_quote = None
+                return await self._error(interaction, "Couldn't verify that sale. Reopen inventory to check before retrying.")
+            self.copy_sale_quote = None
+            self.detail = None
+            if gone is None:
+                await self._load_cache()
+                await self._refresh(interaction)
+                return await self._error(interaction, "That copy is already gone.")
+            # Credit and removal are already committed together. Send the
+            # receipt even if refreshing the main inventory message fails.
+            try:
+                await self._load_cache()
+                await self._refresh(interaction)
+            finally:
+                await interaction.followup.send(
+                    f"🧬 Sold **{gone['name']}** ({gone['grade']} · `#{gone['id']}`) "
+                    f"for 🪙 **{quote[1]:,}**.", ephemeral=True)
+        finally:
+            self._copy_sale_busy = False
 
     async def _toggle_part(self, part_name: str, *, expected_instance: str | None = None) -> None:
         """Equip a part (replacing any same-type part) or unequip if already on."""
