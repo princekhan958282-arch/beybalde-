@@ -791,9 +791,8 @@ async def test_iq5_chooses_both_skill_pools_in_normal_combat(monkeypatch, tmp_pa
     "Nightmare Longinus", "Lost Longinus", "Deathscyth Longinus", "Strike Longinus",
     "Azeroth Veyrath", "Victory Valkyrie", "Victory Valkyrie X", "Vanish Fafnir",
     "Drain Fafnir", "Drain Fafnir (Black Edition)", "Geist Fafnir",
-    "LIONHEART SOVEREIGN org", "Astral Valkyrie — Starbreaker",
-    "Astral Valkyrie — Skyrend", "Ultimate Valkyrie (Black Edition)",
-    "Ultimate Valkyrie", "Ultimate Dark Valkyrie", "Dark Strike Valkyrie",
+    "LIONHEART SOVEREIGN org", "NEMESIS ÆTHERION org", "Astral Valkyrie — Starbreaker",
+    "Astral Valkyrie — Skyrend", "Ultimate Valkyrie", "Dark Strike Valkyrie",
     "Silver Valkyrie", "Radiant Valkyrie", "Savior Valkyrie", "Cyclone Valkyrie",
     "Cyber Valkyrie", "Cho-Z Valkyrie", "Brave Valkyrie", "Black Valkyrie",
     "Black Brave Valkyrie",
@@ -811,10 +810,10 @@ def test_rejected_families_cannot_start_fusion(name):
 
 
 def test_rejection_dialogue_is_unique_per_family_and_ordinary_beys_unaffected():
-    names = ["Void Longinus", "Azeroth Veyrath", "Victory Valkyrie", "Vanish Fafnir",
-             "LIONHEART SOVEREIGN org"]
-    assert len({P.rejection_dialogue(name) for name in names}) == 5
-    for name in ("Ace Dragon", "Storm Spriggan", "Galactic Astral", "Prime Whisper"):
+    names = ["Void Longinus", "Azeroth Veyrath", "Brave Valkyrie", "Vanish Fafnir",
+             "LIONHEART SOVEREIGN org", "NEMESIS ÆTHERION org"]
+    assert len({P.rejection_dialogue(name) for name in names}) == 6
+    for name in ("Ace Dragon", "Storm Spriggan", "Galactic Astral", "Prime Whisper", "Twin Nemesis"):
         assert P.rejection_dialogue(name) is None
 
 
@@ -836,3 +835,16 @@ def test_fusion_24h_and_legacy_deadlines_shortened_without_revoking_existing_rec
     assert P.owned_record(legacy, old_iid) is old
     assert P.begin_fusion(legacy, old_iid, old["bey_id"], now=start+90000) == (old, False)
     assert old["form"] == 2 and old["ready_at"] == start+172800
+
+
+@pytest.mark.parametrize("name", [
+    "Ultimate Valkyrie (Black Edition)", "Ultimate Dark Valkyrie",
+])
+def test_allowed_valkyrie_exceptions_can_fuse(name):
+    p, iid = profile_with(name)
+    bid = P.bey_id({"name": name})
+    assert P.rejection_dialogue(bid) is None
+    state, created = P.begin_fusion(p, iid, bid, now=1000)
+    assert created and state["bey_id"] == bid
+    assert not P.ready(state, now=1000+86399)
+    assert P.ready(state, now=1000+86400)

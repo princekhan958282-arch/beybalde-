@@ -23,6 +23,10 @@ AZEROTH_ID = "BB041"
 
 # Use canonical registry names, not user-visible aliases or equipped labels.
 # These lineages can fight Unknown, but will not accept a new Corruption fusion.
+NEMESIS_ID = "BB168"
+# Canonical IDs keep allowed variants independent from the family-wide rule.
+VALKYRIE_FUSION_EXCEPTIONS = frozenset(("BB089", "BB142"))
+NEMESIS_REJECTION_DIALOGUE = "You dare offer corruption to a god? I do not inherit power. I am its origin. Even the abyss kneels before me."
 REJECTION_DIALOGUES = {
     "longinus": "The dragon roars, shattering the chains of darkness. ‘I bow to no master. My power is my own.’",
     "azeroth": "Azeroth's ancient abyss consumes the foreign darkness. ‘Your corruption cannot corrupt the void itself.’",
@@ -73,6 +77,10 @@ def rejection_dialogue(bid):
     canonical = REGISTRY.find_bey(bid)
     if canonical is None:
         return None
+    if canonical["id"] in VALKYRIE_FUSION_EXCEPTIONS:
+        return None
+    if canonical["id"] == NEMESIS_ID:
+        return NEMESIS_REJECTION_DIALOGUE
     tokens = set(slug(canonical["name"]).split("_"))
     return next((line for family, line in REJECTION_DIALOGUES.items()
                  if family in tokens), None)
