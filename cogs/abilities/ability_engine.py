@@ -2589,15 +2589,27 @@ class AbilityEngine:
                 self.last_hit_was_crit = True
                 logs.append(f"🎯 **CRITICAL!** — damage ×{eff_mult:g}!")
 
-        from cogs.battle.special_guard import guarded, reduce_special
+        from cogs.battle.special_guard import guarded, reduce_special, special_pierce_pct
         # A hit floor belongs before guard and shields. Applying it after
         # mitigation would restore absorbed damage or defeat invulnerability.
         if move == MOVE_SPECIAL and dmg_dealt > 0 and minimum_hit_damage > 0:
             dmg_dealt = max(dmg_dealt, minimum_hit_damage)
+        special = mover_blade.get("special_move") or {}
+        special_pierce = special_pierce_pct(special) if move == MOVE_SPECIAL else 0.0
         if guarded(self.session, mover_key, other_key, move):
-            dmg_dealt = reduce_special(self.session, mover_key, other_key, move, dmg_dealt)
+            dmg_dealt = reduce_special(
+                self.session, mover_key, other_key, move, dmg_dealt,
+                pierce_pct=special_pierce,
+            )
             if is_first_hit:
-                logs.append('🛡️ **Defense vs Special** — incoming Special damage reduced by **60%**!')
+                reduction_pct = 60.0 * (1.0 - special_pierce / 100.0)
+                if special_pierce > 0:
+                    logs.append(
+                        f'🛡️ **Defense vs Special** — incoming Special damage reduced by '
+                        f'**{reduction_pct:g}%** after **{special_pierce:g}% Defense pierce**!'
+                    )
+                else:
+                    logs.append('🛡️ **Defense vs Special** — incoming Special damage reduced by **60%**!')
 
         if engine is not None:
             # Offensive effects have completed; type crit precedes defenses.
@@ -2732,18 +2744,8 @@ class AbilityEngine:
             special = mover_blade.get("special_move") or {}
             true = self.st.get_duration("true_damage_turns", mover_key) > 0 or (move == MOVE_SPECIAL and special.get("true_damage", False))
             bypass = (move == MOVE_SPECIAL and special.get("ignores_defense", False)) or self.st.get_duration("ignore_defense_turns", mover_key) > 0 or getattr(self.session, "_damage_bypass", {}).get(mover_key, False)
-            # Accept both current percentage-point data (pierce_defense_pct: 40)
-            # and legacy fractional data (ignore_def_pct: 0.4).
-            pierce = 0.0
-            if move == MOVE_SPECIAL:
-                raw_pierce = special.get("pierce_defense_pct", special.get("ignore_def_pct", 0))
-                try:
-                    pierce = float(raw_pierce or 0)
-                    if 0 < pierce <= 1:
-                        pierce *= 100
-                except (TypeError, ValueError):
-                    pierce = 0.0
-                pierce = max(0.0, min(100.0, pierce))
+            # Shared normalization also feeds the Defense-button Special guard above.
+            pierce = special_pierce if move == MOVE_SPECIAL else 0.0
             has_strike_override = natural or (
                 move == MOVE_ATTACK and (forced or forced_hit or avatar_crit)
             ) or (
