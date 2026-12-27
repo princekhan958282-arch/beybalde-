@@ -125,7 +125,8 @@ def make_boss():
 
 def test_boss_identity_full_set_level_and_immunity():
     s = make_boss()
-    assert s.npc_controller.iq == 6 and s.npc_controller.difficulty == "nightmare"
+    assert s.npc_controller.iq == 5 and s.npc_controller.iq_label == "OG IQ 5"
+    assert s.npc_controller.difficulty == "nightmare"
     assert s.bey_levels[B] == 100 and s.blades[B]["id"] == "BB041"
     assert veyrath.paired(s, B) and azeroth.paired(s, B)
     assert imperial_armor(s, B) and not imperial_armor(s, A)
@@ -152,20 +153,152 @@ def test_boss_identity_full_set_level_and_immunity():
 
 
 @pytest.mark.asyncio
-async def test_boss_runs_real_rounds_with_all_three_blader_skills():
+async def test_boss_uses_exact_blader_schedule_and_holds_recovery_energy():
     s = make_boss()
     mgr = s.skills_manager
     s.type_gimmicks.rng = lambda: .99
-    for i in range(5):
-        if s.finished:
-            break
-        await play_round(s, "defense", "charge")
+    assert mgr.get_bit_beast_energy(B) == 10
+    await play_round(s, "defense", "charge")
     assert mgr.effect(B, "veyrath_knight_dominion")
+    assert not mgr.effect(B, "veyrath_raven_omen")
+    assert not mgr.effect(B, "veyrath_fallen_emperor")
+    assert mgr.get_blader_energy(B) == 75
+    assert mgr.get_bit_beast_energy(B) == 15  # next round charge; Execution spent 25
+    await play_round(s, "defense", "charge")
     assert mgr.effect(B, "veyrath_raven_omen")
+    assert not mgr.effect(B, "veyrath_fallen_emperor")
+    assert mgr.get_blader_energy(B) == 62
+    await play_round(s, "defense", "charge")
+    assert not mgr.effect(B, "veyrath_fallen_emperor")
+    assert mgr.get_blader_energy(B) == 62
+    await play_round(s, "defense", "charge")
     assert mgr.effect(B, "veyrath_fallen_emperor")
     assert mgr.get_blader_energy(B) == 12
-    assert s.ability.counters[(B, azeroth.CONQUEST_COUNTER)] >= 16
     assert azeroth.conquest_limit(s, B, azeroth.CONQUEST_COUNTER, 10) == 30
+    # No emergency: do not spend a charged Fallen Knight before round 11.
+    s.stamina_manager.stamina[B] = s.stamina_manager.cap_for(B)
+    s.stability_manager.stability[B] = s.stability_manager.max[B]
+    before = s.ability.counters[(B, azeroth.CONQUEST_COUNTER)]
+    await play_round(s, "defense", "charge")
+    assert s.ability.counters[(B, azeroth.CONQUEST_COUNTER)] == before
+    assert mgr.get_blader_energy(B) == 12
+
+
+@pytest.mark.asyncio
+async def test_og5_reacts_only_after_human_choice_and_uses_correct_special_gate():
+    s = make_boss()
+    sm = s.stamina_manager
+    from cogs.battle import special_gate
+    for player_move, response in (("attack", "attack"), ("defense", "stamina"),
+                                  ("stamina", "attack"), ("charge", "attack"),
+                                  ("special", "defense")):
+        s.moves = {A: None, B: None}
+        sm.stamina[B] = sm.cap_for(B)
+        sm.gauge[B] = 0
+        await s._prime_npc_move()
+        assert s.moves[B] is None
+        s.moves[A] = player_move
+        await s._prime_npc_move()
+        assert s.moves[B] == response
+        # A second prime does not replace the locked reaction.
+        await s._prime_npc_move()
+        assert s.moves[B] == response
+    s.moves = {A: "special", B: None}
+    sm.gauge[B] = special_gate.gauge_cost(s.blades[B])
+    await s._prime_npc_move()
+    assert s.moves[B] == "special"
+    s.moves = {A: "special", B: None}
+    sm.gauge[B] = 0
+    s.defense_locked_turns[B] = 2
+    await s._prime_npc_move()
+    assert s.moves[B] == "stamina"
+
+
+@pytest.mark.asyncio
+async def test_actual_submit_move_acknowledges_then_locks_reactive_move():
+    import asyncio
+    s = make_boss()
+    await s._prime_npc_move()
+    assert s.moves[B] is None
+    async def ack(*args, **kwargs):
+        assert s.moves[A] == "defense" and s.moves[B] is None
+    interaction = SimpleNamespace(response=SimpleNamespace(send_message=AsyncMock(side_effect=ack)))
+    with patch.object(s, "_resolve_round", AsyncMock()) as resolve:
+        await s.submit_move(interaction, s.players[0], "defense")
+        await asyncio.sleep(0)
+        assert s.moves[B] == "stamina"
+        resolve.assert_awaited_once_with(expected_round=1)
+
+
+@pytest.mark.asyncio
+async def test_reactive_boss_timeout_forfeits_only_human():
+    from cogs.battle.session import _InChannelControlPanel
+    s = make_boss()
+    v = _InChannelControlPanel(s)
+    s._current_view = v
+    s.moves = {A: None, B: None}
+    boss_hp = s.hp[B]
+    with patch.object(s, "_end_battle", AsyncMock()), patch.object(s, "_send_battle_notice", AsyncMock()):
+        await v.on_timeout()
+    assert s.hp[A] == 0 and s.hp[B] == boss_hp
+    assert s.corruption_forfeit
+
+
+@pytest.mark.parametrize("round_no, stamina, stability, energy, expected", [
+    (5, 5, 80, 50, True),
+    (5, 5.01, 80, 50, False),
+    (5, 8, 25, 50, True),
+    (5, 8, 26, 50, False),
+    (10, 8, 80, 50, False),
+    (11, 8, 80, 50, True),
+    (12, 8, 80, 49, False),
+])
+def test_urgent_and_post_round10_fallen_knight(round_no, stamina, stability, energy, expected):
+    s = make_boss()
+    s.round = round_no
+    mgr = s.skills_manager
+    st = mgr._state_for(B)
+    st.bit_beast_energy = energy
+    st.last_charged_turn = round_no
+    s.stamina_manager.stamina[B] = stamina
+    s.stability_manager.stability[B] = stability
+    s.moves = {A: "attack", B: "attack"}
+    before = s.ability.counters.get((B, azeroth.CONQUEST_COUNTER), 0)
+    mgr.begin_round([])
+    assert st.bit_beast_energy == energy - (50 if expected else 0)
+    assert s.ability.counters.get((B, azeroth.CONQUEST_COUNTER), 0) == before + (6 if expected else 0)
+    if expected:
+        assert s.stamina_manager.stamina[B] == min(stamina + 10, s.stamina_manager.cap_for(B))
+        assert s.stability_manager.stability[B] == min(stability + 60, s.stability_manager.max[B])
+
+
+@pytest.mark.asyncio
+async def test_emergency_recovery_makes_scripted_attack_affordable():
+    s = make_boss()
+    s.round = 8
+    sm = s.stamina_manager
+    mgr = s.skills_manager
+    st = mgr._state_for(B)
+    st.bit_beast_energy = 50
+    st.last_charged_turn = s.round
+    sm.stamina[B] = .5
+    s.moves = {A: "attack", B: None}
+    assert not sm.can_afford(B, "attack")
+    await s._prime_npc_move()
+    assert s.moves[B] == "attack"
+    mgr.begin_round([])
+    assert sm.can_afford(B, "attack")
+
+
+@pytest.mark.asyncio
+async def test_opening_bit_beast_skill_uses_actual_player_move():
+    s = make_boss()
+    mgr = s.skills_manager
+    s.moves = {A: "attack", B: "attack"}
+    mgr.begin_round([])
+    assert mgr.effect(B, "azeroth_authority")
+    assert s.ability.counters[(B, azeroth.CONQUEST_COUNTER)] == 11
+    assert mgr.get_bit_beast_energy(B) == 12
 
 
 @pytest.mark.asyncio
@@ -237,3 +370,18 @@ async def test_encounter_entry_and_outcome_real_profile_ledger(monkeypatch, outc
     assert E.passes(p) == (2 if outcome in ("abort", "create_error") else 1)
     assert E.clones(p) == (1 if outcome == "win" else 0)
     assert not battle.pending_picks and not battle.active_battles and not cog._active
+
+
+@pytest.mark.asyncio
+async def test_timeout_after_human_locked_resolves_reaction_not_npc_forfeit():
+    from cogs.battle.session import _InChannelControlPanel
+    s = make_boss()
+    v = _InChannelControlPanel(s)
+    s._current_view = v
+    s.moves = {A: "defense", B: None}
+    with patch.object(s, "_resolve_round_inner", AsyncMock()) as resolve, patch.object(s, "_end_battle", AsyncMock()) as end:
+        await v.on_timeout()
+    assert s.moves[B] == "stamina"
+    resolve.assert_awaited_once()
+    end.assert_not_awaited()
+    assert not s.corruption_forfeit

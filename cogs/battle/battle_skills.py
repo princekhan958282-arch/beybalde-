@@ -437,6 +437,9 @@ class BattleSkillManager:
                 npc_key = str(getattr(session.npc_controller, "key", "npc"))
                 if npc_key not in self.states:
                     self.states[npc_key] = PlayerSkillState()
+                initial = getattr(session.npc_controller, "starting_bit_beast_energy", 0)
+                if isinstance(initial, int) and not isinstance(initial, bool):
+                    self.states[npc_key].bit_beast_energy = max(0, min(MAX_ENERGY, initial))
 
         # Combat hook mappings
         self.incoming = {}

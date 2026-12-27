@@ -425,9 +425,17 @@ class _InChannelControlPanel(discord.ui.View):
         async with session._resolve_lock:
             if session.finished or session._current_view is not self:
                 return
-            missing = [p for p in session.players if session.moves.get(str(p.id)) is None]
+            ctrl = getattr(session, "npc_controller", None)
+            reactive = getattr(ctrl, "reacts_to_committed_move", False) is True
+            if reactive:
+                # A reactive NPC deliberately has no move until the human
+                # commits. Never count it as a disconnected human.
+                await session._prime_npc_move()
+            missing = [p for p in session.players if session.moves.get(str(p.id)) is None
+                       and not (reactive and str(p.id) == str(ctrl.key))]
             if not missing:
-                await session._resolve_round_inner()
+                if all(v is not None for v in session.moves.values()):
+                    await session._resolve_round_inner()
                 return
             session.corruption_forfeit = True
             for player in missing:
@@ -923,9 +931,8 @@ class BattleSession:
         both entries are filled — so an NPC needs no interaction, no view and
         no Discord user at all; it needs a dict entry.
 
-        Committed BEFORE the human picks, deliberately. The NPC must choose
-        blind, the same as the other side of a PvP round; asking it after the
-        human clicked would hand it the answer.
+        Normal NPCs commit BEFORE the human picks. Only an explicitly
+        authored reactive boss waits for the player's committed move.
 
         Never raises: an AI that fails must not strand a player in a battle
         whose buttons no longer resolve. A missing move falls back to Stamina,
@@ -937,10 +944,16 @@ class BattleSession:
         key = str(ctrl.key)
         if self.moves.get(key) is not None:
             return
+        reactive = getattr(ctrl, "reacts_to_committed_move", False) is True
+        if reactive and not all(v is not None for k, v in self.moves.items() if k != key):
+            return
+        choosing_round = self.round
         try:
             move = await ctrl.choose(self)
         except Exception:                                # noqa: BLE001
             move = None
+        if self.finished or self.round != choosing_round or self.moves.get(key) is not None:
+            return
         if move == MOVE_DEFENSE and self.defense_locked_turns.get(key, 0) > 0:
             move = MOVE_STAMINA
         self.moves[key] = move or MOVE_STAMINA
@@ -1403,6 +1416,12 @@ class BattleSession:
         except Exception:
             log.warning("Could not acknowledge locked battle move", exc_info=True)
         finally:
+            if self.round == submitted_round and not self.finished:
+                ctrl = getattr(self, "npc_controller", None)
+                if getattr(ctrl, "reacts_to_committed_move", False) is True:
+                    # Acknowledge the human first, then let the authored
+                    # boss react before enqueuing the ordinary resolver.
+                    await self._prime_npc_move()
             if self.round == submitted_round and all(v is not None for v in self.moves.values()):
                 asyncio.get_running_loop().create_task(
                     self._resolve_round(expected_round=submitted_round))

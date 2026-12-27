@@ -9,7 +9,7 @@ import discord
 
 from utils import fallen_empire as E
 from utils.database import get_user, mutate_user
-from .story_ai import UnknownOpponent
+from .story_ai import LeagueOpponent, affordable
 
 log = logging.getLogger(__name__)
 
@@ -40,32 +40,95 @@ SCENES = (
 )
 
 
-class AzerothOpponent(UnknownOpponent):
-    """Nightmare encounter with the IQ6 Pro controller and its full set."""
+class AzerothOpponent(LeagueOpponent):
+    """OG IQ 5: respond to the actual committed move, only in this encounter."""
+
+    reacts_to_committed_move = True
+    # A boss-only head start makes either of the approved opening skills
+    # affordable on round 1 (10 starting + the standard 15/turn).
+    starting_bit_beast_energy = 10
+
+    @property
+    def iq(self):
+        return 5
+
+    @property
+    def iq_label(self):
+        return "OG IQ 5"
+
+    @staticmethod
+    def fallen_knight_needed(manager, key):
+        s = manager.s
+        sm = s.stamina_manager
+        stability = s.stability_manager.stability.get(key, 100)
+        return manager.round > 10 or sm.stamina.get(key, 0) <= 5 or stability <= 25
+
+    def _fallen_knight_available(self, manager, key):
+        return (self.fallen_knight_needed(manager, key)
+                and manager.can_activate_bit_beast_skill(key, 3)[0])
+
+    def _legal_after_recovery(self, session, move):
+        """A reserved Fallen Knight heals before costs; don't waste a legal Attack."""
+        from cogs.battle.special_gate import ready
+        key = self.key
+        manager = session.skills_manager
+        if manager.blocked_move(key, move):
+            return False
+        if affordable(session, key, move):
+            return True
+        if not self._fallen_knight_available(manager, key):
+            return False
+        if move == "defense" and session.defense_locked_turns.get(key, 0) > 0:
+            return False
+        sm = session.stamina_manager
+        if move == "special" and not ready(session, key, session.blades.get(key), sm.gauge.get(key, 0)):
+            return False
+        before = sm.stamina.get(key, 0)
+        if before <= 0:   # recovery never resurrects an ended spin
+            return False
+        recovered = min(sm.cap_for(key), before + 10)
+        return recovered >= sm.cost_for(key, move)
+
+    async def choose(self, session):
+        other = next((key for key in session.blades if key != self.key), None)
+        player_move = session.moves.get(other)
+        if player_move not in ("attack", "defense", "stamina", "charge", "special"):
+            return None
+        # The turn is already charged in a live session; the call is idempotent.
+        session.skills_manager.on_turn_start(session.round)
+        if player_move == "special":
+            preferred = "special" if self._legal_after_recovery(session, "special") else "defense"
+        else:
+            preferred = {"attack": "attack", "defense": "stamina",
+                         "stamina": "attack", "charge": "attack"}[player_move]
+        # No predictive substitutions. Fall back only if the scripted action
+        # is illegal/unaffordable under the live BattleSession costs.
+        if self._legal_after_recovery(session, preferred):
+            return preferred
+        return "stamina"
+
     def select_signature_skills(self, manager, key):
-        # Dominion first, then the permanent crit and converted-damage moves.
-        # The two independent energy pools use the normal validated selectors.
-        for slot in (2, 1, 3):
-            state = manager._state_for(key)
-            if slot == 2 and manager.effect(key, "veyrath_knight_dominion"):
-                continue
-            if slot == 1 and manager.effect(key, "veyrath_raven_omen"):
-                continue
-            if manager.can_activate_blader_skill(key, slot)[0]:
-                manager.select_blader_skill(key, slot)
-                break
-        if manager.round == 1 and manager.can_activate_bit_beast_skill(key, 1)[0]:
-            manager.select_bit_beast_skill(key, 1)
-            return
-        # Bank energy for the full set's recovery/Conquest ultimate rather
-        # than burning 13 every turn and never reaching 50.
-        if manager.can_activate_bit_beast_skill(key, 3)[0]:
+        # Fixed one-use Blader schedule. A sealed or unaffordable skill is not
+        # forced through; ordinary players' cooldown and cost checks stay live.
+        slot = {1: 2, 2: 1, 4: 3}.get(manager.round)
+        if slot is not None and manager.can_activate_blader_skill(key, slot)[0]:
+            manager.select_blader_skill(key, slot)
+        # Recovery always wins priority, including every affordable cast from
+        # round 11 onward. Earlier turns bank energy unless recovery is urgent.
+        if self._fallen_knight_available(manager, key):
             manager.select_bit_beast_skill(key, 3)
             return
-        from cogs.battle.azeroth import CONQUEST_COUNTER
-        stacks = getattr(manager.s.ability, "counters", {}).get((key, CONQUEST_COUNTER), 0)
-        if stacks >= 30 and manager.can_activate_bit_beast_skill(key, 2)[0]:
-            manager.select_bit_beast_skill(key, 2)
+        if manager.round != 1:
+            return
+        other = manager.enemy(key)
+        player_move = (getattr(manager.s, "moves", {}) or {}).get(other)
+        # Execution punishes healing / defensive play; Authority supports
+        # an attacking opening. Both are chosen via actual energy checks.
+        preferred = (2, 1) if player_move in ("defense", "stamina") else (1, 2)
+        for slot in preferred:
+            if manager.can_activate_bit_beast_skill(key, slot)[0]:
+                manager.select_bit_beast_skill(key, slot)
+                break
 
 
 def build_vessel():
