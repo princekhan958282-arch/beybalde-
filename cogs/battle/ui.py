@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import logging
 import math
 from typing import Any, Optional
 
@@ -26,6 +27,7 @@ from .constants import BLIND_PICK_TIMEOUT
 from utils.embeds import RARITY_EMOJIS, TYPE_EMOJIS, rarity_colour
 
 TYPE_EMOJI_LOWER = {k.lower(): v for k, v in TYPE_EMOJIS.items()}
+log = logging.getLogger(__name__)
 
 
 def resolve_slot_display(
@@ -375,6 +377,8 @@ class BlindDeckPickView(ui.View):
         self._edit_lock = asyncio.Lock()
         self._final_ready_edited: bool = False
         self._timeout_edited: bool = False
+        self._preview_cache: dict[int, list[tuple[int, dict, dict]]] = {}
+        self._preview_locks = {uid: asyncio.Lock() for uid in self.player_ids}
 
     @property
     def is_ready(self) -> bool:
@@ -391,6 +395,13 @@ class BlindDeckPickView(ui.View):
             )
             out.append((slot_idx, entry, info))
         return out
+
+    async def _previews_for(self, uid: int) -> list[tuple[int, dict, dict]]:
+        """Resolve a fixed match snapshot once, without blocking the gateway."""
+        async with self._preview_locks[uid]:
+            if uid not in self._preview_cache:
+                self._preview_cache[uid] = await asyncio.to_thread(self._slot_previews_for, uid)
+            return self._preview_cache[uid]
 
     def build_embed(self) -> discord.Embed:
         """Render the public readiness status embed without leaking either player's pick."""
@@ -438,9 +449,10 @@ class BlindDeckPickView(ui.View):
             embed.add_field(name=member.display_name, value=status, inline=True)
         return embed
 
-    def build_private_embed(self, member: discord.Member) -> discord.Embed:
+    def build_private_embed(self, member: discord.Member, *, previews=None) -> discord.Embed:
         """Render the private ephemeral embed listing equipped Deck slots and stats."""
-        previews = self._slot_previews_for(member.id)
+        if previews is None:
+            previews = self._slot_previews_for(member.id)
         bench_note = (
             "*Your other equipped Deck slots stay unused on the bench.*"
             if len(previews) > 1
@@ -464,9 +476,11 @@ class BlindDeckPickView(ui.View):
         embed.set_footer(text=f"Pick within {timeout_secs}s or the match cancels cleanly.")
         return embed
 
-    def build_private_view(self, member: discord.Member) -> PrivateSlotPickView:
-        """Build the private ephemeral slot-button view for `member`."""
-        return PrivateSlotPickView(self, member, self._slot_previews_for(member.id))
+    def build_private_view(self, member: discord.Member, *, previews=None) -> PrivateSlotPickView:
+        """Build private slot buttons from the same resolved stats as the embed."""
+        if previews is None:
+            previews = self._slot_previews_for(member.id)
+        return PrivateSlotPickView(self, member, previews)
 
     @ui.button(label="Choose Beyblade", emoji="🎯", style=discord.ButtonStyle.primary)
     async def choose_beyblade(self, interaction: discord.Interaction, button: ui.Button) -> None:
@@ -501,13 +515,44 @@ class BlindDeckPickView(ui.View):
             )
             return
 
-        private_embed = self.build_private_embed(interaction.user)
-        private_view = self.build_private_view(interaction.user)
-        await interaction.response.send_message(
-            embed=private_embed,
-            view=private_view,
-            ephemeral=True,
-        )
+        # Discord expires unacknowledged component interactions in ~3 seconds.
+        # Resolving parts and stats for large inventories twice before the first
+        # response caused 10062 (Unknown interaction) on the live Choose button.
+        try:
+            await interaction.response.defer(ephemeral=True, thinking=True)
+        except discord.NotFound as exc:
+            if exc.code == 10062:
+                log.warning("Blind pick interaction expired before acknowledgement; player=%s", uid)
+                return
+            raise
+
+        try:
+            previews = await self._previews_for(uid)
+            # A second open/pick or the original match timer may have won the
+            # race while the thread was resolving the stats.
+            if self.cancelled or self.timed_out:
+                await interaction.edit_original_response(content="⏱️ Selection timed out — this match was cancelled.")
+                return
+            if uid in self.picks:
+                name = str(self.entry_by_slot[uid].get(self.picks[uid], {}).get("name", "?"))
+                await interaction.edit_original_response(content=f"Locked in: **{name}** ✅")
+                return
+            private_embed = self.build_private_embed(interaction.user, previews=previews)
+            private_view = self.build_private_view(interaction.user, previews=previews)
+        except Exception:
+            log.exception("Unable to prepare private blind pick for %s", uid)
+            await interaction.edit_original_response(
+                content="⚠️ Couldn't load your Beyblade choices. Try Choose Beyblade again before the timer ends.")
+            return
+
+        try:
+            await interaction.edit_original_response(embed=private_embed, view=private_view)
+        except discord.HTTPException:
+            log.warning("Private blind pick original edit failed for %s; trying an ephemeral follow-up", uid)
+            try:
+                await interaction.followup.send(embed=private_embed, view=private_view, ephemeral=True)
+            except discord.HTTPException:
+                log.exception("Could not deliver private blind pick for %s", uid)
 
     def select_slot(self, user_id: int, slot_idx: int) -> bool:
         """Record a player's secret slot pick; returns True when all active players are Ready."""
