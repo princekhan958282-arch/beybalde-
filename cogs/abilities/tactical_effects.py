@@ -150,14 +150,19 @@ class TacticalEffects:
             if d.pop("ready", False):
                 d["consuming"] = True
                 if move == "attack":
-                    enemy_stats["defense"] = max(0, enemy_stats["defense"] * .90)
+                    from cogs.battle.fallen_empire_rules import imperial_armor
+                    if not imperial_armor(self.session, other):
+                        enemy_stats["defense"] = max(0, enemy_stats["defense"] * .90)
+                        logs.append("🎯 Exposed Core cuts through 10% Defense.")
                 else:
                     d["special_pierce"] = True
-                logs.append("🎯 Exposed Core cuts through 10% Defense.")
+                    logs.append("🎯 Exposed Core cuts through 10% Defense.")
         if self.has(key, "guard_fracture") and enemy_move == "defense":
             if self.data(key, "guard_fracture").pop("ready", False):
-                enemy_stats["defense"] = max(0, enemy_stats["defense"] * .85)
-                logs.append("🛡️ Guard Fracture weakens the opponent's Defense.")
+                from cogs.battle.fallen_empire_rules import imperial_armor
+                if not imperial_armor(self.session, other):
+                    enemy_stats["defense"] = max(0, enemy_stats["defense"] * .85)
+                    logs.append("🛡️ Guard Fracture weakens the opponent's Defense.")
         if self.has(key, "battle_tempo") and move == "charge":
             d = self.data(key, "battle_tempo")
             if d.get("skipped", 0) >= 3:

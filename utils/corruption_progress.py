@@ -324,7 +324,15 @@ def missing_exclusives(state):
             if bid not in (state.get("exclusive_wins") or [])}
 
 
-def ascension(profile, iid, *, now=None):
+def azeroth_sacrifice_quote(profile, iid):
+    from .fallen_empire import clones
+    available_clones = clones(profile)
+    originals = copies_available(profile, AZEROTH_ID, (iid,))
+    return {"clones": available_clones, "originals": originals, "total": available_clones + originals,
+            "use_clones": min(5, available_clones), "use_originals": max(0, 5 - available_clones)}
+
+
+def ascension(profile, iid, *, now=None, expected_clones=None):
     st = _require_ready(profile, iid, now)
     if st.get("cs"):
         raise CorruptionError("CS is already unlocked.")
@@ -332,7 +340,15 @@ def ascension(profile, iid, *, now=None):
         raise CorruptionError("Reach MC first.")
     if missing_exclusives(st):
         raise CorruptionError("Defeat every Exclusive Bey first.")
-    _consume(profile, AZEROTH_ID, 5, (iid,))
+    from .fallen_empire import consume_clones
+    quote = azeroth_sacrifice_quote(profile, iid)
+    if quote["total"] < 5:
+        raise CorruptionError(f"Need 5 Azeroth sacrifices, have {quote['total']} eligible originals and clones.")
+    if expected_clones is not None and quote["use_clones"] != expected_clones:
+        raise CorruptionError("Your Azeroth sacrifice balance changed. Reopen the confirmation.")
+    if quote["use_originals"]:
+        _consume(profile, AZEROTH_ID, quote["use_originals"], (iid,))
+    consume_clones(profile, quote["use_clones"])
     profile[REVISION] = int(profile.get(REVISION, 0)) + 1
     st["cs"] = True
     return True

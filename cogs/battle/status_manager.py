@@ -211,6 +211,9 @@ class StatusManager:
         """
         if rounds <= 0:
             return  # Reject 0-round buffs without banking conversion.
+        from .fallen_empire_rules import blocks_defense_debuff
+        if amount < 0 and blocks_defense_debuff(self.session, key, stat):
+            return
         from .purification import reduce_debuff
         if amount < 0 and hostile:
             amount = int(reduce_debuff(self.session, key, amount))
@@ -250,6 +253,10 @@ class StatusManager:
         from cogs.abilities.extended_effects import runtime
         extra = runtime(self.session)
         domain = stat_bonus(self.session, key, stat)
+        from .fallen_empire_rules import blocks_defense_debuff
+        if blocks_defense_debuff(self.session, key, stat):
+            return max(0, domain) + sum(max(0, b["amount"]) for b in self.active_buffs.get(key, [])
+                                        if b["stat"] == stat)
         if extra is not None:
             domain = extra.buff_amount(key, stat, domain)
         total = domain + sum(

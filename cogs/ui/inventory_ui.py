@@ -131,6 +131,7 @@ class InventoryView(discord.ui.View):
         self._cache: dict[str, list[dict]] = {}
         self._view_cache: dict[tuple, list[dict]] = {}
         self._slots: tuple[int, int] | None = None   # (used, capacity)
+        self._empire_materials = (0, 0)
         # `_load_cache` now awaits the profile fetch (BUG-02) and `__init__`
         # can't await — call `InventoryView.create(...)` instead.
 
@@ -145,6 +146,8 @@ class InventoryView(discord.ui.View):
 
     async def _load_cache(self) -> None:
         prof   = await get_user(self.target.id)
+        from utils.fallen_empire import passes, clones
+        self._empire_materials = (passes(prof), clones(prof)) if self.can_edit else (0, 0)
         # Read once, here, off the profile this method already loaded — the
         # footer must not put a store read on every re-render.
         from utils.inventory import capacity as _cap, used as _used
@@ -550,6 +553,11 @@ class InventoryView(discord.ui.View):
             description=body,
             color=discord.Color.blurple(),
         )
+        if self.can_edit and self.category == "copy" and any(self._empire_materials):
+            passes, clones = self._empire_materials
+            e.add_field(name="👑 Fallen Empire materials",
+                        value=f"Azeroth Battle Pass ×{passes:,}\nAzeroth Clone ×{clones:,} (CS sacrifice only)",
+                        inline=False)
         # The footer is the only place a filtered count can live without
         # pushing the title past Discord's 256 characters on a long nickname.
         foot = (f"{shown:,} of {total:,} shown · {self.rarity}"

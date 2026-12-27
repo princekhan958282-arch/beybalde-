@@ -322,7 +322,9 @@ class AttackManager:
             ostats = og.preprocess(mkey, okey, ostats)
 
         # ── Raw damage from damage_rules ──────────────────────────────────────
-        ostats = self.session.ability.dranzer.attack_stats(mkey, ostats)
+        from .fallen_empire_rules import imperial_armor
+        if not imperial_armor(self.session, okey):
+            ostats = self.session.ability.dranzer.attack_stats(mkey, ostats)
         gen = self._genetic_engine()
         mh_cfg = gen.attack_multi_hit_cfg(mkey, mblade) if (mmove == MOVE_ATTACK and gen is not None) else None
         mh_hits = mh_cfg["hits"] if mh_cfg else 1

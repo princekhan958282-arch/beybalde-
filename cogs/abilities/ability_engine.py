@@ -1539,7 +1539,10 @@ class AbilityEngine:
                             f"{_stat.title()} {_amt:+d} "
                             + ("(permanent)!" if _t >= 99 else f"for {_t} turns!"))
             elif kind == "enemy_debuff":
-                if self._debuff_blocked(okey, ab_name, logs):
+                from cogs.battle.fallen_empire_rules import blocks_defense_debuff
+                if blocks_defense_debuff(self.session, okey, op.get("stat", "attack")):
+                    logs.append("🛡️ **Imperial Armor** — DEF reduction rejected!")
+                elif self._debuff_blocked(okey, ab_name, logs):
                     pass
                 else:
                     stat = op.get("stat", "attack")
@@ -1570,7 +1573,10 @@ class AbilityEngine:
             elif kind in ("enemy_debuff_pct", "shatter"):
                 # Enemy loses X% of one stat, resolved against THEIR base stat.
                 # `shatter` is a permanent (or timed) defense/stat shred debuff that also tracks shatter stacks.
-                if self._debuff_blocked(okey, ab_name, logs):
+                from cogs.battle.fallen_empire_rules import blocks_defense_debuff
+                if blocks_defense_debuff(self.session, okey, op.get("stat", "defense")):
+                    logs.append("🛡️ **Imperial Armor** — DEF reduction rejected!")
+                elif self._debuff_blocked(okey, ab_name, logs):
                     pass
                 else:
                     try:

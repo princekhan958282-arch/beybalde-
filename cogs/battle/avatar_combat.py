@@ -76,6 +76,10 @@ def on_crit(session, key: str) -> list[str]:
 
 def apply_defence_break(session, key: str, ostats: dict) -> tuple[dict, list[str]]:
     """Shave a rolled fraction off the defender's DEF for the active rounds."""
+    from .fallen_empire_rules import imperial_armor
+    target = next((k for k in getattr(session, "blades", {}) if k != key), None)
+    if imperial_armor(session, target):
+        return ostats, []
     av = _av(session, key)
     if av is None or av.defence_break_rounds <= 0:
         return ostats, []

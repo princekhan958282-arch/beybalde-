@@ -77,7 +77,14 @@ class DranzerRuntime:
         return effective_stats(self.s, key)
 
     def stat(self, key, stat, value):
-        return adjust_stat(self.s.blades[key], self.states[key], self.s.round,
+        state = self.states[key]
+        from .fallen_empire_rules import blocks_defense_debuff
+        if blocks_defense_debuff(self.s, key, stat):
+            state = dict(state)
+            state.pop('shred_until', None)
+            state['transfers'] = [e for e in state.get('transfers', [])
+                                  if e['stat'] != stat or e['amount'] >= 0]
+        return adjust_stat(self.s.blades[key], state, self.s.round,
                            stat, self.s.hp[key], self.s.max_hp_per_player[key], value,
                            self.enabled(key), self.secondary(key))
 
@@ -113,6 +120,9 @@ class DranzerRuntime:
             if kind == 'Black': d['energy'] = 0
             if kind == 'V':
                 other = next(k for k in moves if k != key)
+                from .fallen_empire_rules import imperial_armor
+                if imperial_armor(self.s, other):
+                    continue
                 buffs = self.s.status.active_buffs.get(other, [])
                 removable = [b for b in buffs if b['stat'] == 'defense' and b['amount'] > 0
                              and b.get('rounds_left', 0) < 99 and b.get('removable', True)]
@@ -170,7 +180,8 @@ class DranzerRuntime:
         return damage * 100 / max(1, defense)
 
     def special_landed(self, key, other, hit, damage):
-        if damage > 0 and hit == 0 and self.owned(key) == 'V2':
+        from .fallen_empire_rules import imperial_armor
+        if damage > 0 and hit == 0 and self.owned(key) == 'V2' and not imperial_armor(self.s, other):
             self.states[other]['shred_until'] = self.s.round + 2
 
     def mitigate(self, defender, move, damage, logs):
@@ -292,7 +303,10 @@ class DranzerRuntime:
         # transfer is 4% of its CURRENT value, and expires independently.
         d = self.states[key]
         stats = self.stats(other)
+        from .fallen_empire_rules import blocks_defense_debuff
         for stat in ('attack', 'defense'):
+            if blocks_defense_debuff(self.s, other, stat):
+                continue
             entries = [e for e in d.get('transfers', []) if e['stat'] == stat and e['other'] == other
                        and e['amount'] > 0 and e['until'] >= self.s.round]
             total = sum(e['amount'] for e in entries)

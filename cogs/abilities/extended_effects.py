@@ -306,9 +306,12 @@ class ExtendedEffects:
         st = self.session.status
         allowed = cfg.get('effects', ['attack', 'defense', 'stamina', 'burn', 'silence'])
         count = cfg.get('count', 1)
+        from cogs.battle.fallen_empire_rules import blocks_defense_debuff
         for buff in list(st.active_buffs.get(key, [])):
             if count <= 0:
                 break
+            if blocks_defense_debuff(self.session, other, buff['stat']):
+                continue
             if buff['amount'] < 0 and buff.get('hostile', True) and 0 < buff['rounds_left'] < 99 and buff['stat'] in allowed:
                 st.add_buff(other, buff['stat'], buff['amount'], buff['rounds_left'], source='effect_transfer')
                 received = st.active_buffs[other][-1]

@@ -49,6 +49,9 @@ def resist_fraction(session, target, fraction):
 
 def shred_stats(session, target, stats, fraction):
     """Keep the full skill-shredded value for an exclusive Critical Hit."""
+    from .fallen_empire_rules import imperial_armor
+    if imperial_armor(session, target):
+        return dict(stats)
     result = dict(stats)
     current = float(stats.get("defense", 0))
     full = float(stats.get("_unknown_full_defense", current))

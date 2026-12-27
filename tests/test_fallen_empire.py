@@ -1,0 +1,239 @@
+"""Pass-only story, reward ledger, boss full kit and defense immunity."""
+import copy
+import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from cogs.avatar.avatar_engine import avatar_engine
+from cogs.battle import azeroth, veyrath
+from cogs.battle.fallen_empire_rules import imperial_armor
+from cogs.battle.purification import effective_stats
+from cogs.story import fallen_empire as F
+from utils import fallen_empire as E, corruption_progress as P, bey_components as BC
+from utils.character_registry import REGISTRY
+from tests.test_unknown_corruption import profile_with, mature
+from tools.sim_battle_ticks import FakeChannel, FakePlayer, BattleSession, get_beyblade, play_round
+
+A = "1001"
+B = str(F.BOSS_ID)
+
+
+def test_ledger_passes_clone_rewards_abort_and_duplicate_settlement():
+    p = {}
+    E.grant_vote(p)
+    assert E.passes(p) == 2 and not E.story_seen(p)
+    E.reserve(p, "first", now=100)
+    assert E.passes(p) == 1 and E.story_seen(p)
+    with pytest.raises(E.EmpireError):
+        E.reserve(p, "second", now=101)
+    assert E.renew(p, "first", now=102)
+    assert E.settle(p, "first", "win")
+    assert not E.settle(p, "first", "win")
+    assert E.clones(p) == 1
+    E.reserve(p, "second", now=200)
+    assert E.settle(p, "second", "loss")
+    assert E.passes(p) == 0 and E.clones(p) == 1
+    with pytest.raises(E.EmpireError):
+        E.reserve(p, "third", now=201)
+    E.grant_vote(p)
+    E.reserve(p, "third", now=300)
+    assert E.settle(p, "third", "abort")
+    assert E.passes(p) == 2
+    assert not E.settle(p, "third", "abort")
+    E.reserve(p, "crash", now=400)
+    assert not E.recover_expired(p, now=401)
+    assert E.recover_expired(p, now=400 + E.LEASE_SECONDS)
+    assert E.passes(p) == 2
+    assert not E.recover_expired(p, now=10000)
+    assert not E.settle(p, "crash", "win")
+
+
+def test_clone_cs_ascension_materials_not_collectibles_and_atomic_sacrifice():
+    p, iid = profile_with()
+    st = mature(p, iid, now=0)
+    st["form"] = 7
+    st["exclusive_wins"] = list(P.exclusive_roster())
+    E.grant_vote(p)
+    for i in range(2):
+        E.reserve(p, str(i))
+        assert E.settle(p, str(i), "win")
+    p["inventory"] += ["Azeroth Veyrath"] * 3
+    BC.reconcile(p)
+    q = P.azeroth_sacrifice_quote(p, iid)
+    assert q["use_clones"] == 2 and q["use_originals"] == 3
+    assert REGISTRY.find_bey("Azeroth Clone") is None
+    assert "Azeroth Clone" not in p["inventory"]
+    before = copy.deepcopy(p)
+    with pytest.raises(P.CorruptionError):
+        P.ascension(p, iid, now=P.FUSION_SECONDS + 1, expected_clones=5)
+    assert p == before
+    assert P.ascension(p, iid, now=P.FUSION_SECONDS + 1, expected_clones=2)
+    assert E.clones(p) == 0 and "Azeroth Veyrath" not in p["inventory"]
+    with pytest.raises(P.CorruptionError):
+        P.ascension(p, iid, now=P.FUSION_SECONDS + 1)
+
+
+def test_five_clones_prefer_materials_and_keep_original():
+    p, iid = profile_with()
+    st = mature(p, iid, now=0)
+    st["form"] = 7
+    st["exclusive_wins"] = list(P.exclusive_roster())
+    for i in range(5):
+        E.grant_vote(p)
+        E.reserve(p, str(i))
+        E.settle(p, str(i), "win")
+    p["inventory"] += ["Azeroth Veyrath"]
+    BC.reconcile(p)
+    assert P.ascension(p, iid, now=P.FUSION_SECONDS + 1)
+    assert E.clones(p) == 0 and "Azeroth Veyrath" in p["inventory"]
+
+
+@pytest.mark.asyncio
+async def test_stale_profile_cannot_restore_spent_pass_or_clone(tmp_path, monkeypatch):
+    from utils import database as DB
+    from utils.userstore import UserStore
+    store = UserStore(str(tmp_path / "empire.db"))
+    monkeypatch.setattr(DB, "USER_STORE", store)
+    try:
+        await DB.mutate_user(123, E.grant_vote)
+        stale = await DB.get_user(123)
+        await DB.mutate_user(123, lambda p: E.reserve(p, "battle"))
+        await DB.mutate_user(123, lambda p: E.settle(p, "battle", "win"))
+        await DB.update_user(123, stale)
+        current = await DB.get_user(123)
+        assert E.passes(current) == 1 and E.clones(current) == 1
+        stale = copy.deepcopy(current)
+        await DB.mutate_user(123, lambda p: E.consume_clones(p, 1))
+        await DB.update_user(123, stale)
+        assert E.clones(await DB.get_user(123)) == 0
+    finally:
+        store.close()
+
+
+def make_boss():
+    avatar_engine.load()
+    npc, blade, controller = F.build_vessel()
+    player = FakePlayer(int(A), "Challenger")
+    s = BattleSession(None, FakeChannel(), player, npc, copy.deepcopy(get_beyblade("Victory Valkyrie")),
+                      blade, npc_controller=controller, payout=False)
+    s.hp[A] = s.max_hp_per_player[A] = 100000
+    s.hp[B] = s.max_hp_per_player[B] = 100000
+    return s
+
+
+def test_boss_identity_full_set_level_and_immunity():
+    s = make_boss()
+    assert s.npc_controller.iq == 6 and s.npc_controller.difficulty == "nightmare"
+    assert s.bey_levels[B] == 100 and s.blades[B]["id"] == "BB041"
+    assert veyrath.paired(s, B) and azeroth.paired(s, B)
+    assert imperial_armor(s, B) and not imperial_armor(s, A)
+    assert [sk["cost"] for sk in s.skills_manager.get_blader_skills(B)] == [13, 25, 50]
+    assert [sk["cost"] for sk in s.skills_manager.get_bit_beast_skills(B)] == [13, 25, 50]
+    old = effective_stats(s, B)["defense"]
+    s.status.add_buff(B, "defense", -200, 2)
+    assert effective_stats(s, B)["defense"] == old
+    s.ability._run_ops({"do": [{"op":"enemy_debuff_pct", "stat":"defense", "pct":50, "turns":3},
+                              {"op":"shatter","stat":"defense","pct":30}]},
+                       "Guard Breaker", A, B, "attack", 0, 0, [])
+    assert effective_stats(s, B)["defense"] == old
+    assert s.status.shatter_stacks.get(B, 0) == 0
+    from cogs.battle.unknown_rules import shred_stats
+    assert shred_stats(s, B, {"defense": old}, .9)["defense"] == old
+    # Dedicated Critical Hit penetration remains valid.
+    lowered = s.attack_manager._apply_def_ignore_to_ostats(B, {"defense": old}, .60)
+    assert lowered["defense"] == pytest.approx(old * .4)
+    s.status.add_buff(A, "defense", -10, 2)
+    assert s.status.get_buff_bonus(A, "defense") == -10
+    # Markers don't protect a normal player's original.
+    s.blades[A] = copy.deepcopy(get_beyblade("Azeroth Veyrath"))
+    assert not imperial_armor(s, A)
+
+
+@pytest.mark.asyncio
+async def test_boss_runs_real_rounds_with_all_three_blader_skills():
+    s = make_boss()
+    mgr = s.skills_manager
+    s.type_gimmicks.rng = lambda: .99
+    for i in range(5):
+        if s.finished:
+            break
+        await play_round(s, "defense", "charge")
+    assert mgr.effect(B, "veyrath_knight_dominion")
+    assert mgr.effect(B, "veyrath_raven_omen")
+    assert mgr.effect(B, "veyrath_fallen_emperor")
+    assert mgr.get_blader_energy(B) == 12
+    assert s.ability.counters[(B, azeroth.CONQUEST_COUNTER)] >= 16
+    assert azeroth.conquest_limit(s, B, azeroth.CONQUEST_COUNTER, 10) == 30
+
+
+@pytest.mark.asyncio
+async def test_story_scene_transitions_owner_only_and_repeat_skip():
+    p = {}
+    E.grant_vote(p)
+    owner = SimpleNamespace(id=1001)
+    cog = SimpleNamespace()
+    v = F.FallenEmpireView(cog, owner, p)
+    assert v.children[0].label == "Enter the Empire"
+    assert v.embed().image.url == F.SCENES[0][2]
+    outsider = SimpleNamespace(user=SimpleNamespace(id=1002),
+                               response=SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock()))
+    await v.advance(outsider)
+    outsider.response.send_message.assert_awaited_once()
+    outsider.response.edit_message.assert_not_awaited()
+    owner_interaction = SimpleNamespace(user=owner,
+                        response=SimpleNamespace(edit_message=AsyncMock(), send_message=AsyncMock()))
+    await v.advance(owner_interaction)
+    v2 = owner_interaction.response.edit_message.call_args.kwargs["view"]
+    assert v2.children[0].label == "Explore Further"
+    await v2.advance(owner_interaction)
+    v3 = owner_interaction.response.edit_message.call_args.kwargs["view"]
+    assert v3.children[0].label == "Challenge Veyrath"
+    assert E.passes(p) == 2  # story navigation never spends
+    E.reserve(p, "battle")
+    E.settle(p, "battle", "win")
+    assert F.FallenEmpireView(cog, owner, p).stage == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["win", "loss", "abort", "create_error"])
+async def test_encounter_entry_and_outcome_real_profile_ledger(monkeypatch, outcome):
+    p = {}
+    E.grant_vote(p)
+    owner = SimpleNamespace(id=int(A))
+    battle = SimpleNamespace(active_battles={}, pending_picks=set())
+    cog = SimpleNamespace(bot=SimpleNamespace(get_cog=lambda _: battle), _active=set())
+    cog.release = lambda uid: cog._active.discard(uid)
+    session = SimpleNamespace(finished=False, winner_id=None, technical_abort=False, corruption_forfeit=False,
+                              corruption_settled=SimpleNamespace(wait=AsyncMock()), panel_msg=None)
+    async def run():
+        assert E.passes(p) == 1
+        if outcome == "abort":
+            session.technical_abort = True
+            session.finished = True
+        else:
+            session.finished = True
+            session.winner_id = int(A) if outcome == "win" else F.BOSS_ID
+    session.run = run
+    async def mutate(uid, fn, **kwargs):
+        return fn(p)
+    async def read(uid):
+        return copy.deepcopy(p)
+    from cogs.story import story_cog, unknown
+    from cogs.avatar import avatar_skills
+    monkeypatch.setattr(F, "get_user", read)
+    monkeypatch.setattr(F, "mutate_user", mutate)
+    monkeypatch.setattr(story_cog, "player_blade", AsyncMock(return_value=(get_beyblade("Victory Valkyrie"), None)))
+    monkeypatch.setattr(avatar_skills, "end_match_for", AsyncMock())
+    avatar_engine.load()
+    if outcome == "create_error":
+        monkeypatch.setattr(BattleSession, "create", AsyncMock(side_effect=RuntimeError("fixture")))
+    else:
+        monkeypatch.setattr(BattleSession, "create", AsyncMock(return_value=session))
+    interaction = SimpleNamespace(user=owner, channel=SimpleNamespace(send=AsyncMock()),
+                       response=SimpleNamespace(defer=AsyncMock()), followup=SimpleNamespace(send=AsyncMock()))
+    await F.run_encounter(cog, interaction)
+    assert E.passes(p) == (2 if outcome in ("abort", "create_error") else 1)
+    assert E.clones(p) == (1 if outcome == "win" else 0)
+    assert not battle.pending_picks and not battle.active_battles and not cog._active

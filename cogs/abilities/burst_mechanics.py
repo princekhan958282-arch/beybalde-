@@ -90,8 +90,10 @@ class BurstMechanics:
     def round_start(self, key, other, move, enemy_move, stats, enemy_stats, logs):
         d = self.data(key)
         if self.has(key, 'consecutive_edge') and move == 'attack' and d.pop('edge', False):
-            enemy_stats['defense'] *= .80
-            logs.append('🪽 Valkyrie’s Edge ignores 20% DEF.')
+            from cogs.battle.fallen_empire_rules import imperial_armor
+            if not imperial_armor(self.session, other):
+                enemy_stats['defense'] *= .80
+                logs.append('🪽 Valkyrie’s Edge ignores 20% DEF.')
         if self.has(key, 'orbit_immunity'):
             d['orbit_protected'] = d.get('orbit', 0) >= 3
             d['orbit_protected_round'] = self.round()

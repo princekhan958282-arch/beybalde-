@@ -894,6 +894,10 @@ class BattleSkillManager:
             return
         if not getattr(self.s, "avatars_enabled", True):
             return
+        select_signature = getattr(controller, "select_signature_skills", None)
+        if getattr(controller, "avatar_id", None) == "avatar_veyrath" and callable(select_signature):
+            select_signature(self, key)
+            return
         if getattr(controller, "iq", None) == 5:
             # IQ 5 may use the same default skill sets as a player even if
             # a story checkpoint does not equip a signature card.
@@ -1421,7 +1425,9 @@ class BattleSkillManager:
             self.action_bonus[key] = bonus
         if self.effect(key, 'tempest') and first:
             buffs = getattr(self.s.status, "active_buffs", {}).get(other, [])
-            positive = next((b for b in buffs if b.get('amount', 0) > 0), None)
+            from .fallen_empire_rules import blocks_defense_debuff
+            positive = next((b for b in buffs if b.get('amount', 0) > 0
+                             and not blocks_defense_debuff(self.s, other, b.get('stat'))), None)
             if positive:
                 buffs.remove(positive)
                 bonus += 0.25

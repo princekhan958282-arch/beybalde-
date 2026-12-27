@@ -29,7 +29,9 @@ def stat_bonus(session, key, stat):
     if stat not in ("attack", "defense"):
         return 0
     base = session.blades.get(key, {}).get("stats", {}).get(stat, 0)
-    pct = (0.20 if active(session, key) else 0) - (0.05 if enemy_domain(session, key) else 0)
+    from .fallen_empire_rules import blocks_defense_debuff
+    pct = (0.20 if active(session, key) else 0) - (
+        0.05 if enemy_domain(session, key) and not blocks_defense_debuff(session, key, stat) else 0)
     return round(base * pct)
 
 
@@ -76,7 +78,8 @@ def effective_stats(session, key, include_dranzer=True):
     from . import wolborg
     wolborg.apply_stats(session, key, result)
     from . import unknown_rules
-    if unknown_rules.defense_break_factor(session, key) < 1:
+    from .fallen_empire_rules import imperial_armor
+    if not imperial_armor(session, key) and unknown_rules.defense_break_factor(session, key) < 1:
         result["defense"] *= unknown_rules.DEFENSE_BREAK_FACTOR
     return result
 
