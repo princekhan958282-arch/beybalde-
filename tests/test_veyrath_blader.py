@@ -175,6 +175,21 @@ def test_ultimate_converts_not_adds_and_shields_only_ordinary_half():
     assert not s.ability.partial_true_attack.get(A)
 
 
+def test_true_damage_reaches_defensive_hooks_when_shield_blocks_normal_half():
+    s, mgr = make(plain=True)
+    cast(s, mgr, 3)
+    s.status.add_shield(B, 500)
+
+    with patch.object(s.ability, "_fire", wraps=s.ability._fire) as fire:
+        assert attack_project(s) == 100
+
+    triggers = [call.args[0] for call in fire.call_args_list]
+    assert "on_defend" in triggers
+    assert "on_take_damage" in triggers
+    assert s.status.get_shield(B) == 400
+    assert s.ability.partial_true_attack[A] == 100
+
+
 def test_ultimate_respects_invulnerability_and_evasion_once():
     s, mgr = make(plain=True)
     cast(s, mgr, 3)
