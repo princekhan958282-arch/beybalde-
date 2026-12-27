@@ -2717,11 +2717,16 @@ class AbilityEngine:
             logs.extend(defensive_logs)
             evaded = evaded or (dmg_dealt == 0 and any("EVADED" in l for l in defensive_logs))
 
-        # Defender reactive triggers (blocked only by evasion, not mover silence)
-        if not evaded and dmg_dealt > 0:
-            dmg_dealt, dmg_taken = self._fire_defensive(
+        # Defender reactive triggers (blocked only by evasion, not mover silence).
+        # Include the converted portion so on_defend sees every contact and
+        # on_take_damage sees true damage that bypassed the ordinary shield.
+        if not evaded:
+            reactive_damage = max(0, dmg_dealt) + max(0, partial_true)
+            reactive_damage, dmg_taken = self._fire_defensive(
                 other_key, mover_key, other_blade, hit_move, matchup,
-                dmg_dealt, dmg_taken, logs)
+                reactive_damage, dmg_taken, logs)
+            # Defensive mitigation still applies to ordinary damage only.
+            dmg_dealt = max(0, reactive_damage - partial_true)
 
         if engine is not None:
             special = mover_blade.get("special_move") or {}
