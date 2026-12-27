@@ -145,3 +145,100 @@ async def test_private_picker_prices_and_real_round_use_same_discounted_cost():
     assert s.ability.counters[(A, azeroth.CONQUEST_COUNTER)] == 6
     assert s.round == 5
     assert not s.finished
+
+
+def assert_sealed(card, visible):
+    visible = str(visible).casefold()
+    for skill in card["skills"]:
+        assert skill["name"].casefold() not in visible
+        assert skill["description"].casefold() not in visible
+
+
+@pytest.mark.asyncio
+async def test_public_information_and_owner_progression_never_reveal_skill_details():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from cogs.avatar.avatar_shop import AvatarSkillsView
+    from cogs.avatar.avatar_utils import build_avatar_embed
+    from cogs.avatar.avatar_upgrade import build_skill_embed
+    from cogs.avatar import avatar_collection as AC, avatar_progression_ui as UI
+
+    s, mgr = make()
+    card = s.bit_beast_cards[A]
+    profile = AC.migrate({"coins": 100000, "equipped_bit_beast": card["id"]}, [card["id"]])
+    for owned in (True, False):
+        for compact in (True, False):
+            e = build_avatar_embed(card, owned=owned, compact=compact)
+            assert_sealed(card, e.to_dict())
+            assert "sealed" in str(e.to_dict()).lower()
+    assert_sealed(card, build_skill_embed(profile, card).to_dict())
+    assert_sealed(card, UI.progression_embed(profile, card).to_dict())
+
+    v = AvatarSkillsView(card)
+    assert not any(getattr(c, "label", "") == "Skills" for c in v.children)
+    interaction = SimpleNamespace(response=SimpleNamespace(send_message=AsyncMock()))
+    await v.show_skills.callback(interaction)
+    assert "sealed" in interaction.response.send_message.call_args.args[0].lower()
+    owner = UI.ProgressionView(101, card, profile)
+    owner.action = "skills"
+    owner.rebuild_controls()
+    assert_sealed(card, owner.to_components())
+    assert any(getattr(c, "label", "") == "Skill Level Up" for c in owner.children)
+    assert not any(getattr(c, "label", "") == "View Skill" for c in owner.children)
+    await owner.view_skill.callback(interaction)
+    assert "sealed" in interaction.response.send_message.call_args.args[0].lower()
+
+    # Other cards retain their existing skill descriptions.
+    wolborg = avatar_engine.get_avatar("avatar_bb_wolborg")
+    assert wolborg["skills"][0]["name"] in str(build_avatar_embed(wolborg).to_dict())
+
+
+def test_rendered_info_card_does_not_draw_skill_names_or_energy(monkeypatch):
+    from PIL import Image, ImageDraw
+    from utils import avatar_info_card as renderer
+    s, mgr = make()
+    card = s.bit_beast_cards[A]
+    monkeypatch.setattr(renderer, "_FRAME", Image.new("RGBA", renderer.SIZE))
+    monkeypatch.setattr(renderer, "_art", lambda *a, **k: None)
+    original = ImageDraw.ImageDraw.text
+    drawn = []
+    def spy(self, position, text, *args, **kwargs):
+        drawn.append(str(text))
+        return original(self, position, text, *args, **kwargs)
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", spy)
+    for owned in (True, False):
+        drawn.clear()
+        assert renderer.render_avatar_info_card(card, owned=owned) is not None
+        assert_sealed(card, " ".join(drawn))
+        assert any("Signature skills sealed" in t for t in drawn)
+
+
+@pytest.mark.asyncio
+async def test_public_battle_hides_skill_identity_but_private_picker_keeps_actual_moves():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    s, mgr = make()
+    card = s.bit_beast_cards[A]
+    mgr._state_for(A).bit_beast_energy = 50
+    mgr._state_for(A).last_charged_turn = s.round
+    picker = BitBeastSkillPicker(s, A)
+    assert card["skills"][2]["name"] in picker.children[2].label
+
+    spectator = SimpleNamespace(user=SimpleNamespace(id=int(B)),
+                                 response=SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock()))
+    await picker.children[2].callback(spectator)
+    assert "another player" in spectator.response.send_message.call_args.args[0]
+    assert mgr.get_bit_beast_energy(A) == 50
+    user = SimpleNamespace(user=SimpleNamespace(id=int(A)),
+                            response=SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock()))
+    await picker.children[2].callback(user)
+    assert card["skills"][2]["name"] in user.response.edit_message.call_args.kwargs["content"]
+    assert mgr.get_bit_beast_energy(A) == 0
+    assert_sealed(card, s.skill_label(A))
+    assert_sealed(card, s._status_embed().to_dict())
+    assert "Bit Beast Sealed" in s.skill_label(A)
+    logs = []
+    mgr.begin_round(logs)
+    assert_sealed(card, logs)
+    assert "sealed skill" in " ".join(logs)
+    assert s.ability.counters[(A, azeroth.CONQUEST_COUNTER)] == 6

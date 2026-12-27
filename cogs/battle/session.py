@@ -1072,6 +1072,12 @@ class BattleSession:
         except Exception:                                # noqa: BLE001
             pass
 
+    def _bit_beast_skills_hidden(self, key: str) -> bool:
+        from cogs.avatar.avatar_utils import skills_hidden, is_bit_beast
+        bb = (getattr(self, "bit_beast_cards", None) or {}).get(key) or {}
+        av = (getattr(self, "avatar_cards", None) or {}).get(key) or {}
+        return skills_hidden(bb or (av if is_bit_beast(av) else {}))
+
     def _active_skill_names(self, key: str) -> list[str]:
         sm = getattr(self, "skills_manager", None) or getattr(self, "original_generation", None)
         if not sm:
@@ -1090,7 +1096,7 @@ class BattleSession:
         if st.bit_beast_active_skill or st.bit_beast_pending:
             sk = st.bit_beast_active_skill or (sm.get_bit_beast_skills(key)[st.bit_beast_pending - 1] if st.bit_beast_pending else None)
             if sk:
-                active.append(sk["name"])
+                active.append("Sealed Skill" if self._bit_beast_skills_hidden(key) else sk["name"])
         return active
 
     def skill_label(self, key: str) -> str:
@@ -1101,7 +1107,8 @@ class BattleSession:
             bbe = sm.get_bit_beast_energy(key)
             active = self._active_skill_names(key)
             act_str = f" · Active: {', '.join(active)}" if active else ""
-            return f"Blader {be}/100⚡ · Bit Beast {bbe}/100⚡{act_str}"
+            bb_label = "Sealed" if self._bit_beast_skills_hidden(key) else f"{bbe}/100⚡"
+            return f"Blader {be}/100⚡ · Bit Beast {bb_label}{act_str}"
         return ""
 
     @property
@@ -1257,7 +1264,8 @@ class BattleSession:
                 bb_bar = "▰" * bb_blocks + "▱" * (5 - bb_blocks)
                 skill_block = (
                     f"👤 Blader: **{be}**/100⚡\n"
-                    f"🐉 Bit Beast: `[{bb_bar}]` **{bbe}**/100⚡\n"
+                    + ("🐉 Bit Beast: **Sealed**\n" if self._bit_beast_skills_hidden(key)
+                       else f"🐉 Bit Beast: `[{bb_bar}]` **{bbe}**/100⚡\n")
                 )
                 active = self._active_skill_names(key)
                 if active:

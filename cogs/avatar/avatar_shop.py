@@ -60,6 +60,8 @@ from .avatar_utils import (
     RARITY_EMOJI,
     RARITY_COLORS,
     is_bit_beast,
+    skills_hidden,
+    HIDDEN_SKILL_TEXT,
 )
 
 
@@ -338,7 +340,7 @@ class AvatarSkillsView(discord.ui.View):
         self.details_embed = details_embed
         if details_embed is None:
             self.remove_item(self.show_details)
-        if not avatar.get("skills"):
+        if not avatar.get("skills") or skills_hidden(avatar):
             self.remove_item(self.show_skills)
 
     @discord.ui.button(label="Details", style=discord.ButtonStyle.secondary)
@@ -354,6 +356,8 @@ class AvatarSkillsView(discord.ui.View):
         from .avatar_skill_display import skill_description, skill_level, skill_stat_text
 
         av = self.avatar
+        if skills_hidden(av):
+            return await interaction.response.send_message(HIDDEN_SKILL_TEXT, ephemeral=True)
         rarity = av.get("rarity", "Common")
         emoji = RARITY_EMOJI.get(rarity, "⚪")
         embed = discord.Embed(

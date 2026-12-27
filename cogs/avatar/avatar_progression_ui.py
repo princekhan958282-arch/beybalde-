@@ -9,7 +9,7 @@ from utils.database import get_user, mutate_user
 from . import avatar_config as C, avatar_progress as AP, avatar_levels as AL
 from . import avatar_collection as AC, avatar_skills as AS
 from .avatar_shop import AvatarSkillsView
-from .avatar_utils import build_avatar_embed
+from .avatar_utils import build_avatar_embed, skills_hidden, public_skill_name, HIDDEN_SKILL_TEXT
 from .avatar_skill_display import skill_description, skill_stat_text, skill_preview, number
 
 log = logging.getLogger(__name__)
@@ -77,8 +77,8 @@ def progression_embed(profile, card, slot=1):
     for i, skill in enumerate(card.get('skills', []), 1):
         slug = AP.slugify(skill['name'])
         sq = AP.quote_skill(profile, aid, slug)
-        preview = skill_preview(card, i, sq['from'], sq['to'])
-        e.add_field(name=f"{'✅ ' if i == slot else ''}{skill['name']} · Lv{sq['from']}/{C.MAX_SKILL_LEVEL}",
+        preview = HIDDEN_SKILL_TEXT if skills_hidden(card) else skill_preview(card, i, sq['from'], sq['to'])
+        e.add_field(name=f"{'✅ ' if i == slot else ''}{public_skill_name(card, i)} · Lv{sq['from']}/{C.MAX_SKILL_LEVEL}",
                     value=preview + '\n' + (sq['blocked'] or f"Next: {sq['cost']:,} coins"), inline=False)
     e.set_footer(text=f"Balance: {int(profile.get('coins', 0)):,} coins · Choose a skill to level it")
     return e
@@ -176,7 +176,7 @@ class StarConfirm(OwnedView):
 class SkillSelect(discord.ui.Select):
     def __init__(self, card, slot):
         super().__init__(placeholder='Choose a skill', row=2, options=[
-            discord.SelectOption(label=s['name'], value=str(i), default=i == slot)
+            discord.SelectOption(label=public_skill_name(card, i), value=str(i), default=i == slot)
             for i, s in enumerate(card['skills'], 1)])
 
     async def callback(self, interaction):
@@ -226,7 +226,8 @@ class ProgressionView(AvatarSkillsView):
             self.add_item(self.level_up)
         elif self.action == 'skills' and self.card.get('skills'):
             self.view_skill.row = self.skill_up.row = 0
-            self.add_item(self.view_skill)
+            if not skills_hidden(self.card):
+                self.add_item(self.view_skill)
             self.add_item(self.skill_up)
             self.add_item(SkillSelect(self.card, self.slot))
         elif self.action == 'star':
@@ -336,8 +337,9 @@ class ProgressionView(AvatarSkillsView):
         def success(result):
             if kind == 'card':
                 return f"Avatar level {result['from']} → {result['to']}. Spent {result['cost']:,} coins."
-            return (f"{self.card['skills'][slot - 1]['name']} · Lv{result['from']} → Lv{result['to']}\n"
-                    f"{skill_preview(self.card, slot, result['from'], result['to'])}\n"
+            preview = HIDDEN_SKILL_TEXT if skills_hidden(self.card) else skill_preview(self.card, slot, result['from'], result['to'])
+            return (f"{public_skill_name(self.card, slot)} · Lv{result['from']} → Lv{result['to']}\n"
+                    f"{preview}\n"
                     f"Spent {result['cost']:,} coins.")
         await self.apply(interaction, apply, deferred=True, success=success)
 
@@ -366,6 +368,8 @@ class ProgressionView(AvatarSkillsView):
 
     @discord.ui.button(label='View Skill', style=discord.ButtonStyle.secondary)
     async def view_skill(self, interaction, button):
+        if skills_hidden(self.card):
+            return await interaction.response.send_message(HIDDEN_SKILL_TEXT, ephemeral=True)
         skill = self.card['skills'][self.slot - 1]
         profile = await get_user(self.owner)
         level = AP.skill_level(profile, self.card['id'], AP.slugify(skill['name']))

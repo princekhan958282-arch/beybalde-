@@ -980,7 +980,7 @@ class BattleSkillManager:
                     bname = bb_card.get("name") or blade.get("name") or "Bit Beast"
                     if (bbsk.get("raw") or {}).get("effect_type", "").startswith("azeroth_"):
                         # The owner sees their actual cost privately; never announce the set discount.
-                        logs.append(f"🐉 **{bname}: {bbsk['name']}**!")
+                        logs.append(f"🐉 **{bname}** activated a sealed skill!")
                     else:
                         logs.append(f"🐉 **{bname}: {bbsk['name']}** — {bbsk['cost']}⚡ Bit Beast Energy!")
                     self._apply_bit_beast_skill_effect(key, other, bbsk, logs)
@@ -1140,25 +1140,22 @@ class BattleSkillManager:
         if eff_type == "azeroth_authority":
             self.put(key, "azeroth_authority", int(raw.get("turns", 3)), pct=float(raw.get("atk_pct", .30)))
             azeroth.grant_conquest(self.s, key, other, 1)
-            logs.append("👑 **Emperor's Authority** — ATK increased for 3 turns!")
         elif eff_type == "azeroth_execution":
             # Invulnerability protects against this damaging skill and its rider.
             if self.s.status.is_invulnerable(other):
-                logs.append("🛡️ **Imperial Execution** — blocked by invulnerability!")
+                logs.append("🛡️ **Azeroth** — sealed skill blocked by invulnerability!")
             elif self.s.hp.get(other, 0) > 0:
                 self.put(other, "azeroth_heal_lock", int(raw.get("heal_lock_turns", 2)))
-                self.rider(key, other, int(raw.get("damage", 700)), "Imperial Execution", logs,
+                self.rider(key, other, int(raw.get("damage", 700)), "Azeroth", logs,
                            def_ignore=float(raw.get("def_ignore", .50)))
-                logs.append("⚔️ **Imperial Execution** — enemy HP recovery blocked for 2 turns!")
+                logs.append("⚔️ **Azeroth** — enemy HP recovery sealed!")
         elif eff_type == "azeroth_fallen_knight":
             stamina = getattr(self.s, "stamina_manager", None)
             stability = getattr(self.s, "stability_manager", None)
             if stamina and stamina.stamina.get(key, 0) > 0:
-                before = stamina.stamina[key]
                 self.stamina(key, int(raw.get("stamina", 10)))
-                logs.append(f"👑 **Fallen Knight** — restored {stamina.stamina[key] - before:g} battle stamina!")
             if stability and stability.stability.get(key, 0) > 0:
-                logs.extend(stability._apply(key, int(raw.get("stability", 60))))
+                stability._apply(key, int(raw.get("stability", 60)))
             azeroth.grant_conquest(self.s, key, other, 6)
         elif eff_type == "glacial_crown_guard":
             self.put(key, "shield", max(1, int(raw.get("turns", 2))), hp=int(raw.get("shield", 300)))
