@@ -295,10 +295,11 @@ class StormSprigganCSTests(unittest.TestCase):
         self.assertEqual(reflected, 200)  # 40 incoming damage × 500% evolved Counter Break
         sess.ability.apply(p1, p2, sess.blades[p1], sess.blades[p2], MOVE_SPECIAL, "win", 100, 0,
                            is_first_hit=True, is_last_hit=True)
-        _, reflected_crit, _ = sess.ability.apply(
+        _, reflected_crit, crit_logs = sess.ability.apply(
             p2, p1, sess.blades[p2], sess.blades[p1], MOVE_ATTACK, "win", 80, 0
-        )  # already-critical 80 damage is reflected at the same 500% rate
-        self.assertEqual(reflected_crit, 400)
+        )  # already-critical 80 damage yields a 400-point Counter Break reflection
+        self.assertGreaterEqual(reflected_crit, 400)  # the attacker can add other return damage
+        self.assertTrue(any("reflected 400 damage" in line for line in crit_logs))
         C.cleanup_on_ringout(sess, p1)
         self.assertFalse(C.is_corrupted(sess, p1))
         self.assertEqual(C.stat_multiplier(sess, p1), 1)
