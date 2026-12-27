@@ -10,7 +10,7 @@ from ..status_manager import StatusManager
 
 
 def project(a, b, engine, moves):
-    if not b.avatar_card.get('active_battle_skills'):
+    if not b.avatar_card.get('active_battle_skills') or b.avatar_card.get('normal_battle_only'):
         return None
     fighters = {'a': a, 'b': b}
     snapshot = b.avatar_combat_state

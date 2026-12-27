@@ -132,6 +132,8 @@ class ChapterSelect(discord.ui.Select):
                 emoji=ch["emoji"]))
         opts.append(discord.SelectOption(label="Unknown's Return", value="unknown_return",
                     description="The Trial of the Abyss", emoji="🌑"))
+        opts.append(discord.SelectOption(label="Azeroth: The Fallen Empire", value="fallen_empire",
+                    description="First challenge free · Azeroth Clone reward", emoji="👑"))
         try:
             campaigns = SS.list_chapters(published_only=True)
         except Exception:
@@ -152,6 +154,9 @@ class ChapterSelect(discord.ui.Select):
             return await interaction.response.send_message(
                 "That isn't your menu — run `;story` yourself.", ephemeral=True)
         key = self.values[0]
+        if key == "fallen_empire":
+            from .fallen_empire import open_fallen_empire
+            return await open_fallen_empire(self.cog, interaction)
         if key == "unknown_return":
             from .unknown import UnknownView
             view = UnknownView(self.cog, self.user)
@@ -750,6 +755,7 @@ class ChapterPickView(discord.ui.View):
             e.add_field(name=f"{ch['emoji']} {ch['name']}",
                         value=ch["blurb"], inline=False)
         e.add_field(name="🌑 Unknown's Return", value="The Trial of the Abyss.", inline=False)
+        e.add_field(name="👑 Azeroth: The Fallen Empire", value="First challenge free; use vote-earned Battle Passes for later attempts.", inline=False)
         try:
             campaigns = SS.list_chapters(published_only=True)
         except Exception:

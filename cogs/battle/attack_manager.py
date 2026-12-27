@@ -120,6 +120,18 @@ class AttackManager:
         else:
             from cogs.abilities.genetic_engine import GeneticEngine
             specs = GeneticEngine.static_critical_hit_specs(mblade, move)
+        from . import veyrath, azeroth
+        bonus = (veyrath.crit_bonus(self.session, mkey) + azeroth.conquest_crit_bonus(self.session, mkey)
+                 if move in (MOVE_ATTACK, MOVE_SPECIAL) else 0.0)
+        if bonus:
+            specs = [dict(spec) for spec in specs]
+            if specs:
+                # Boost the strongest existing roll once, not every native proc.
+                target = max(specs, key=lambda spec: float(spec.get("chance", CRITICAL_HIT_CHANCE)))
+                target["chance"] = min(1.0, float(target.get("chance", CRITICAL_HIT_CHANCE)) + bonus)
+            else:
+                specs = [{"chance": min(1.0, bonus), "dmg_mult": CRITICAL_HIT_DAMAGE_MULT,
+                          "def_ignore": CRITICAL_HIT_DEF_IGNORE, "per_hit": False}]
         return (
             [s for s in specs if not s.get("per_hit")],
             [s for s in specs if s.get("per_hit")],
@@ -310,7 +322,9 @@ class AttackManager:
             ostats = og.preprocess(mkey, okey, ostats)
 
         # ── Raw damage from damage_rules ──────────────────────────────────────
-        ostats = self.session.ability.dranzer.attack_stats(mkey, ostats)
+        from .fallen_empire_rules import imperial_armor
+        if not imperial_armor(self.session, okey):
+            ostats = self.session.ability.dranzer.attack_stats(mkey, ostats)
         gen = self._genetic_engine()
         mh_cfg = gen.attack_multi_hit_cfg(mkey, mblade) if (mmove == MOVE_ATTACK and gen is not None) else None
         mh_hits = mh_cfg["hits"] if mh_cfg else 1
@@ -688,6 +702,19 @@ class AttackManager:
             logs.append(f"☄️ **Galactic Meteor Shower** — meteor {i + 1}: {true} actual true damage!")
         return actual, count
 
+    def _incoming_attack_parts(self, attacker, defender, move, damage, logs):
+        """Apply late normal resistance without reducing converted true damage."""
+        from . import wolborg
+        pending = getattr(self.session.ability, "partial_true_attack", {})
+        true_part = min(max(0, damage), pending.pop(attacker, 0)) if move == MOVE_ATTACK else 0
+        if move == MOVE_ATTACK:
+            before = damage
+            damage, _ = wolborg.maybe_sub_zero_counter(self.session, attacker, defender, damage, logs)
+            if true_part and before > 0:
+                true_part = min(damage, round(true_part * damage / before))
+        normal = wolborg.mitigate_incoming_attack(self.session, defender, move, max(0, damage - true_part), logs)
+        return normal + true_part, true_part
+
     def apply_pair_results(
         self,
         k1: str, k2: str,
@@ -729,11 +756,10 @@ class AttackManager:
         self.committed_counters = {k1: 0, k2: 0}
         from . import wolborg
         if m1 not in (MOVE_STAMINA, MOVE_CHARGE) or whip1:
-            if m1 == MOVE_ATTACK:
-                dmg_p1, _ = wolborg.maybe_sub_zero_counter(self.session, k1, k2, dmg_p1, logs)
-            dmg_p1 = wolborg.mitigate_incoming_attack(self.session, k2, m1, dmg_p1, logs)
+            dmg_p1, true_part = self._incoming_attack_parts(k1, k2, m1, dmg_p1, logs)
             raw_p1 = dmg_p1
-            dmg_p1, _ctr, _avl = AVC.absorb_incoming(self.session, k2, k1, dmg_p1)
+            dmg_p1, _ctr, _avl = AVC.absorb_incoming(self.session, k2, k1, dmg_p1,
+                                                  **({"true_part": true_part} if true_part else {}))
             logs.extend(_avl)
             if _ctr and not (engine and engine.returns_damage(k1, k2, m1)):
                 count = self.session.ability.dranzer.terminal(k1, _ctr, logs)
@@ -770,11 +796,10 @@ class AttackManager:
                 if m2 == MOVE_DEFENSE or matchup_p1 == "lose":
                     wolborg.add_stack(self.session, k2, logs, reason="block/deflect")
         if m2 not in (MOVE_STAMINA, MOVE_CHARGE) or whip2:
-            if m2 == MOVE_ATTACK:
-                dmg_p2, _ = wolborg.maybe_sub_zero_counter(self.session, k2, k1, dmg_p2, logs)
-            dmg_p2 = wolborg.mitigate_incoming_attack(self.session, k1, m2, dmg_p2, logs)
+            dmg_p2, true_part = self._incoming_attack_parts(k2, k1, m2, dmg_p2, logs)
             raw_p2 = dmg_p2
-            dmg_p2, _ctr, _avl = AVC.absorb_incoming(self.session, k1, k2, dmg_p2)
+            dmg_p2, _ctr, _avl = AVC.absorb_incoming(self.session, k1, k2, dmg_p2,
+                                                  **({"true_part": true_part} if true_part else {}))
             logs.extend(_avl)
             if _ctr and not (engine and engine.returns_damage(k2, k1, m2)):
                 count = self.session.ability.dranzer.terminal(k2, _ctr, logs)

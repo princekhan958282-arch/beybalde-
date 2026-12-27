@@ -33,8 +33,9 @@ log = logging.getLogger("beyblade_bot.vote")
 BOT_ID = 1423193032810823820
 VOTE_URL = f"https://top.gg/bot/{BOT_ID}/vote"
 TOPGG_V1_VOTES_URL = "https://top.gg/api/v1/projects/@me/votes"
-VOTE_COMMAND_DESCRIPTION = "Vote for Beycord: automatic 20k coins, 3h Surge + 2 Winter Boxes during Winter Event"
+VOTE_COMMAND_DESCRIPTION = "Vote: 20k coins, 3h Surge, 2 Azeroth Battle Passes + 2 Winter Boxes (Winter Event)"
 WINTER_BOX_REWARD_COPY = "🎁 **+2 Winter Boxes during the Winter Event**"
+EMPIRE_PASS_REWARD_COPY = "🎟️ **+2 Azeroth Boss Battle Passes**"
 VOTE_POLL_SECONDS = 60
 REMINDER_POLL_SECONDS = 5 * 60
 SCAN_OVERLAP_SECONDS = 300
@@ -92,6 +93,8 @@ def _claim(profile: dict[str, Any], now: int, vote_created_at: str,
     winter_boxes = (xmas.grant_presents(profile, WINTER_BOX_REWARD, now=now)
                     if xmas.is_shop_open(now, override=state.get("override_phase")) else 0)
 
+    from utils.fallen_empire import grant_vote
+    empire_passes = grant_vote(profile)
     profile["coins"] = coins
     profile[K_SURGE_UNTIL] = surge_until
     profile[K_LAST_CLAIM] = now
@@ -102,7 +105,8 @@ def _claim(profile: dict[str, Any], now: int, vote_created_at: str,
     profile[K_WINTER_TOTAL] = int(profile.get(K_WINTER_TOTAL, 0)) + winter_boxes
     receipt = {"granted": True, "vote_created_at": vote_created_at,
                "next_claim": vote_expires_at, "coins": coins,
-               "surge_until": surge_until, "winter_boxes": winter_boxes}
+               "surge_until": surge_until, "winter_boxes": winter_boxes,
+               "azeroth_passes": empire_passes}
     profile.setdefault(K_PENDING_RECEIPTS, []).append(receipt)
     return receipt
 
@@ -269,7 +273,7 @@ class VoteCog(commands.Cog, name="Vote"):
             "Vote on Top.gg and your rewards will be credited automatically. "
             "You'll receive a DM when the vote has been verified (normally within a minute).\n\n"
             f"🪙 **{COIN_REWARD:,} Beycoins**\n⚡ **3 hours EXP Surge**\n"
-            f"{WINTER_BOX_REWARD_COPY}\n\nNo need to run **/vote** again."
+            f"{WINTER_BOX_REWARD_COPY}\n{EMPIRE_PASS_REWARD_COPY}\n\nNo need to run **/vote** again."
         ), color=discord.Color.blurple())
         await interaction.response.send_message(embed=embed, view=self._vote_view())
 
@@ -284,10 +288,12 @@ class VoteCog(commands.Cog, name="Vote"):
                 return
             boxes = int(receipt.get("winter_boxes", 0))
             winter_line = f"🎁 **+{boxes} Winter Boxes**\n" if boxes else ""
+            empire = int(receipt.get("azeroth_passes", 0))
+            empire_line = f"🎟️ **+{empire} Azeroth Boss Battle Passes**\n" if empire else ""
             embed = discord.Embed(title="✅ Vote verified — rewards delivered", description=(
                 f"Thank you for voting! Your rewards have been added automatically.\n\n"
                 f"🪙 **+{COIN_REWARD:,} Beycoins**\n⚡ **+3 hours EXP Surge**\n"
-                f"{winter_line}\nNext vote: <t:{receipt['next_claim']}:R>"
+                f"{winter_line}{empire_line}\nNext vote: <t:{receipt['next_claim']}:R>"
             ), color=discord.Color.green())
             embed.add_field(name="Beycoin balance at payout", value=f"🪙 **{receipt['coins']:,}**")
             embed.add_field(name="EXP Surge active until", value=f"<t:{receipt['surge_until']}:R>")
@@ -325,7 +331,7 @@ class VoteCog(commands.Cog, name="Vote"):
                 user = self.bot.get_user(uid) or await self.bot.fetch_user(uid)
                 embed = discord.Embed(title="🗳️ You can vote for Beycord again", description=(
                     f"Your vote reward is ready again:\n🪙 **{COIN_REWARD:,} Beycoins**\n"
-                    f"⚡ **3 hours EXP Surge**\n{WINTER_BOX_REWARD_COPY}\n\n"
+                    f"⚡ **3 hours EXP Surge**\n{WINTER_BOX_REWARD_COPY}\n{EMPIRE_PASS_REWARD_COPY}\n\n"
                     "Vote on Top.gg and your rewards will arrive automatically."
                 ), color=discord.Color.blurple())
                 await user.send(embed=embed, view=self._vote_view())

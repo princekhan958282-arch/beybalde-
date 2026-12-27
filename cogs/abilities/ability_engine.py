@@ -170,6 +170,7 @@ class AbilityEngine:
         self.pending_critical_rewards: dict[str, bool] = {}
         self.pending_lifesteal_hits: dict[str, list] = {}
         self.pending_landed_hits: dict[str, list] = {}
+        self.partial_true_attack: dict[str, int] = {}
         self.staged_landed_ops: dict[str, list] = {}
         self.pending_hit_once: set[tuple] = set()
         self.projected_hit_counters: dict[str, dict] = {}
@@ -302,6 +303,7 @@ class AbilityEngine:
             ("pending_critical_rewards", dict),
             ("pending_lifesteal_hits", dict),
             ("pending_landed_hits", dict),
+            ("partial_true_attack", dict),
             ("staged_landed_ops", dict),
             ("pending_hit_once", set),
             ("projected_hit_counters", dict),
@@ -1110,6 +1112,11 @@ class AbilityEngine:
                     logs.append(f"📊 **{ab_name}** — +{add} damage "
                                 f"(scales with {based.replace('_',' ')})!")
             elif kind == "crit_chance":
+                from cogs.battle.azeroth import CONQUEST_NAME, is_veyrath_bey
+                if ab_name == CONQUEST_NAME and is_veyrath_bey(self.session, key):
+                    # Azeroth now uses dedicated Strike/Hit chances rather
+                    # than an additional generic ability critical roll.
+                    continue
                 p = float(val)
                 p = p if p <= 1 else p / 100
                 self.crit_chance_bonus[key] = max(self.crit_chance_bonus.get(key, 0.0), p)
@@ -1532,7 +1539,10 @@ class AbilityEngine:
                             f"{_stat.title()} {_amt:+d} "
                             + ("(permanent)!" if _t >= 99 else f"for {_t} turns!"))
             elif kind == "enemy_debuff":
-                if self._debuff_blocked(okey, ab_name, logs):
+                from cogs.battle.fallen_empire_rules import blocks_defense_debuff
+                if blocks_defense_debuff(self.session, okey, op.get("stat", "attack")):
+                    logs.append("🛡️ **Imperial Armor** — DEF reduction rejected!")
+                elif self._debuff_blocked(okey, ab_name, logs):
                     pass
                 else:
                     stat = op.get("stat", "attack")
@@ -1563,7 +1573,10 @@ class AbilityEngine:
             elif kind in ("enemy_debuff_pct", "shatter"):
                 # Enemy loses X% of one stat, resolved against THEIR base stat.
                 # `shatter` is a permanent (or timed) defense/stat shred debuff that also tracks shatter stacks.
-                if self._debuff_blocked(okey, ab_name, logs):
+                from cogs.battle.fallen_empire_rules import blocks_defense_debuff
+                if blocks_defense_debuff(self.session, okey, op.get("stat", "defense")):
+                    logs.append("🛡️ **Imperial Armor** — DEF reduction rejected!")
+                elif self._debuff_blocked(okey, ab_name, logs):
                     pass
                 else:
                     try:
@@ -1594,7 +1607,8 @@ class AbilityEngine:
                         pass
             elif kind == "stacking_buff":
                 cname = op.get("name", f"{ab_name}_stacks")
-                mx    = int(op.get("max", 99))
+                from cogs.battle.azeroth import conquest_limit, CONQUEST_COUNTER, is_veyrath_bey
+                mx    = conquest_limit(self.session, key, cname, int(op.get("max", 99)))
                 cur   = self.counters.get((key, cname), 0)
                 if cur < mx:
                     stats = op.get("stats") or [op.get("stat", "attack")]
@@ -1602,6 +1616,10 @@ class AbilityEngine:
                     base = (self.session.blades.get(key) or {}).get("stats") or {}
                     self.counters[(key, cname)] = cur + 1
                     parts = []
+                    if op.get("crit_per_stack") and not (
+                            cname == CONQUEST_COUNTER and is_veyrath_bey(self.session, key)):
+                        self.crit_chance_bonus[key] = max(self.crit_chance_bonus.get(key, 0.0),
+                                                         (cur + 1) * float(op["crit_per_stack"]))
                     # One shared stack can grant several stats. All grants use
                     # the same source so spending it removes the whole bonus.
                     for stat in dict.fromkeys(stats):
@@ -2303,7 +2321,9 @@ class AbilityEngine:
             # in authored order, without awarding them for a dodged hit.
             if kind == 'stacking_buff':
                 token = (key, op.get('name', f'{name}_stacks'))
-                self.counters[token] = min(int(op.get('max', 99)), self.counters.get(token, 0) + 1)
+                from cogs.battle.azeroth import conquest_limit
+                limit = conquest_limit(self.session, key, token[1], int(op.get('max', 99)))
+                self.counters[token] = min(limit, self.counters.get(token, 0) + 1)
             elif kind in ('gain_counter', 'add_counter', 'stack_gain', 'reset_counter'):
                 self._run_ops(dict(rule, do=[op]), name, key, other, move, 0, 0, [], matchup)
             elif kind == 'counter_burst' and op.get('reset', True):
@@ -2409,7 +2429,9 @@ class AbilityEngine:
         logs: list[str] = []
         from cogs.battle import requiem
         hit_move = requiem.damage_move(self.session, mover_key, move)
+        partial_true = 0
         if is_first_hit:
+            self.partial_true_attack.pop(mover_key, None)
             self.pending_critical_rewards.pop(mover_key, None)
             self.pending_lifesteal_hits[mover_key] = []
             self.pending_landed_hits[mover_key] = []
@@ -2671,21 +2693,40 @@ class AbilityEngine:
             if dmg_dealt > before_unknown and self.last_hit_was_crit and unknown_rules.is_unknown(self.session, other_key):
                 logs.append(f"🌑 **Unknown weakness** — critical damage +{70 if exclusive_crit else 50}%!")
             true = self.st.get_duration("true_damage_turns", mover_key) > 0
+            from cogs.battle import veyrath
+            fraction = veyrath.true_fraction(self.session, mover_key, move) if not true else 0.0
+            contact_checked = bool(fraction and dmg_dealt > 0)
+            if contact_checked:
+                # Preserve exactly half the offensive hit. A single dodge or
+                # invulnerable contact blocks both halves; only the ordinary
+                # half passes through shields and defensive reduction.
+                dmg_dealt, contact_logs = self.damage_filter.contact_gate(
+                    mover_key, other_key, mover_blade, other_blade,
+                    hit_move, dmg_dealt, is_first_hit)
+                logs.extend(contact_logs)
+                evaded = dmg_dealt == 0 and any("EVADED" in line for line in contact_logs)
+                partial_true = math.floor(max(0, dmg_dealt) * max(0.0, min(1.0, fraction)))
+                dmg_dealt -= partial_true
             # A nullified normal hit must not consume shields or invoke reflects.
             if engine.nullifies(mover_key, other_key, hit_move, true_damage=true):
                 dmg_dealt = 0
                 dmg_taken = 0
             dmg_dealt, defensive_logs = self.damage_filter.defensive(
                 mover_key, other_key, mover_blade, other_blade,
-                move, dmg_dealt, is_first_hit)
+                move, dmg_dealt, is_first_hit, **({"contact_checked": True} if contact_checked else {}))
             logs.extend(defensive_logs)
-            evaded = dmg_dealt == 0 and any("EVADED" in l for l in defensive_logs)
+            evaded = evaded or (dmg_dealt == 0 and any("EVADED" in l for l in defensive_logs))
 
-        # Defender reactive triggers (blocked only by evasion, not mover silence)
-        if not evaded and dmg_dealt > 0:
-            dmg_dealt, dmg_taken = self._fire_defensive(
+        # Defender reactive triggers (blocked only by evasion, not mover silence).
+        # Include the converted portion so on_defend sees every contact and
+        # on_take_damage sees true damage that bypassed the ordinary shield.
+        if not evaded:
+            reactive_damage = max(0, dmg_dealt) + max(0, partial_true)
+            reactive_damage, dmg_taken = self._fire_defensive(
                 other_key, mover_key, other_blade, hit_move, matchup,
-                dmg_dealt, dmg_taken, logs)
+                reactive_damage, dmg_taken, logs)
+            # Defensive mitigation still applies to ordinary damage only.
+            dmg_dealt = max(0, reactive_damage - partial_true)
 
         if engine is not None:
             special = mover_blade.get("special_move") or {}
@@ -2726,6 +2767,11 @@ class AbilityEngine:
 
         from cogs.battle import requiem
         dmg_dealt = requiem.absorb(self.session, other_key, hit_move, dmg_dealt, logs)
+        if partial_true:
+            if dmg_dealt <= 0:
+                self.damage_filter._break_charge_stacks(other_key, other_blade, logs)
+            self.partial_true_attack[mover_key] = self.partial_true_attack.get(mover_key, 0) + partial_true
+            dmg_dealt += partial_true
 
         # A rolled critical is not a landed hit. Reward only after final
         # avatar dodge/resistance and HP commit in AttackManager.
@@ -2815,8 +2861,8 @@ class AbilityEngine:
                        okey: str = "", move: str = "",
                        matchup: str = "") -> list[str]:
         logs: list[str] = []
-        from cogs.battle.unknown_rules import healing_locked
-        if incoming <= 0 or healing_locked(self.session, key):
+        from cogs.battle.purification import hp_healing_locked
+        if incoming <= 0 or hp_healing_locked(self.session, key):
             return logs
         # Revival is armed by the 'revive'/'revive_pct' ops; fires when HP
         # would hit 0. Flat and percentage grants stack into one HP total.

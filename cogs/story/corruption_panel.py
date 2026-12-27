@@ -95,7 +95,7 @@ class ConfirmUpgrade(discord.ui.View):
                 return P.upgrade_form(p, iid, self.expected)
             if self.action == "boost":
                 return P.upgrade_boost(p, iid, self.expected)
-            return P.ascension(p, iid)
+            return P.ascension(p, iid, expected_clones=self.expected.get("clones") if isinstance(self.expected, dict) else None)
         try:
             await mutate_user(interaction.user.id, apply)
         except P.CorruptionError as exc:
@@ -135,14 +135,14 @@ class CorruptionPanel(discord.ui.View):
         e.add_field(name="Form", value=f.code)
         e.add_field(name="Activation", value=f"{f.hits} hits")
         e.add_field(name="Duration", value=f"{f.turns} turns")
-        e.add_field(name="Combat", value=f"+{round((f.stat_mult-1)*100)}% stats · {f.move_mult:g}× move power", inline=False)
+        e.add_field(name="Combat", value=f"+{round((f.stat_mult-1)*100)}% combat stats (excluding HP) · {f.move_mult:g}× move power", inline=False)
         if self.form_at_open < 7:
             nxt = P.FORMS[self.form_at_open]
             count = P.copies_available(profile, state["bey_id"], (self.iid,))
             e.add_field(name=f"Next: {nxt.code}", value=f"{count:,}/{nxt.copies:,} eligible duplicate copies", inline=False)
         level = P.boost_level(state)
         essence = int(profile.get(P.ESSENCE_KEY, 0) or 0)
-        e.add_field(name="Corruption Boost", value=f"Lv {level}/10 · +{level*7}% stats" if level else "Locked until FC")
+        e.add_field(name="Corruption Boost", value=f"Lv {level}/10 · +{level*7}% combat stats (excluding HP)" if level else "Locked until FC")
         e.add_field(name="Dark Essence", value=f"{essence:,}")
         if 0 < level < 10:
             e.add_field(name="Next Boost", value=f"{level*10} Essence")
@@ -152,7 +152,8 @@ class CorruptionPanel(discord.ui.View):
             e.add_field(name=f"CS Ascension · {len(roster)-len(missing)}/{len(roster)} Exclusive Beys",
                         value="\n".join(f"{'❌' if bid in missing else '✅'} {name}" for bid, name in sorted(roster.items()))[:1000],
                         inline=False)
-            e.add_field(name="Azeroth sacrifice", value=f"{P.copies_available(profile, P.AZEROTH_ID, (self.iid,))}/5")
+            quote = P.azeroth_sacrifice_quote(profile, self.iid)
+            e.add_field(name="Azeroth sacrifice", value=f"{quote['total']}/5 · {quote['clones']} Clone(s) + {quote['originals']} eligible original(s)")
         return e
 
     async def interaction_check(self, interaction):
@@ -188,7 +189,13 @@ class CorruptionPanel(discord.ui.View):
 
     @discord.ui.button(label="Ascend to CS", style=discord.ButtonStyle.danger)
     async def ascend(self, interaction, button):
-        await self._confirm(interaction, "cs", 7, "Sacrifice 5 Azeroth Veyraths to ascend to CS?")
+        profile = await get_user(self.user.id)
+        quote = P.azeroth_sacrifice_quote(profile, self.iid)
+        if quote["total"] < 5:
+            return await interaction.response.send_message(
+                f"Need 5 eligible Azeroth sacrifices; you have {quote['total']}. Earn clones in The Fallen Empire.", ephemeral=True)
+        await self._confirm(interaction, "cs", {"clones": quote["use_clones"]},
+                            f"Sacrifice {quote['use_clones']} Azeroth Clone(s) and {quote['use_originals']} original Azeroth Veyrath(s) to ascend to CS?")
 
     @discord.ui.button(label="Exclusive trial", style=discord.ButtonStyle.secondary)
     async def challenge(self, interaction, button):

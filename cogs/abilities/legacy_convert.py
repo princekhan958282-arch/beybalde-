@@ -221,6 +221,7 @@ _PATTERNS: list[tuple[re.Pattern, Any]] = [
     (re.compile(r"stack_atk_pct$"),
      lambda m, v, ab: ({"op": "stacking_buff", "stat": "attack",
                         "per_stack_pct": float(v),
+                        **({"crit_per_stack": float(ab["stack_crit_rate"])} if ab.get("stack_crit_rate") else {}),
                         "max": _max_stacks(ab, 1, 10)}, "off")),
     (re.compile(r"(evolve|_)atk_stack$"),
      lambda m, v, ab: ({"op": "stacking_buff", "stat": "attack",

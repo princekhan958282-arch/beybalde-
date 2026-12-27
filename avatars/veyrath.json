@@ -1,0 +1,68 @@
+{
+  "id": "avatar_veyrath",
+  "name": "Veyrath",
+  "rarity": "Ultimate",
+  "type": "attack",
+  "price": 0,
+  "description": "The dark knight commanding the legacy of fallen kings, sovereign of the imperial ravens.",
+  "image": "https://cdn.discordapp.com/attachments/1520321120123748432/1586794097111474307/44680ba32734b9e59ecd0d980d3b15b3.jpg?ex=6b3298a9&is=6b314729&hm=8a1bf399678de34646ba18ae208a8bb90bbded572fdffed100064ec975a128ff&",
+  "limited": false,
+  "available_until": null,
+  "stats_always_on": true,
+  "active_battle_skills": true,
+  "hidden_skills": true,
+  "character": "veyrath",
+  "anime_bey": "Azeroth Veyrath",
+  "bonuses": {
+    "attack_flat": 170,
+    "attack_percent": 0,
+    "defence_flat": 125,
+    "defence_percent": 0,
+    "stamina_flat": 100,
+    "stamina_percent": 0,
+    "stability_flat": 0,
+    "stability_percent": 0,
+    "charge_flat": 0,
+    "charge_percent": 0,
+    "special_move_flat": 0,
+    "special_move_percent": 0,
+    "crit_percent": 0,
+    "dodge_chance": 0,
+    "counter_chance": 0,
+    "multi_hit_power_double": false,
+    "multi_hit_extra_hits": false,
+    "resistance_damage_percent": 0,
+    "resistance_status_chance": 0,
+    "hp_flat": 80,
+    "hp_percent": 0
+  },
+  "skills": [
+    {
+      "name": "Raven's Omen",
+      "description": "+30% Critical Strike chance and +30% Critical Hit chance for the rest of battle. Removes 60% of the opponent’s current Special Gauge.",
+      "energy_cost": 25,
+      "effect_type": "veyrath_raven_omen",
+      "crit_bonus": 0.3,
+      "gauge_drain_pct": 0.6
+    },
+    {
+      "name": "Knight Dominion",
+      "description": "Unlocks Azeroth Veyrath’s Conquest limit of 30 for this battle and grants 10 Conquest Stacks immediately. Requires Azeroth Veyrath.",
+      "energy_cost": 50,
+      "effect_type": "veyrath_knight_dominion",
+      "stack_cap": 30,
+      "stacks": 10
+    },
+    {
+      "name": "Throne of the Fallen Emperor",
+      "description": "Converts 50% of basic Attack damage into true damage for the rest of the battle. Invulnerability and evasion still prevent the hit.",
+      "energy_cost": 100,
+      "effect_type": "veyrath_fallen_emperor",
+      "true_fraction": 0.5
+    }
+  ],
+  "generation": null,
+  "_registry_order": 66,
+  "stat_bonus_cap": 1.0,
+  "normal_battle_only": true
+}

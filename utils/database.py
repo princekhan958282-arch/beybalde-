@@ -423,6 +423,8 @@ def _update_user_sync(user_id: int, profile: dict, touch: bool = True) -> None:
                 profile.pop(FAVORITES_KEY, None)
             from .vote_rewards import preserve_vote_rewards
             preserve_vote_rewards(profile, current)
+            from .fallen_empire import preserve as preserve_fallen_empire
+            preserve_fallen_empire(profile, current)
             from .bey_components import reconcile
             reconcile(profile)
             return profile, None

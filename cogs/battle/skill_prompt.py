@@ -51,7 +51,7 @@ import discord
 from .constants import SKILL_PROMPT_SECONDS
 from cogs.avatar import avatar_skills as AS
 from cogs.avatar.avatar_engine import avatar_engine
-from cogs.avatar.avatar_utils import RARITY_EMOJI
+from cogs.avatar.avatar_utils import RARITY_EMOJI, skills_hidden
 
 log = logging.getLogger("beyblade_bot.skill_prompt")
 
@@ -75,7 +75,7 @@ async def participants(players) -> list[tuple[object, dict]]:
             avatar = avatar_engine.get_avatar(avatar_id)
             # Original Generation cards also need the pre-battle choice. Their three
             # energy-based skills remain available through the in-battle picker.
-            if AS.has_skills(avatar):
+            if AS.has_skills(avatar) and not skills_hidden(avatar):
                 out.append((member, avatar))
         except Exception as exc:                         # noqa: BLE001
             log.debug("skill prompt skipped %s: %s", member, exc)

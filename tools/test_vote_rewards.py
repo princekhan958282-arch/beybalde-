@@ -81,6 +81,8 @@ class VoteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(p["coins"], 20000)
         self.assertEqual(p[K_SURGE_UNTIL], self.now + 10800)
         self.assertEqual(p["xmas_2026"]["presents"], 2)
+        from utils.fallen_empire import passes
+        self.assertEqual(passes(p), 2)
         self.assertEqual(p[K_PENDING_RECEIPTS], [])
         self.assertFalse(self.store.has("1234567890"))
         self.assertEqual(req.call_args_list[0].kwargs["headers"], {"Authorization": "Bearer fixture-token"})
@@ -88,12 +90,14 @@ class VoteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(req.call_args_list[1].kwargs["params"], {"cursor": "page2"})
         self.user.send.assert_awaited_once()
         self.assertIn("rewards delivered", self.user.send.call_args.kwargs["embed"].title)
+        self.assertIn("+2 Azeroth Boss Battle Passes", self.user.send.call_args.kwargs["embed"].description)
         # Overlapping scan and restart replay exactly the same vote.
         self.cog = vote.VoteCog(self.bot)
         self.http(Response({"cursor": "same", "data": [record]}),
                   Response({"data": []}))
         await self.cog._scan_votes()
         self.assertEqual((await DB.get_user(55))["coins"], 20000)
+        self.assertEqual(passes(await DB.get_user(55)), 2)
         self.user.send.assert_awaited_once()
         self.assertNotIn("cursor", self.checkpoint())
 

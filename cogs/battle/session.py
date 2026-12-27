@@ -425,9 +425,17 @@ class _InChannelControlPanel(discord.ui.View):
         async with session._resolve_lock:
             if session.finished or session._current_view is not self:
                 return
-            missing = [p for p in session.players if session.moves.get(str(p.id)) is None]
+            ctrl = getattr(session, "npc_controller", None)
+            reactive = getattr(ctrl, "reacts_to_committed_move", False) is True
+            if reactive:
+                # A reactive NPC deliberately has no move until the human
+                # commits. Never count it as a disconnected human.
+                await session._prime_npc_move()
+            missing = [p for p in session.players if session.moves.get(str(p.id)) is None
+                       and not (reactive and str(p.id) == str(ctrl.key))]
             if not missing:
-                await session._resolve_round_inner()
+                if all(v is not None for v in session.moves.values()):
+                    await session._resolve_round_inner()
                 return
             session.corruption_forfeit = True
             for player in missing:
@@ -923,9 +931,8 @@ class BattleSession:
         both entries are filled — so an NPC needs no interaction, no view and
         no Discord user at all; it needs a dict entry.
 
-        Committed BEFORE the human picks, deliberately. The NPC must choose
-        blind, the same as the other side of a PvP round; asking it after the
-        human clicked would hand it the answer.
+        Normal NPCs commit BEFORE the human picks. Only an explicitly
+        authored reactive boss waits for the player's committed move.
 
         Never raises: an AI that fails must not strand a player in a battle
         whose buttons no longer resolve. A missing move falls back to Stamina,
@@ -937,10 +944,16 @@ class BattleSession:
         key = str(ctrl.key)
         if self.moves.get(key) is not None:
             return
+        reactive = getattr(ctrl, "reacts_to_committed_move", False) is True
+        if reactive and not all(v is not None for k, v in self.moves.items() if k != key):
+            return
+        choosing_round = self.round
         try:
             move = await ctrl.choose(self)
         except Exception:                                # noqa: BLE001
             move = None
+        if self.finished or self.round != choosing_round or self.moves.get(key) is not None:
+            return
         if move == MOVE_DEFENSE and self.defense_locked_turns.get(key, 0) > 0:
             move = MOVE_STAMINA
         self.moves[key] = move or MOVE_STAMINA
@@ -1072,6 +1085,17 @@ class BattleSession:
         except Exception:                                # noqa: BLE001
             pass
 
+    def _bit_beast_skills_hidden(self, key: str) -> bool:
+        from cogs.avatar.avatar_utils import skills_hidden, is_bit_beast
+        bb = (getattr(self, "bit_beast_cards", None) or {}).get(key) or {}
+        av = (getattr(self, "avatar_cards", None) or {}).get(key) or {}
+        return skills_hidden(bb or (av if is_bit_beast(av) else {}))
+
+    def _blader_skills_hidden(self, key: str) -> bool:
+        from cogs.avatar.avatar_utils import skills_hidden, is_bit_beast
+        av = (getattr(self, "avatar_cards", None) or {}).get(key) or {}
+        return skills_hidden(av) and not is_bit_beast(av)
+
     def _active_skill_names(self, key: str) -> list[str]:
         sm = getattr(self, "skills_manager", None) or getattr(self, "original_generation", None)
         if not sm:
@@ -1081,16 +1105,16 @@ class BattleSession:
         if st.blader_active_skill or st.blader_pending:
             sk = st.blader_active_skill or (sm.get_blader_skills(key)[st.blader_pending - 1] if st.blader_pending else None)
             if sk:
-                active.append(sk["name"])
+                active.append("Sealed Skill" if self._blader_skills_hidden(key) else sk["name"])
         elif hasattr(sm, "effect"):
             win = sm.effect(key, "blader_skill_window")
             if win and win.get("skill_name"):
                 left = max(1, int(win["until"]) - int(getattr(self, "round", 1)) + 1)
-                active.append(f"{win['skill_name']} ({left}r)")
+                active.append("Sealed Skill" if self._blader_skills_hidden(key) else f"{win['skill_name']} ({left}r)")
         if st.bit_beast_active_skill or st.bit_beast_pending:
             sk = st.bit_beast_active_skill or (sm.get_bit_beast_skills(key)[st.bit_beast_pending - 1] if st.bit_beast_pending else None)
             if sk:
-                active.append(sk["name"])
+                active.append("Sealed Skill" if self._bit_beast_skills_hidden(key) else sk["name"])
         return active
 
     def skill_label(self, key: str) -> str:
@@ -1101,7 +1125,9 @@ class BattleSession:
             bbe = sm.get_bit_beast_energy(key)
             active = self._active_skill_names(key)
             act_str = f" · Active: {', '.join(active)}" if active else ""
-            return f"Blader {be}/100⚡ · Bit Beast {bbe}/100⚡{act_str}"
+            bb_label = "Sealed" if self._bit_beast_skills_hidden(key) else f"{bbe}/100⚡"
+            blader_label = "Sealed" if self._blader_skills_hidden(key) else f"{be}/100⚡"
+            return f"Blader {blader_label} · Bit Beast {bb_label}{act_str}"
         return ""
 
     @property
@@ -1256,8 +1282,9 @@ class BattleSession:
                 bb_blocks = min(5, round(5 * bbe / 100))
                 bb_bar = "▰" * bb_blocks + "▱" * (5 - bb_blocks)
                 skill_block = (
-                    f"👤 Blader: **{be}**/100⚡\n"
-                    f"🐉 Bit Beast: `[{bb_bar}]` **{bbe}**/100⚡\n"
+                    ("👤 Blader: **Sealed**\n" if self._blader_skills_hidden(key) else f"👤 Blader: **{be}**/100⚡\n")
+                    + ("🐉 Bit Beast: **Sealed**\n" if self._bit_beast_skills_hidden(key)
+                       else f"🐉 Bit Beast: `[{bb_bar}]` **{bbe}**/100⚡\n")
                 )
                 active = self._active_skill_names(key)
                 if active:
@@ -1329,8 +1356,8 @@ class BattleSession:
         expected = math.floor(self.base_max_hp[key] * previous)
         if self.max_hp_per_player[key] != expected:
             self.base_max_hp[key] = self.max_hp_per_player[key] / previous
-        from . import corruption
-        current = self.type_gimmicks.stat_multiplier(key) * corruption.hp_multiplier(self, key)
+        # Corruption scales offense/defense/stamina/Special, never HP.
+        current = self.type_gimmicks.stat_multiplier(key)
         self.max_hp_per_player[key] = math.floor(self.base_max_hp[key] * current)
         self._morph_hp_factor[key] = current
         self.hp[key] = min(self.hp[key], self.max_hp_per_player[key])
@@ -1389,6 +1416,12 @@ class BattleSession:
         except Exception:
             log.warning("Could not acknowledge locked battle move", exc_info=True)
         finally:
+            if self.round == submitted_round and not self.finished:
+                ctrl = getattr(self, "npc_controller", None)
+                if getattr(ctrl, "reacts_to_committed_move", False) is True:
+                    # Acknowledge the human first, then let the authored
+                    # boss react before enqueuing the ordinary resolver.
+                    await self._prime_npc_move()
             if self.round == submitted_round and all(v is not None for v in self.moves.values()):
                 asyncio.get_running_loop().create_task(
                     self._resolve_round(expected_round=submitted_round))
@@ -1449,8 +1482,8 @@ class BattleSession:
             if awakened:
                 blade["is_awakened"] = True
                 blade["image_url"] = AWAKENED_URL
-                from .unknown_rules import healing_locked
-                heal_amt = 0 if healing_locked(self, key) else min(max_hp - self.hp[key], 100)
+                from .purification import hp_healing_locked
+                heal_amt = 0 if hp_healing_locked(self, key) else min(max_hp - self.hp[key], 100)
                 self.hp[key] += heal_amt
                 self.status.add_buff(key, "attack", 100, 99)
                 self.status.add_buff(key, "special", 80, 99)
@@ -1619,8 +1652,11 @@ class BattleSession:
             k1: self.ability.incoming_crit_chance_reduction(k2),
             k2: self.ability.incoming_crit_chance_reduction(k1),
         }
+        from . import azeroth
+        crit_bonuses = {key: azeroth.conquest_crit_bonus(self, key) for key in (k1, k2)}
         gimmick_logs = self.type_gimmicks.begin_round(
-            {k1: m1, k2: m2}, started=True, crit_chance_reductions=crit_reds
+            {k1: m1, k2: m2}, started=True, crit_chance_reductions=crit_reds,
+            crit_chance_bonuses=crit_bonuses
         )
         for key in (k1, k2):
             gimmick_logs = [line.replace(f"— {key} activates", f"— {self.blades[key]['name']} activates") for line in gimmick_logs]

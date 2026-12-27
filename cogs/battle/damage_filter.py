@@ -165,8 +165,20 @@ class DamageFilter:
         logs.extend(defensive_logs)
         return dmg_dealt, dmg_taken, logs, mover_silenced
 
+    def contact_gate(self, mover_key, other_key, mover_blade, other_blade, move, damage, is_first_hit=True):
+        """One contact check for a mixed ordinary/true attack, before splitting."""
+        logs = []
+        damage = self._step3_invuln(mover_key, other_key, mover_blade, other_blade,
+                                    move, damage, is_first_hit, logs)
+        if damage > 0 and move in (MOVE_ATTACK, MOVE_SPECIAL):
+            evaded, evasion_logs = self._step3b_evasion(mover_key, other_key, mover_blade, other_blade)
+            logs.extend(evasion_logs)
+            if evaded:
+                damage = 0
+        return damage, logs
+
     def defensive(self, mover_key, other_key, mover_blade, other_blade,
-                  move, dmg_dealt, is_first_hit=True):
+                  move, dmg_dealt, is_first_hit=True, *, contact_checked=False):
         from . import requiem
         move = requiem.damage_move(self.session, mover_key, move)
         logs = []
@@ -180,7 +192,7 @@ class DamageFilter:
             try:
                 for i, part in enumerate(parts):
                     hit, lines = self.defensive(mover_key, other_key, mover_blade, other_blade,
-                                               move, part, i == 0)
+                                               move, part, i == 0, contact_checked=contact_checked)
                     resolved.append(hit)
                     logs.extend(lines)
             finally:
@@ -190,21 +202,11 @@ class DamageFilter:
             return sum(resolved), logs
         if og:
             dmg_dealt = og.mitigate(mover_key, other_key, move, dmg_dealt, logs)
-        # ── Step 3: Invulnerability check ─────────────────────────────────────
-        dmg_dealt = self._step3_invuln(
-            mover_key, other_key, mover_blade, other_blade,
-            move, dmg_dealt, is_first_hit, logs,
-        )
-
-        # ── Step 3b: Evasion check ────────────────────────────────────────────
-        # Evasion is rolled per-ability; if ANY evasion ability procs, the hit
-        # is fully dodged.  This runs before shield so a dodged hit never
-        # touches the shield.
-        if dmg_dealt > 0 and move in (MOVE_ATTACK, MOVE_SPECIAL):
-            evaded, evasion_logs = self._step3b_evasion(mover_key, other_key, mover_blade, other_blade)
-            logs.extend(evasion_logs)
-            if evaded:
-                dmg_dealt = 0
+        # A mixed hit checked invulnerability and evasion once before splitting.
+        if not contact_checked:
+            dmg_dealt, contact_logs = self.contact_gate(
+                mover_key, other_key, mover_blade, other_blade, move, dmg_dealt, is_first_hit)
+            logs.extend(contact_logs)
 
         # Burst guards reduce the incoming hit, including shield damage. Keep
         # legacy tactical HP-only mitigation after shields without applying

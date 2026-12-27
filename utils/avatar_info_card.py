@@ -14,7 +14,7 @@ import unicodedata
 import urllib.request
 from PIL import Image, ImageDraw, ImageOps
 from utils.image_generator import _font, _text_w
-from cogs.avatar.avatar_utils import is_renderable_image, format_bonuses_summary
+from cogs.avatar.avatar_utils import is_renderable_image, format_bonuses_summary, skills_hidden
 from cogs.avatar import avatar_levels as AL, avatar_skills as AS, avatar_config as C
 from cogs.avatar.avatar_progress import slugify
 
@@ -235,7 +235,7 @@ def render_avatar_info_card(avatar, *, owned=False, equipped=False, level=1,
             else:
                 text(parts[0] if parts else '—',(x,325,105),28,cyan)
         skills = avatar.get('skills')
-        skills = [s for s in skills if isinstance(s,dict)][:3] if isinstance(skills,list) else []
+        skills = [s for s in skills if isinstance(s,dict)][:3] if isinstance(skills,list) and not skills_hidden(avatar) else []
         # Main stat bonuses are already visible in the four tiles. Only show
         # additional permanent effects here, never the union of skill effects.
         main_keys = {k+'_'+suffix for k in ('attack','defence','stamina','hp') for suffix in ('flat','percent')}
@@ -277,7 +277,7 @@ def render_avatar_info_card(avatar, *, owned=False, equipped=False, level=1,
                 text(str(sk_level) if owned or equipped else '—',(1292,y,68),26,cyan)
                 text(str(skills[i].get("energy_cost", AS.skill_cost(i+1))),(1400,y,67),26,cyan)
             elif i==0 and not skills:
-                text('No signature skills',(653,y,565),23,dim)
+                text('Signature skills sealed' if skills_hidden(avatar) else 'No signature skills',(653,y,565),23,dim)
         buf=io.BytesIO()
         img.convert('RGB').save(buf,'JPEG',quality=90,optimize=True)
         buf.seek(0)

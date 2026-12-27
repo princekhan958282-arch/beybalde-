@@ -120,6 +120,18 @@ def format_type(avatar_type: str) -> str:
     return f"{TYPE_EMOJI.get(key, '❔')} {TYPE_LABEL.get(key, key.title() or 'Unknown')}"
 
 
+HIDDEN_SKILL_TEXT = "🔒 Signature skills are sealed. Discover them during battle."
+
+
+def skills_hidden(card: Optional[dict]) -> bool:
+    """Presentation guard; never strip authored skills from runtime cards."""
+    return bool((card or {}).get("hidden_skills"))
+
+
+def public_skill_name(card: dict, slot: int) -> str:
+    return f"Sealed Skill {slot}" if skills_hidden(card) else card["skills"][slot - 1]["name"]
+
+
 def is_bit_beast(card: Optional[dict]) -> bool:
     """Return True if the avatar card belongs to the Bit Beast category/slot."""
     if not isinstance(card, dict):
@@ -356,7 +368,9 @@ def build_avatar_embed(avatar: dict, owned: bool = False, equipped: bool = False
     # indication that you only get one is how a player would find out the
     # expensive way.
     skills = avatar.get("skills") or []
-    if skills and not compact:
+    if skills and skills_hidden(avatar):
+        embed.add_field(name="Signature skills", value=HIDDEN_SKILL_TEXT, inline=False)
+    elif skills and not compact:
         try:
             from . import avatar_skills as AS
             costs = [sk.get("energy_cost", AS.skill_cost(i)) for i, sk in enumerate(skills, 1)]

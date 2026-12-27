@@ -1,0 +1,13 @@
+"""Encounter-specific Imperial Armor. No effect on collectible Azeroth Beys."""
+
+
+def imperial_armor(session, key):
+    controller = getattr(session, "npc_controller", None)
+    blade = (getattr(session, "blades", None) or {}).get(key) or {}
+    return bool(controller is not None and str(getattr(controller, "key", "")) == str(key)
+                and blade.get("id") == "BB041" and blade.get("story_azeroth_vessel")
+                and not blade.get("custom"))
+
+
+def blocks_defense_debuff(session, key, stat):
+    return stat in ("defense", "defence") and imperial_armor(session, key)

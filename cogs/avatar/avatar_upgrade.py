@@ -189,6 +189,10 @@ def energy_line(profile: dict) -> str:
 
 def build_skill_embed(profile: dict, card: dict) -> discord.Embed:
     """The skill panel: shows the 3 Blader skills, costs, and battle energy info."""
+    from .avatar_utils import skills_hidden, HIDDEN_SKILL_TEXT
+    if skills_hidden(card):
+        return discord.Embed(title=f"{card['name']} — Sealed Skills",
+                             description=HIDDEN_SKILL_TEXT, colour=0x99AAB5)
     skills = card.get("skills") or []
     costs = (25, 50, 75)
     active_battle = bool(card.get("active_battle_skills"))

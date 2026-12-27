@@ -1,0 +1,81 @@
+{
+  "id": "avatar_bb_azeroth",
+  "name": "Azeroth",
+  "rarity": "Ultimate",
+  "category": "bit_beast",
+  "is_bit_beast": true,
+  "type": "attack",
+  "price": 0,
+  "description": "The imperial dragon knight, forged from the legacy of fallen kings.",
+  "image": "https://cdn.discordapp.com/attachments/1520321120123748432/1586794146302140487/c2659d106405958ab4873efa0add49fe.jpg?ex=6b3298b5&is=6b314735&hm=7e6cbdca96ca7d0cc2b15124626135e1e577d34960ed5238ddb3bb3c7a9774fd&",
+  "limited": false,
+  "available_until": null,
+  "stats_always_on": true,
+  "active_battle_skills": true,
+  "character": "azeroth",
+  "anime_bey": "Azeroth Veyrath",
+  "bonuses": {
+    "attack_flat": 175,
+    "attack_percent": 0,
+    "defence_flat": 145,
+    "defence_percent": 0,
+    "stamina_flat": 100,
+    "stamina_percent": 0,
+    "stability_flat": 0,
+    "stability_percent": 0,
+    "charge_flat": 0,
+    "charge_percent": 0,
+    "special_move_flat": 0,
+    "special_move_percent": 0,
+    "crit_percent": 0,
+    "dodge_chance": 0,
+    "counter_chance": 0,
+    "multi_hit_power_double": false,
+    "multi_hit_extra_hits": false,
+    "resistance_damage_percent": 0,
+    "resistance_status_chance": 0,
+    "hp_flat": 80,
+    "hp_percent": 0
+  },
+  "base_stats_v1": {
+    "hp": 130,
+    "attack": 175,
+    "defense": 145,
+    "stamina": 100,
+    "total": 550
+  },
+  "skills": [
+    {
+      "name": "Emperor's Authority",
+      "description": "Increases ATK by 30% for 3 turns.",
+      "cost": 25,
+      "energy_cost": 25,
+      "effect_type": "azeroth_authority",
+      "atk_pct": 0.3,
+      "turns": 3
+    },
+    {
+      "name": "Imperial Execution",
+      "description": "Deals 700 base damage ignoring 50% DEF and blocks enemy HP healing for 2 turns.",
+      "cost": 50,
+      "energy_cost": 50,
+      "effect_type": "azeroth_execution",
+      "damage": 700,
+      "def_ignore": 0.5,
+      "heal_lock_turns": 2
+    },
+    {
+      "name": "Final Judgement — Fallen Knight",
+      "description": "Restores 10 battle stamina and 60 stability. Deals no damage.",
+      "cost": 100,
+      "energy_cost": 100,
+      "effect_type": "azeroth_fallen_knight",
+      "stamina": 10,
+      "stability": 60
+    }
+  ],
+  "generation": null,
+  "_registry_order": 65,
+  "stat_bonus_cap": 1.0,
+  "hidden_skills": true
+}

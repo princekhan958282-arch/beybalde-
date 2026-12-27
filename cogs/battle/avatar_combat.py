@@ -76,6 +76,10 @@ def on_crit(session, key: str) -> list[str]:
 
 def apply_defence_break(session, key: str, ostats: dict) -> tuple[dict, list[str]]:
     """Shave a rolled fraction off the defender's DEF for the active rounds."""
+    from .fallen_empire_rules import imperial_armor
+    target = next((k for k in getattr(session, "blades", {}) if k != key), None)
+    if imperial_armor(session, target):
+        return ostats, []
     av = _av(session, key)
     if av is None or av.defence_break_rounds <= 0:
         return ostats, []
@@ -151,7 +155,7 @@ def apply_ult_bonus(session, key: str, damage: int,
 # ── Defensive layer: dodge, counter, damage resistance ───────────────────────
 
 def absorb_incoming(session, defender: str, attacker: str,
-                    damage: int) -> tuple[int, int, list[str]]:
+                    damage: int, *, true_part: int = 0) -> tuple[int, int, list[str]]:
     """Run an incoming hit through the defender's avatar.
 
     Returns (damage_through, counter_damage, logs). Order matters: a dodge
@@ -190,7 +194,9 @@ def absorb_incoming(session, defender: str, attacker: str,
             logs.append(f"  ↩️ **Avatar** — counter-strike for {counter}!")
         return 0, counter, logs
 
-    if av.resistance_damage_percent > 0:
+    true_part = max(0, min(damage, true_part))
+    damage -= true_part
+    if av.resistance_damage_percent > 0 and damage > 0:
         reduced = int(round(av.apply_damage_resistance(damage)))
         if reduced < damage:
             logs.append(f"  🧱 **Avatar** — resistance absorbs "
@@ -204,7 +210,7 @@ def absorb_incoming(session, defender: str, attacker: str,
                 counter = max(1, int(round(damage * 0.5)))
                 logs.append(f"  ↩️ **Avatar** — blocked, and answers back "
                             f"for {counter}!")
-                return damage, counter, logs
+                return damage + true_part, counter, logs
 
     # Counter-only skills also answer an ordinary Defense-button block.
     # They need neither a dodge skill nor a separate resistance skill active.
@@ -217,11 +223,11 @@ def absorb_incoming(session, defender: str, attacker: str,
     if status is not None:
         bypass = bypass or status.get_duration('ignore_defense_turns', attacker) > 0
     if (moves.get(defender) == "defense" and not bypass
-            and av.resistance_damage_percent <= 0 and av.roll_counter()):
+            and damage > 0 and av.resistance_damage_percent <= 0 and av.roll_counter()):
         counter = max(1, int(round(damage * 0.5)))
         logs.append(f"  ↩️ **Avatar** — blocked, and answers back for {counter}!")
-        return damage, counter, logs
-    return damage, 0, logs
+        return damage + true_part, counter, logs
+    return damage + true_part, 0, logs
 
 
 def resist_status(session, key: str, label: str) -> tuple[bool, list[str]]:

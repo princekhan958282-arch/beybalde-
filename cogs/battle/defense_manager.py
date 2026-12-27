@@ -201,7 +201,8 @@ class DefenseManager:
             _mab for _mab in ab_eng._get_abilities(mblade, mkey)
             if _mab.get("trigger") == "on_attack_or_special"
         ]
-        for _mab in shatter_abs:
+        from .fallen_empire_rules import imperial_armor
+        for _mab in (() if imperial_armor(self.session, okey) else shatter_abs):
             shatter_red = ab_eng.get_shatter_defense_reduction(mkey, _mab)  # mkey = attacker who built shatter stacks
             if shatter_red:
                 ostats = dict(ostats)
