@@ -515,18 +515,31 @@ class DeckAsyncIntegrationTests(unittest.IsolatedAsyncioTestCase):
         emb = dv.build_embed()
         self.assertIn("2/3 Slots Equipped", emb.description)
 
-        # InventoryView shows deck badges and Slot 2 / Slot 3 buttons on Bey detail
+        # InventoryView shows deck badges and Slot 2 / Slot 3 actions on Bey detail
         inv = await InventoryView.create(m1, m1)
         dragoon_item = next(it for it in inv._cache["bey"] if it["name"] == "Dead Phoenix")
         inv.detail = dragoon_item
         inv._rebuild()
-        labels = [getattr(c, "label", "") for c in inv.children]
+        actions = inv.children[0]
+        labels = [o.label for o in actions.options]
         self.assertTrue(any("Slot 2" in lbl for lbl in labels))
         self.assertTrue(any("Slot 3" in lbl for lbl in labels))
 
         # Equip Dead Phoenix into Slot 3 via InventoryView callback
-        slot3_cb = inv._make_deck_slot_cb(2)
-        await slot3_cb(_dummy_interaction(m1))
+        interaction = _dummy_interaction(m1, values=["slot3"])
+        acknowledged = False
+
+        async def defer_update():
+            nonlocal acknowledged
+            acknowledged = True
+
+        interaction.response.defer.side_effect = defer_update
+        interaction.response.is_done = lambda: acknowledged
+        interaction.edit_original_response = AsyncMock()
+        await actions.callback(interaction)
+        interaction.response.defer.assert_awaited_once()
+        interaction.edit_original_response.assert_awaited_once()
+        interaction.response.edit_message.assert_not_awaited()
         p1_after = await DB.get_user(1)
         self.assertEqual(BD.get_deck_slots(p1_after)[2]["name"], "Dead Phoenix")
 

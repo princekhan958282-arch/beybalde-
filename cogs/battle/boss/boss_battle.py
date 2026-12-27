@@ -1729,6 +1729,7 @@ class _SellCopyConfirm(discord.ui.View):
         super().__init__(timeout=30)
         self.owner, self.copy, self.value = owner, copy, value
         self.message = None
+        self.settling = False
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.owner.id:
@@ -1740,29 +1741,42 @@ class _SellCopyConfirm(discord.ui.View):
     @discord.ui.button(label="Sell", emoji="\U0001f4b0",
                        style=discord.ButtonStyle.danger)
     async def confirm(self, interaction: discord.Interaction, _btn):
-        gone = await bcopy.remove_copy(self.owner.id, self.copy["id"])
-        if gone is None:
-            return await interaction.response.edit_message(
-                content="\u274c That copy is already gone.", view=None)
-        prof = await get_user(self.owner.id)
-        prof["coins"] = prof.get("coins", 0) + self.value
-        await update_user(self.owner.id, prof)
+        if self.settling:
+            return await interaction.response.send_message("Sale is processing.", ephemeral=True)
+        self.settling = True
+        await interaction.response.defer()
+        try:
+            gone = await bcopy.sell_copy(self.owner.id, self.copy["id"], self.value)
+        except ValueError as exc:
+            self.stop()
+            return await interaction.edit_original_response(content=str(exc), view=None)
+        except Exception:
+            log.exception("Boss-copy sale settlement failed")
+            self.stop()
+            return await interaction.edit_original_response(
+                content="Couldn't verify the sale. Check your inventory before trying again.", view=None)
         self.stop()
-        await interaction.response.edit_message(
-            content=(f"\U0001f4b0 Sold **{gone['name']}** "
-                     f"({gone['grade']} \u00b7 `#{gone['id']}`) for "
-                     f"\U0001fa99 **{self.value:,}**."),
-            view=None)
+        if gone is None:
+            return await interaction.edit_original_response(
+                content="❌ That copy is already gone.", view=None)
+        receipt = (f"💰 Sold **{gone['name']}** "
+                   f"({gone['grade']} · `#{gone['id']}`) for 🪙 **{self.value:,}**.")
+        try:
+            await interaction.edit_original_response(content=receipt, view=None)
+        except discord.HTTPException:
+            await interaction.followup.send(receipt, ephemeral=True)
 
     @discord.ui.button(label="Keep", emoji="\U0001f6e1\ufe0f",
                        style=discord.ButtonStyle.secondary)
     async def cancel(self, interaction: discord.Interaction, _btn):
+        if self.settling:
+            return await interaction.response.send_message("Sale is processing.", ephemeral=True)
         self.stop()
         await interaction.response.edit_message(
             content="\U0001f6e1\ufe0f Kept.", view=None)
 
     async def on_timeout(self):
-        if self.message:
+        if self.message and not self.settling:
             try:
                 await self.message.edit(content="\u23f1\ufe0f Sale expired.", view=None)
             except Exception:

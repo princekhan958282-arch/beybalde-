@@ -184,44 +184,30 @@ v.page = v._pages() // 2
 v._rebuild()
 audit(v, "2,000 beys, mid")
 
-print("\n── 3. the page jump ─────────────────────────────────────────────")
+print("\n── 3. category and page buttons ─────────────────────────────────")
 v.page = 0
 v._rebuild()
-jump = next(c for c in v.children if c.row == 4)
-check("a jump select appears for grouped pages", isinstance(jump, discord.ui.Select))
-check("...offering every grouped page", len(jump.options) == min(25, v._pages()),
-      len(jump.options))
-targets = [int(o.value) for o in jump.options]
-check("...starting at page 1", targets[0] == 0, targets[:3])
-check("...ending at the LAST page", targets[-1] == v._pages() - 1, targets[-3:])
-check("...in order", targets == sorted(targets))
-check("...evenly spread, no clump", max(
-    b - a for a, b in zip(targets, targets[1:])) <= 8,
-    [b - a for a, b in zip(targets, targets[1:])])
-
-# Wherever you are must be offered, or the select shows a page you are not on
-# as "selected" and the panel lies about where you are.
-for p in sorted({0, 1, v._pages() // 2, v._pages() - 1}):
-    v.page = p
-    v._rebuild()
-    j = next(c for c in v.children if c.row == 4)
-    vals = [int(o.value) for o in j.options]
-    marked = [int(o.value) for o in j.options if o.default]
-    check(f"page {p} is offered and marked current",
-          p in vals and marked == [p], (p in vals, marked))
-    check(f"page {p}: still at most 25 options", len(j.options) <= MAX_OPTS,
-          len(j.options))
-
-small = view(uid=8, n_beys=30)
-j = [c for c in small.children if c.row == 4]
-check("30 beys require at most 3 pages, and all are offered",
-      len(j) == 1 and len(j[0].options) == small._pages() <= 3, j and len(j[0].options))
+r = rows(v)
+check("category is one select in row 0",
+      len(r[0]) == 1 and isinstance(r[0][0], discord.ui.Select))
+check("category options match all five categories",
+      [o.value for o in r[0][0].options] == [k for k, _ in UI.CATEGORIES])
+check("Beys is selected by default", [o.value for o in r[0][0].options if o.default] == ["bey"])
+check("row 1 has Previous, Page, Next, Favorites and Bulk Sell buttons",
+      len(r[1]) == 5 and all(isinstance(c, discord.ui.Button) for c in r[1])
+      and [c.label for c in r[1]] == ["◀ Previous", f"Page 1/{v._pages()}", "Next ▶", "⭐ Favorites", "💰 Bulk Sell"])
+check("equipment select follows navigation", isinstance(r[2][0], discord.ui.Select))
+check("no extra page-jump select", 4 not in r)
+check("at first page only Previous is disabled",
+      [c.disabled for c in r[1]] == [True, False, False, False, False])
+v.page = v._pages() - 1
+v._rebuild()
+check("at last page only Next is disabled",
+      [c.disabled for c in rows(v)[1]] == [False, False, True, False, False])
 
 tiny = view(uid=9, n_beys=5)
-check("a single page shows no jump select at all",
-      not [c for c in tiny.children if c.row == 4])
-check("...and its nav buttons are all disabled",
-      all(c.disabled for c in tiny.children if c.row == 2))
+check("a single page has no extra jump dropdown", 4 not in rows(tiny))
+check("...and only the three page buttons are disabled", all(c.disabled for c in rows(tiny)[1][:3]) and not rows(tiny)[1][3].disabled)
 
 print("\n── 4. the rarity filter ─────────────────────────────────────────")
 v = view(uid=7, n_beys=2000)
@@ -275,18 +261,26 @@ check(f"page 167 filtered to {rare} clamps into range",
 v._rebuild()
 check("...and the page is not empty", len(v._page_items()) > 0)
 check("...and at least one nav control is live",
-      not all(c.disabled for c in v.children if c.row == 2)
+      not all(c.disabled for c in v.children if c.row == 1)
       or v._pages() == 1)
 
 # The callback resets to page 1 anyway — belt as well as braces.
 
 
 class FakeResponse:
-    def __init__(self): self.edits = []
+    def __init__(self):
+        self.edits, self.errors, self.modal = [], [], None
+        self.done = False
+
+    def is_done(self): return self.done
+
+    async def defer(self, **kw): self.done = True
 
     async def edit_message(self, **kw): self.edits.append(kw)
 
-    async def send_message(self, *a, **kw): pass
+    async def send_message(self, *a, **kw): self.errors.append((a, kw))
+
+    async def send_modal(self, modal): self.modal = modal
 
 
 class FakeInteraction:
@@ -294,6 +288,8 @@ class FakeInteraction:
         self.data = {"values": list(values)}
         self.user = FakeMember(uid)
         self.response = FakeResponse()
+
+    async def edit_original_response(self, **kw): self.response.edits.append(kw)
 
 
 print("\n── 4b. the empty-value 400 (regression) ─────────────────────────")
@@ -343,21 +339,38 @@ check("...by editing the same message, not sending a new one",
       inter.response.edits)
 
 v = view(uid=7, n_beys=2000)
-target = v._pages() // 2
-asyncio.run(v._jump_cb(FakeInteraction([str(target)])))
-check("the jump callback moves to the chosen page", v.page == target)
-asyncio.run(v._last_cb(FakeInteraction([])))
-check("⏭ goes to the last page", v.page == v._pages() - 1)
-asyncio.run(v._first_cb(FakeInteraction([])))
-check("⏮ goes back to the first", v.page == 0)
-asyncio.run(v._jump_cb(FakeInteraction(["not a number"])))
-check("a junk jump value is ignored, not raised", v.page == 0)
+
+async def jump_to(v, target, uid=7, *, submit_uid=None):
+    click = FakeInteraction([], uid=uid)
+    page_btn = rows(v)[1][1]
+    await page_btn.callback(click)
+    modal = click.response.modal
+    submitted = FakeInteraction([], uid=submit_uid if submit_uid is not None else uid)
+    modal.page_input._value = str(target)
+    await modal.on_submit(submitted)
+    return modal, submitted
+
+target = v._pages() // 2 + 1
+modal, submitted = asyncio.run(jump_to(v, target))
+check("Page button opens a numeric modal and moves to requested page",
+      isinstance(modal, UI.InventoryPageModal) and v.page == target - 1)
+check("modal edits original message", len(submitted.response.edits) == 1)
+asyncio.run(rows(v)[1][2].callback(FakeInteraction([])))
+check("Next goes forward one page", v.page == target)
+asyncio.run(rows(v)[1][0].callback(FakeInteraction([])))
+check("Previous goes back one page", v.page == target - 1)
+_, bad = asyncio.run(jump_to(v, "junk"))
+check("invalid page shows an error and keeps page", bool(bad.response.errors) and v.page == target - 1)
+_, bad = asyncio.run(jump_to(v, v._pages() + 1))
+check("out of range page cannot move", bool(bad.response.errors) and v.page == target - 1)
+_, bad = asyncio.run(jump_to(v, 1, submit_uid=999))
+check("other users cannot jump this panel", bool(bad.response.errors) and v.page == target - 1)
 
 # Switching tabs must drop the filter — "Ultimate" carried onto parts is an
 # empty list nobody asked for.
 v = view(uid=10, n_beys=200, n_parts=8)
 v.rarity = "Ultimate"
-asyncio.run(v._make_cat_cb("part")(FakeInteraction([])))
+asyncio.run(rows(v)[0][0].callback(FakeInteraction(["part"])))
 check("changing tab clears the rarity filter", v.rarity is None)
 check("...and returns to page 1", v.page == 0)
 check("...and the parts tab is not empty", len(v._items()) >= 8, len(v._items()))
@@ -381,7 +394,7 @@ per = v._per_page()
 for page in sorted({0, 1, v._pages() // 2, v._pages() - 1}):
     v.page = page
     v._rebuild()
-    sel = next(c for c in v.children if c.row == 1)
+    sel = next(c for c in v.children if c.row == 2)
     items = v._page_items()
     check(f"page {page}: the select lists exactly this page",
           len(sel.options) == len(items), (len(sel.options), len(items)))
@@ -400,11 +413,26 @@ for page in sorted({0, 1, v._pages() // 2, v._pages() - 1}):
 v.rarity, v.page = v._rarities()[-1][0], 0
 v._rebuild()
 want = v._page_items()[0]
-asyncio.run(v._select_cb(FakeInteraction(["0"])))
+asyncio.run(rows(v)[2][0].callback(FakeInteraction(["0"])))
 opened = v.detail or v._opened_group()
 check("selecting under a filter opens the displayed species or copy",
       opened is not None and opened["name"] == want["name"],
       opened and opened["name"])
+
+v = view(uid=7, n_beys=2000)
+old_item_selector = rows(v)[2][0]
+click = FakeInteraction([])
+asyncio.run(rows(v)[1][1].callback(click))
+old_modal = click.response.modal
+asyncio.run(rows(v)[0][0].callback(FakeInteraction(["part"])))
+stale = FakeInteraction(["0"])
+asyncio.run(old_item_selector.callback(stale))
+check("stale item selector cannot open equipment on another tab",
+      bool(stale.response.errors) and v.detail is None and v.copy_group is None)
+old_modal.page_input._value = "1"
+stale = FakeInteraction([])
+asyncio.run(old_modal.on_submit(stale))
+check("stale page modal cannot change another tab", bool(stale.response.errors) and v.category == "part")
 
 print("\n── 8. the footer tells you where you stand ─────────────────────")
 v = view(uid=12, n_beys=1500, n_listed=20, bought=1400)
@@ -431,7 +459,7 @@ check("zero beys renders one page", v._pages() == 1)
 check("...with a message rather than a blank", "Nothing here" in e.description,
       e.description)
 check("...and no select to pick from",
-      not [c for c in v.children if c.row == 1])
+      not [c for c in v.children if c.row == 2])
 audit(v, "empty")
 
 print("\n── 10. one 2,000-copy stack ──────────────────────────────────────")
@@ -447,20 +475,25 @@ group = v._cache["bey"][0]
 check("stack counts all copies and does not lose physical identity",
       group["count"] == len(set(group["instances"])) == 2000)
 check("slot usage remains 2,000 physical Beys", "2,000" in v.build_embed().footer.text)
-asyncio.run(v._select_cb(FakeInteraction(["0"], uid=17)))
+asyncio.run(rows(v)[2][0].callback(FakeInteraction(["0"], uid=17)))
 check("stack expands into 167 selectable copy pages", v._copy_pages() == 167, v._copy_pages())
 audit(v, "expanded stack page 1")
-v.copy_page = v._copy_pages() - 1
-v._rebuild()
+modal, submission = asyncio.run(jump_to(v, 167, uid=17))
+check("copy-page button reaches any page, including page 167",
+      modal.copies and v.copy_page == 166 and len(submission.response.edits) == 1)
 audit(v, "expanded stack last page")
 last = group["instances"][-1]
 check("last physical copy is reachable", last in v._copy_page_ids())
-asyncio.run(v._select_copy_cb(FakeInteraction([last], uid=17)))
+asyncio.run(rows(v)[2][0].callback(FakeInteraction([last], uid=17)))
 check("last copy resolves its precise identity and inventory slot",
       v.detail["instance_id"] == last and v.detail["inventory_slot"] == 2000)
-asyncio.run(v._back_cb(FakeInteraction([], uid=17)))
+actions = rows(v)[0][0]
+check("detail actions are a dropdown, not equipment buttons",
+      isinstance(actions, discord.ui.Select) and {"equip", "parts", "info", "slot2", "slot3", "back"}
+      <= {o.value for o in actions.options})
+asyncio.run(actions.callback(FakeInteraction(["back"], uid=17)))
 check("back returns to the stack's last copy page", v.detail is None and v.copy_page == 166)
-asyncio.run(v._back_cb(FakeInteraction([], uid=17)))
+asyncio.run(rows(v)[2][0].callback(FakeInteraction(["__back__"], uid=17)))
 check("back again collapses the copies to grouped inventory", v.copy_group is None and v._pages() == 1)
 audit(v, "collapsed stack")
 

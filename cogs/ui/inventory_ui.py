@@ -7,10 +7,10 @@ Unified Inventory System — mobile-first UI.
 
 Design rules (phone-screen optimised):
   • 6 items per page, 2 short lines each — fits one screen, no scrolling
-  • Categories: 🌀 Beyblades | 🧑 Avatars | ⚙️ Parts | 🎒 All
-  • Nav: ⏮ ⬅️ Page x/y ➡️ ⏭ — buttons disabled at the edges
-  • Item select via dropdown → compact detail view → ⚙️ Equip / 🔄 Change Parts / 🔙 Back
-  • Every interaction edits the SAME message (interaction.response.edit_message)
+  • Row 0: category dropdown — Beys, Bladers, Bit Beasts, Parts, Copies
+  • Row 1: Previous | Page x/y (tap to jump) | Next | Favorites | Bulk Sell (on Bey tabs)
+  • Row 2: equipment dropdown → exact copy or detail → action dropdown
+  • Optional rarity filter below equipment; all navigation edits the SAME message
   • Inventory snapshot cached on the view; refreshed only after an equip action
   • Max 5 component rows, ≤5 buttons per row, ≤25 options per select
 
@@ -24,6 +24,7 @@ and 12-entry Bey pages still support large collections within Discord limits.
 from __future__ import annotations
 
 import json
+import logging
 import os
 
 import discord
@@ -43,18 +44,19 @@ from cogs.economy.shop import part_penalties as _part_penalties
 
 ITEMS_PER_PAGE = 6
 VIEW_TIMEOUT   = 180
+log = logging.getLogger(__name__)
 
 # Per-tab page size. Beys get the big page — their line is two short ones and
 # a page of 12 is ~900 characters against Discord's 4,096-character embed
 # description limit, so there is headroom even at the longest blade names.
-PAGE_SIZE = {"bey": 12, "all": 12, "copy": 8, "blader": 6, "bit_beast": 6, "avatar": 6}
+PAGE_SIZE = {"favorite": 12, "bey": 12, "all": 12, "copy": 8, "blader": 6, "bit_beast": 6, "avatar": 6}
 
-# Discord's hard limit on a select. Both the item list and the page jump are
-# built against it, so neither can silently drop its tail.
+# Discord's hard limit on an item or rarity select. The numeric page modal
+# reaches every page without consuming another select row.
 MAX_SELECT_OPTIONS = 25
 
 # Filterable tabs are the ones whose items carry a rarity. Parts do not.
-RARITY_TABS = ("bey", "copy", "blader", "bit_beast", "avatar", "all")
+RARITY_TABS = ("favorite", "bey", "copy", "blader", "bit_beast", "avatar", "all")
 
 # The "no filter" option's value. It CANNOT be the empty string: Discord
 # requires a select option's value to be 1–100 characters and rejects the whole
@@ -68,7 +70,8 @@ ALL_RARITIES = "__all__"
 
 TYPE_EMOJI = {"attack": "⚔️", "defense": "🛡️", "stamina": "🌀", "balance": "⚖️"}
 CATEGORIES = [("bey", "🌀 Beys"), ("blader", "👤 Bladers"),
-              ("bit_beast", "🐉 Bit Beasts"), ("part", "⚙️ Parts"), ("copy", "🧬 Copies")]
+              ("bit_beast", "🐉 Bit Beasts"), ("part", "⚙️ Parts"), ("copy", "🧬 Copies"),
+              ("favorite", "⭐ Favorites")]
 
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _AVATAR_PATH = os.path.join(_PROJECT_ROOT, "cogs", "avatar", "avatar_data.json")
@@ -117,9 +120,13 @@ class InventoryView(discord.ui.View):
         self.copy_group: str | None = None
         self.copy_page = 0
         self._bey_groups: dict[str, dict] = {}
+        self._favorite_groups: dict[str, dict] = {}
         self._bey_copies: dict[str, dict] = {}
         self._bey_part_records: dict[str, dict] = {}
         self.parts_mode = False            # "Change Parts" sub-view
+        self.bulk_sale = None               # owner-only bulk sale chooser
+        self.copy_sale_quote = None
+        self._copy_sale_busy = False
         self.message: discord.Message | None = None
         self._cache: dict[str, list[dict]] = {}
         self._view_cache: dict[tuple, list[dict]] = {}
@@ -158,6 +165,8 @@ class InventoryView(discord.ui.View):
                     if entry and entry["kind"] == "instance"}
         custom_slot = next((idx for idx, entry in enumerate(deck, 1)
                             if entry and entry["kind"] == "custom"), None)
+        from utils.bey_favorites import favorite_ids
+        favorites = favorite_ids(prof) if self.can_edit else set()
         groups = {}
         self._bey_copies = {}
         self._bey_part_records = {part["instance_id"]: part for part in prof.get("part_instances", [])}
@@ -176,7 +185,7 @@ class InventoryView(discord.ui.View):
             if group is None:
                 group = groups[key] = {
                     "kind": "bey", "name": str(blade.get("name") or name),
-                    "group_key": key, "count": 0, "instances": [],
+                    "group_key": key, "count": 0, "instances": [], "favorite_count": 0,
                     "custom": is_custom, "rarity": blade.get("rarity", "?"),
                     "type": str(blade.get("type", "")).lower(),
                     "stats": blade.get("stats", {}), "hp": blade_hp_stat(blade),
@@ -190,12 +199,13 @@ class InventoryView(discord.ui.View):
                         (str(name).lower() == active and iid == prof.get("active_bey_instance")))
             group["count"] += 1
             group["instances"].append(iid)
+            group["favorite_count"] += int(iid in favorites)
             group["equipped"] = group["equipped"] or equipped
             group["deck_slot"] = group["deck_slot"] or dslot
             self._bey_copies[iid] = {
                 "instance": instance, "inventory_slot": slot,
                 "copy_number": group["count"], "group_key": key,
-                "equipped": equipped, "deck_slot": dslot,
+                "equipped": equipped, "deck_slot": dslot, "favorite": iid in favorites,
             }
         self._bey_groups = groups
         beys = list(groups.values())
@@ -204,6 +214,21 @@ class InventoryView(discord.ui.View):
             if group["count"] == 1:
                 group["instance_id"] = group["instances"][0]
                 group["inventory_slot"] = self._bey_copies[group["instance_id"]]["inventory_slot"]
+
+        # Favorite view groups only starred copies, not their unstarred twins.
+        self._favorite_groups = {}
+        for group in beys:
+            if not group["favorite_count"]:
+                continue
+            ids = [iid for iid in group["instances"] if iid in favorites]
+            filtered = {k: v for k, v in group.items() if k not in ("instance_id", "inventory_slot")}
+            filtered.update(count=len(ids), instances=ids,
+                            equipped=any(self._bey_copies[i]["equipped"] for i in ids),
+                            deck_slot=next((self._bey_copies[i]["deck_slot"] for i in ids
+                                            if self._bey_copies[i]["deck_slot"]), None))
+            if len(ids) == 1:
+                filtered.update(instance_id=ids[0], inventory_slot=self._bey_copies[ids[0]]["inventory_slot"])
+            self._favorite_groups[group["group_key"]] = filtered
 
         # Boss copies are rolled INSTANCES, not entries in beyblades.json, so
         # they can't ride along in prof["inventory"] without breaking equip,
@@ -314,6 +339,7 @@ class InventoryView(discord.ui.View):
 
         self._cache = {
             "bey": beys,
+            "favorite": list(self._favorite_groups.values()),
             "copy": copies,
             "blader": bladers,
             "bit_beast": bit_beasts,
@@ -368,7 +394,8 @@ class InventoryView(discord.ui.View):
         return item
 
     def _opened_group(self) -> dict | None:
-        return self._bey_groups.get(self.copy_group)
+        groups = self._favorite_groups if self.category == "favorite" else self._bey_groups
+        return groups.get(self.copy_group)
 
     def _copy_pages(self) -> int:
         group = self._opened_group()
@@ -394,7 +421,8 @@ class InventoryView(discord.ui.View):
             parts = self._copy_part_names(iid)
             slot = rec["deck_slot"]
             badge = f" ✅ [S{slot}]" if slot else (" ✅" if rec["equipped"] else "")
-            lines.append(f"**Copy {rec['copy_number']}** · Inventory slot #{rec['inventory_slot']}{badge}\n"
+            star = " ⭐" if rec.get("favorite") else ""
+            lines.append(f"**Copy {rec['copy_number']}** · Inventory slot #{rec['inventory_slot']}{badge}{star}\n"
                          f"💿 {_trunc(parts.get('disk', '—'), 60)} · 🔩 {_trunc(parts.get('driver', '—'), 60)}")
         embed = discord.Embed(
             title=f"{_trunc(group['name'], 150)} · {group['count']:,}x (Page {self.copy_page + 1}/{self._copy_pages()})",
@@ -452,34 +480,6 @@ class InventoryView(discord.ui.View):
                       key=lambda kv: (order.index(kv[0])
                                       if kv[0] in order else len(order)))
 
-    def _jump_targets(self) -> list[int]:
-        """Up to 25 page indices to offer as jump destinations.
-
-        Under 25 pages every page is offered. Above it they are spread evenly
-        across the range — and the first page, the last page and the page you
-        are on are forced in, so the select can never fail to show where you
-        already are or refuse to take you to the end.
-        """
-        return self._spread_pages(self._pages(), self.page)
-
-    @staticmethod
-    def _spread_pages(pages: int, current: int) -> list[int]:
-        if pages <= MAX_SELECT_OPTIONS:
-            return list(range(pages))
-        last = pages - 1
-        step = last / (MAX_SELECT_OPTIONS - 1)
-        spread = {round(i * step) for i in range(MAX_SELECT_OPTIONS)}
-        spread |= {0, last, current}
-        out = sorted(spread)
-        # Forcing the current page in can push the count to 26 or 27; drop
-        # from the middle, never the ends, and never the page you are on.
-        while len(out) > MAX_SELECT_OPTIONS:
-            drop = next((p for p in out[1:-1] if p != current), None)
-            if drop is None:
-                break
-            out.remove(drop)
-        return out
-
     # ── Rendering ─────────────────────────────────────────────────────────────
 
     @staticmethod
@@ -498,7 +498,9 @@ class InventoryView(discord.ui.View):
         dslot = it.get("deck_slot")
         eq = f" ✅`[S{dslot}]`" if dslot else (" ✅" if it.get("equipped") else "")
         cnt_badge = f" `{it['count']}x`" if it.get("count", 1) > 1 else ""
-        head = f"**{idx}.** {self._icon(it)} **{it['name']}**{cnt_badge}{eq}"
+        star = (f" ⭐ {it['favorite_count']}/{it['count']}" if it.get("favorite_count") and it.get("count", 1) > 1
+                else (" ⭐" if it.get("favorite_count") else ""))
+        head = f"**{idx}.** {self._icon(it)} **{it['name']}**{cnt_badge}{eq}{star}"
         if it["kind"] == "bey":
             em  = RARITY_EMOJIS.get(it["rarity"], "")
             sub = f"{em} Base {self._stat_sub(it)}"
@@ -522,6 +524,8 @@ class InventoryView(discord.ui.View):
         return _stat_line(it.get("stats", {}), it.get("hp"))
 
     def build_embed(self) -> discord.Embed:
+        if self.bulk_sale is not None:
+            return self.bulk_sale.build_embed()
         if self.detail:
             return self._detail_embed()
         if self._opened_group():
@@ -550,7 +554,7 @@ class InventoryView(discord.ui.View):
         # pushing the title past Discord's 256 characters on a long nickname.
         foot = (f"{shown:,} of {total:,} shown · {self.rarity}"
                 if self.rarity else f"{total:,} item(s)")
-        if self.category == "bey":
+        if self.category in ("bey", "favorite"):
             foot += f" · {len(self._items()):,} distinct Beys"
         if self.category in ("bey", "all") and self._slots:
             foot += f" · 🎒 {self._slots[0]:,}/{self._slots[1]:,} slots"
@@ -574,6 +578,8 @@ class InventoryView(discord.ui.View):
                 f"❤️ **{it.get('hp', '?')} HP** — `{it.get('max_hp', '?')}` battle pool"
                 + eq_line
             )
+            if it.get("favorite"):
+                e.description += "\n⭐ **Favorite — protected from automatic selling**"
             if it.get("copy_number"):
                 e.description += f"\n📦 Copy {it['copy_number']}/{it.get('group_count', 1)} · Inventory slot #{it['inventory_slot']}"
                 parts = it.get("part_names", {})
@@ -606,6 +612,8 @@ class InventoryView(discord.ui.View):
                 + eq_line
             )
             e.set_footer(text=f"{it['loadout']}  •  ;copy {it['id']} for the card")
+            if self.copy_sale_quote:
+                e.description += f"\n\n⚠️ Sell this exact boss copy for **{self.copy_sale_quote[1]:,} coins**? This cannot be undone."
         elif it["kind"] in ("blader", "avatar", "bit_beast"):
             bn = it.get("bonuses", {}) or {}
             perks = " ".join(
@@ -629,11 +637,13 @@ class InventoryView(discord.ui.View):
             )
         return e
 
-    # ── Component construction (≤3 rows, ≤5 buttons/row) ─────────────────────
+    # ── Component construction (≤4 rows, ≤5 buttons/row) ─────────────────────
 
     def _rebuild(self) -> None:
         self.clear_items()
-        if self.detail:
+        if self.bulk_sale is not None:
+            self.bulk_sale.build_components()
+        elif self.detail:
             self._build_detail_components()
         elif self._opened_group():
             self._build_copy_group_components()
@@ -641,18 +651,67 @@ class InventoryView(discord.ui.View):
             self.copy_group = None
             self._build_list_components()
 
-    def _build_list_components(self) -> None:
-        # Row 0 — categories
-        for key, label in CATEGORIES:
-            b = discord.ui.Button(
-                label=label, row=0,
-                style=discord.ButtonStyle.primary if key == self.category
-                else discord.ButtonStyle.secondary)
-            b.callback = self._make_cat_cb(key)
-            self.add_item(b)
+    def _build_category_select(self) -> None:
+        options = [
+            discord.SelectOption(
+                label=f"{label} ({self._count_items(self._cache.get(key, [])):,})",
+                value=key, default=key == self.category)
+            for key, label in CATEGORIES if key != "favorite" or self.can_edit
+        ]
+        category = discord.ui.Select(placeholder="Select a category…", options=options, row=0)
+        category.callback = self._category_cb
+        self.add_item(category)
 
-        # Row 1 — item select (current page only)
+    def _build_page_buttons(self, *, copies: bool = False) -> None:
+        page = self.copy_page if copies else self.page
+        pages = self._copy_pages() if copies else self._pages()
+
+        for label, step, disabled in (
+            ("◀ Previous", -1, page <= 0),
+            (f"Page {page + 1}/{pages}", 0, pages <= 1),
+            ("Next ▶", 1, page >= pages - 1),
+        ):
+            button = discord.ui.Button(
+                label=label, row=1, disabled=disabled,
+                style=discord.ButtonStyle.secondary)
+
+            async def turn(interaction, step=step):
+                if self.detail or self.bulk_sale is not None or self.copy_sale_quote is not None:
+                    return await self._error(interaction, "Return to inventory first.")
+                if step == 0:
+                    return await interaction.response.send_modal(
+                        InventoryPageModal(self, copies=copies))
+                if copies:
+                    self.copy_page = max(0, min(self._copy_pages() - 1, self.copy_page + step))
+                else:
+                    self.page = max(0, min(self._pages() - 1, self.page + step))
+                await self._refresh(interaction)
+
+            button.callback = turn
+            self.add_item(button)
+        if self.can_edit and self.category in ("bey", "favorite"):
+            fav = discord.ui.Button(label="All Beys" if self.category == "favorite" else "⭐ Favorites",
+                                    row=1, style=discord.ButtonStyle.secondary)
+            async def open_favorites(interaction):
+                if self.detail or self.bulk_sale is not None or self.copy_sale_quote is not None:
+                    return await self._error(interaction, "Return to inventory first.")
+                self.category = "bey" if self.category == "favorite" else "favorite"
+                self.page, self.detail, self.rarity = 0, None, None
+                self.copy_group, self.copy_page = None, 0
+                await self._refresh(interaction)
+            fav.callback = open_favorites
+            self.add_item(fav)
+        if self.can_edit and self.category == "bey":
+            sell = discord.ui.Button(label="💰 Bulk Sell", row=1, style=discord.ButtonStyle.secondary)
+            sell.callback = self._bulk_sale_cb
+            self.add_item(sell)
+
+    def _build_list_components(self) -> None:
         self._clamp_page()
+        self._build_category_select()
+        self._build_page_buttons()
+
+        # Row 2 — equipment select (current page only)
         per   = self._per_page()
         items = self._page_items()
         if items:
@@ -664,36 +723,26 @@ class InventoryView(discord.ui.View):
                     label=f"{self.page * per + i + 1}. "
                           + (f"[S{it['deck_slot']}] " if it.get("deck_slot") else "")
                           + f"{_trunc(str(it['name']), 65) or '?'}"
-                          + (f" {it['count']}x" if it.get("count", 1) > 1 else ""),
+                          + (f" {it['count']}x" if it.get("count", 1) > 1 else "")
+                          + (f" ⭐ {it['favorite_count']}" if it.get("favorite_count") else ""),
                     description=(f"{it['count']:,} copies — choose one" if it["kind"] == "bey" and it.get("count", 1) > 1
                                  else (f"Inventory slot #{it['inventory_slot']}" if it.get("inventory_slot") else None)),
                     value=str(i),
                     emoji="✅" if (it.get("equipped") or it.get("deck_slot")) else None)
                 for i, it in enumerate(items[:MAX_SELECT_OPTIONS])
             ]
-            sel = discord.ui.Select(placeholder="Select an item…", options=opts, row=1)
-            sel.callback = self._select_cb
-            self.add_item(sel)
+            sel = discord.ui.Select(placeholder={
+                "bey": "Select a Beyblade…", "blader": "Select a Blader…",
+                "bit_beast": "Select a Bit Beast…", "part": "Select a Part…",
+                "copy": "Select a Copy…", "favorite": "Select a favorite Bey…",
+            }.get(self.category, "Select equipment…"), options=opts, row=2)
+            async def select_item(interaction):
+                if self.bulk_sale is not None or self.detail or self._opened_group() or self._page_items() != items:
+                    return await self._error(interaction, "The inventory page changed. Select the equipment again.")
+                await self._select_cb(interaction)
 
-        # Row 2 — nav. ⏮/⏭ matter more than they look: at 167 pages the last
-        # page is otherwise 166 taps from the first.
-        pages = self._pages()
-        first = discord.ui.Button(label="⏮", style=discord.ButtonStyle.secondary,
-                                  row=2, disabled=self.page <= 0)
-        first.callback = self._first_cb
-        prev = discord.ui.Button(label="⬅️", style=discord.ButtonStyle.secondary,
-                                 row=2, disabled=self.page <= 0)
-        prev.callback = self._prev_cb
-        info = discord.ui.Button(label=f"Page {self.page + 1}/{pages}",
-                                 style=discord.ButtonStyle.secondary, row=2, disabled=True)
-        nxt = discord.ui.Button(label="➡️", style=discord.ButtonStyle.secondary,
-                                row=2, disabled=self.page >= pages - 1)
-        nxt.callback = self._next_cb
-        last = discord.ui.Button(label="⏭", style=discord.ButtonStyle.secondary,
-                                 row=2, disabled=self.page >= pages - 1)
-        last.callback = self._last_cb
-        for b in (first, prev, info, nxt, last):
-            self.add_item(b)
+            sel.callback = select_item
+            self.add_item(sel)
 
         # Row 3 — rarity filter, only where the items have a rarity and only
         # when there is more than one to choose between.
@@ -716,69 +765,47 @@ class InventoryView(discord.ui.View):
             sel.callback = self._rarity_cb
             self.add_item(sel)
 
-        # Row 4 — page jump. Pointless at one page, essential at 167.
-        if pages > 1:
-            opts = [
-                discord.SelectOption(
-                    label=f"Page {p + 1} of {pages}",
-                    description=f"items {p * per + 1:,}–"
-                                f"{min((p + 1) * per, len(self._items())):,}",
-                    value=str(p), default=p == self.page)
-                for p in self._jump_targets()
-            ]
-            sel = discord.ui.Select(placeholder=f"Jump to a page (1–{pages})…",
-                                    options=opts, row=4)
-            sel.callback = self._jump_cb
-            self.add_item(sel)
-
     def _build_copy_group_components(self) -> None:
+        ids = self._copy_page_ids()  # also clamps the copy page
+        self._build_category_select()
+        self._build_page_buttons(copies=True)
         options = []
-        for iid in self._copy_page_ids():
+        for iid in ids:
             rec = self._bey_copies[iid]
             parts = self._copy_part_names(iid)
             label = f"Copy {rec['copy_number']} · Slot #{rec['inventory_slot']}"
+            if rec.get("favorite"):
+                label += " ⭐"
             if rec["deck_slot"]:
                 label += f" [S{rec['deck_slot']}]"
             options.append(discord.SelectOption(
                 label=label, value=iid,
                 description=_trunc(f"{parts.get('disk', '—')} / {parts.get('driver', '—')}", 100),
                 emoji="✅" if rec["equipped"] or rec["deck_slot"] else None))
-        if options:
-            select = discord.ui.Select(placeholder="Select an individual copy…", options=options, row=0)
-            select.callback = self._select_copy_cb
-            self.add_item(select)
-        pages = self._copy_pages()
-        for label, target, disabled in (
-            ("⏮", 0, self.copy_page == 0),
-            ("⬅️", self.copy_page - 1, self.copy_page == 0),
-            ("➡️", self.copy_page + 1, self.copy_page >= pages - 1),
-            ("⏭", pages - 1, self.copy_page >= pages - 1),
-        ):
-            button = discord.ui.Button(label=label, row=1, disabled=disabled)
-            async def turn(interaction, target=target):
-                self.copy_page = target
-                await self._refresh(interaction)
-            button.callback = turn
-            self.add_item(button)
-        back = discord.ui.Button(label="🔙 Back", row=1)
-        back.callback = self._back_cb
-        self.add_item(back)
-        if pages > 1:
-            jump = discord.ui.Select(placeholder="Jump to copy page…", row=2, options=[
-                discord.SelectOption(label=f"Page {page + 1}/{pages}", value=str(page),
-                                     default=page == self.copy_page)
-                for page in self._spread_pages(pages, self.copy_page)])
-            async def jump_to(interaction):
-                try:
-                    self.copy_page = int(interaction.data["values"][0])
-                except (KeyError, IndexError, TypeError, ValueError):
-                    pass
-                await self._refresh(interaction)
-            jump.callback = jump_to
-            self.add_item(jump)
+        options.append(discord.SelectOption(label="Back to Beyblades", value="__back__", emoji="↩️"))
+        select = discord.ui.Select(placeholder="Select an individual copy…", options=options, row=2)
+        select.callback = self._select_copy_cb
+        self.add_item(select)
 
     def _build_detail_components(self) -> None:
         it = self.detail
+        if self.copy_sale_quote is not None and it["kind"] == "copy":
+            quote = self.copy_sale_quote
+            confirm = discord.ui.Button(label=f"Confirm Sell · {quote[1]:,}", row=0,
+                                        style=discord.ButtonStyle.danger)
+            cancel = discord.ui.Button(label="Cancel", row=0)
+            async def confirm_sale(interaction):
+                await self._confirm_copy_sale(interaction, quote)
+            async def cancel_sale(interaction):
+                if self.copy_sale_quote is not quote or self._copy_sale_busy:
+                    return await self._error(interaction, "That confirmation is no longer current.")
+                self.copy_sale_quote = None
+                await self._refresh(interaction)
+            confirm.callback = confirm_sale
+            cancel.callback = cancel_sale
+            self.add_item(confirm)
+            self.add_item(cancel)
+            return
         if self.parts_mode:
             # Part-swap select for owned parts
             owned = self._cache.get("part", [])
@@ -810,54 +837,46 @@ class InventoryView(discord.ui.View):
             self.add_item(back)
             return
 
+        actions = {}
+
+        def add(key, label, callback, emoji=None):
+            actions[key] = (discord.SelectOption(label=label, value=key, emoji=emoji), callback)
+
         if self.can_edit:
-            eq = discord.ui.Button(
-                label="✅ Equipped" if it.get("equipped") else "⚙️ Equip",
-                style=discord.ButtonStyle.success, row=0,
-                disabled=bool(it.get("equipped")))
-            eq.callback = self._equip_cb
-            self.add_item(eq)
+            if not it.get("equipped"):
+                add("equip", "Equip", self._equip_cb, "⚙️")
             if it["kind"] == "bey":
-                cp = discord.ui.Button(label="🔄 Change Parts",
-                                       style=discord.ButtonStyle.primary, row=0)
-                cp.callback = self._parts_mode_cb
-                self.add_item(cp)
+                add("parts", "Change Parts", self._parts_mode_cb, "🔄")
+                add("favorite", "Remove Favorite" if it.get("favorite") else "Add Favorite",
+                    self._favorite_cb, "⭐")
             elif it["kind"] == "copy":
                 from cogs.battle.boss import boss_copy as _bc
                 worth = _bc.sell_value(it["copy"], it.get("src"))
-                sell = discord.ui.Button(label=f"💰 Sell · {worth:,}",
-                                         style=discord.ButtonStyle.danger, row=0)
-                sell.callback = self._sell_copy_cb
-                self.add_item(sell)
+                add("sell", f"Sell · {worth:,}", self._sell_copy_cb, "💰")
         if it["kind"] == "bey":
-            card = discord.ui.Button(label="📇 Info Card",
-                                     style=discord.ButtonStyle.secondary, row=0)
-            card.callback = self._info_card_cb
-            self.add_item(card)
-        back = discord.ui.Button(label="🔙 Back", style=discord.ButtonStyle.secondary, row=0)
-        back.callback = self._back_cb
-        self.add_item(back)
-        if self.can_edit and it["kind"] in ("bey", "copy") and max(((c.row or 0) for c in self.children), default=0) == 0:
+            add("info", "Info Card", self._info_card_cb, "📇")
+        if self.can_edit and it["kind"] in ("bey", "copy"):
             dslot = it.get("deck_slot")
             for slot_idx in (1, 2):
                 slot_num = slot_idx + 1
-                is_here = dslot == slot_num
-                sbtn = discord.ui.Button(
-                    label=f"✅ Slot {slot_num}" if is_here else f"🛡️ Slot {slot_num}",
-                    style=discord.ButtonStyle.success if is_here else discord.ButtonStyle.secondary,
-                    row=1,
-                    disabled=is_here,
-                )
-                sbtn.callback = self._make_deck_slot_cb(slot_idx)
-                self.add_item(sbtn)
+                if dslot != slot_num:
+                    add(f"slot{slot_num}", f"Equip Slot {slot_num}",
+                        self._make_deck_slot_cb(slot_idx), "🛡️")
             if dslot in (2, 3):
-                cbtn = discord.ui.Button(
-                    label=f"🗑️ Clear S{dslot}",
-                    style=discord.ButtonStyle.danger,
-                    row=1,
-                )
-                cbtn.callback = self._make_clear_deck_slot_cb(dslot - 1)
-                self.add_item(cbtn)
+                add("clear", f"Clear Slot {dslot}", self._make_clear_deck_slot_cb(dslot - 1), "🗑️")
+        add("back", "Back to Inventory", self._back_cb, "↩️")
+        select = discord.ui.Select(placeholder="Choose an equipment action…",
+                                   options=[opt for opt, _ in actions.values()], row=0)
+
+        async def act(interaction):
+            key = (interaction.data.get("values") or [""])[0]
+            if self.detail is not it or self.parts_mode or self.bulk_sale is not None or self.copy_sale_quote is not None or key not in actions:
+                return await interaction.response.send_message(
+                    "That equipment panel changed. Select the item again.", ephemeral=True)
+            await actions[key][1](interaction)
+
+        select.callback = act
+        self.add_item(select)
 
     # ── Interaction plumbing ──────────────────────────────────────────────────
 
@@ -872,40 +891,34 @@ class InventoryView(discord.ui.View):
     async def _refresh(self, interaction: discord.Interaction) -> None:
         self._clamp_page()
         self._rebuild()
-        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+        if interaction.response.is_done():
+            await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        else:
+            await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
-    def _make_cat_cb(self, key: str):
-        async def cb(interaction: discord.Interaction):
-            self.category = "blader" if key == "avatar" else key
-            self.page, self.detail = 0, None
-            self.copy_group, self.copy_page = None, 0
-            # The filter is per-tab by nature — "Ultimate" carried from beys
-            # onto parts would show an empty list nobody asked for.
-            self.rarity = None
-            await self._refresh(interaction)
-        return cb
+    @staticmethod
+    async def _defer_update(interaction: discord.Interaction) -> None:
+        if not interaction.response.is_done():
+            await interaction.response.defer()
 
-    async def _prev_cb(self, interaction: discord.Interaction):
-        self.page = max(0, self.page - 1)
-        await self._refresh(interaction)
+    @staticmethod
+    async def _error(interaction: discord.Interaction, message: str) -> None:
+        if interaction.response.is_done():
+            await interaction.followup.send(message, ephemeral=True)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
 
-    async def _next_cb(self, interaction: discord.Interaction):
-        self.page = min(self._pages() - 1, self.page + 1)
-        await self._refresh(interaction)
-
-    async def _first_cb(self, interaction: discord.Interaction):
-        self.page = 0
-        await self._refresh(interaction)
-
-    async def _last_cb(self, interaction: discord.Interaction):
-        self.page = self._pages() - 1
-        await self._refresh(interaction)
-
-    async def _jump_cb(self, interaction: discord.Interaction):
-        try:
-            self.page = int(interaction.data["values"][0])
-        except (KeyError, IndexError, TypeError, ValueError):
-            pass
+    async def _category_cb(self, interaction: discord.Interaction):
+        if self.bulk_sale is not None or self.copy_sale_quote is not None:
+            return await self._error(interaction, "Return to inventory first.")
+        key = (interaction.data.get("values") or [""])[0]
+        if key not in dict(CATEGORIES) or (key == "favorite" and not self.can_edit):
+            return await interaction.response.send_message("Choose a valid category.", ephemeral=True)
+        self.category = key
+        self.page, self.detail = 0, None
+        self.copy_group, self.copy_page = None, 0
+        self.parts_mode = False
+        self.rarity = None
         await self._refresh(interaction)
 
     async def _rarity_cb(self, interaction: discord.Interaction):
@@ -922,7 +935,10 @@ class InventoryView(discord.ui.View):
         await self._refresh(interaction)
 
     async def _select_cb(self, interaction: discord.Interaction):
-        idx = int(interaction.data["values"][0])
+        try:
+            idx = int(interaction.data["values"][0])
+        except (KeyError, IndexError, TypeError, ValueError):
+            return await self._error(interaction, "Choose an item on this page.")
         items = self._page_items()
         if 0 <= idx < len(items):
             item = items[idx]
@@ -937,7 +953,11 @@ class InventoryView(discord.ui.View):
         await self._refresh(interaction)
 
     async def _select_copy_cb(self, interaction: discord.Interaction):
+        if self.detail or self.bulk_sale is not None or self.copy_sale_quote is not None:
+            return await self._error(interaction, "Return to the copy list first.")
         iid = (interaction.data.get("values") or [""])[0]
+        if iid == "__back__":
+            return await self._back_cb(interaction)
         if iid not in self._copy_page_ids():
             return await interaction.response.send_message("That copy is not on this page.", ephemeral=True)
         self.detail = self._physical_bey(iid)
@@ -947,17 +967,52 @@ class InventoryView(discord.ui.View):
         if not self.detail:
             self.copy_group, self.copy_page = None, 0
         self.detail, self.parts_mode = None, False
+        self.copy_sale_quote = None
+        await self._refresh(interaction)
+
+    async def _bulk_sale_cb(self, interaction: discord.Interaction):
+        if (not self.can_edit or interaction.user.id != self.owner.id or self.bulk_sale is not None
+                or self.detail or self.copy_sale_quote is not None):
+            return await self._error(interaction, "Open your own Bey inventory to bulk sell.")
+        from cogs.ui.inventory_bulk_sale import BulkSalePanel
+        from utils.bey_bulk_sale import build_quote
+        await self._defer_update(interaction)
+        try:
+            groups = build_quote(await get_user(self.owner.id), self.owner.id)
+        except Exception:
+            log.exception("Could not open bulk sale")
+            return await self._error(interaction, "Couldn't load the bulk-sale inventory; try again.")
+        if self.bulk_sale is not None or self.detail or self.copy_sale_quote is not None:
+            return await self._error(interaction, "The inventory panel changed. Open Bulk Sell again.")
+        self.bulk_sale = BulkSalePanel(self, groups)
+        await self._refresh(interaction)
+
+    async def _favorite_cb(self, interaction: discord.Interaction):
+        it = self.detail
+        if not self.can_edit or not it or it["kind"] != "bey" or not it.get("instance_id"):
+            return await self._error(interaction, "Select an owned Bey copy first.")
+        from utils.bey_favorites import set_favorite
+        from utils.bey_components import EquipmentError
+        await self._defer_update(interaction)
+        try:
+            await mutate_user(self.owner.id,
+                              lambda p: set_favorite(p, it["instance_id"], not it.get("favorite")))
+        except EquipmentError as exc:
+            return await self._error(interaction, str(exc))
+        await self._load_cache()
+        self.detail = self._find_refreshed(it)
         await self._refresh(interaction)
 
     async def _parts_mode_cb(self, interaction: discord.Interaction):
         selected = self.detail
+        await self._defer_update(interaction)
         if selected and selected.get("instance_id"):
             from utils.bey_components import select_instance, EquipmentError
             iid = selected["instance_id"]
             try:
                 await mutate_user(self.owner.id, lambda p: select_instance(p, iid))
             except EquipmentError as exc:
-                return await interaction.response.send_message(str(exc), ephemeral=True)
+                return await self._error(interaction, str(exc))
             await self._load_cache()
             self.detail = self._find_refreshed(selected)
         self.parts_mode = True
@@ -965,6 +1020,7 @@ class InventoryView(discord.ui.View):
 
     async def _back_from_parts_cb(self, interaction: discord.Interaction):
         self.parts_mode = False
+        await self._defer_update(interaction)
         await self._load_cache()  # parts may have changed
         # keep detail fresh
         self.detail = self._find_refreshed(self.detail)
@@ -976,11 +1032,14 @@ class InventoryView(discord.ui.View):
         if old["kind"] == "bey":
             return self._physical_bey(old.get("instance_id"))
         for it in self._cache.get(old["kind"], []):
-            if old.get("kind") == "part":
+            if old["kind"] in ("copy", "blader", "avatar", "bit_beast"):
+                if it.get("id") == old.get("id"):
+                    return it
+            elif old["kind"] == "part":
                 if str(it.get("name")).casefold() == str(old.get("name")).casefold():
                     return it
-            elif (it.get("instance_id") == old.get("instance_id") if old.get("instance_id")
-                    else it["name"] == old["name"]):
+            elif (it.get("instance_id") == old.get("instance_id")
+                  if old.get("instance_id") else it["name"] == old["name"]):
                 return it
         return None
 
@@ -1027,6 +1086,7 @@ class InventoryView(discord.ui.View):
             it = self.detail
             if not (it and self.can_edit):
                 return await self._refresh(interaction)
+            await self._defer_update(interaction)
             from utils.bey_deck import DeckError, set_deck_slot
             try:
                 if it["kind"] == "bey":
@@ -1041,7 +1101,7 @@ class InventoryView(discord.ui.View):
                     return await self._refresh(interaction)
                 await mutate_user(self.owner.id, _apply)
             except DeckError as exc:
-                return await interaction.response.send_message(f"❌ {exc}", ephemeral=True)
+                return await self._error(interaction, f"❌ {exc}")
             await self._load_cache()
             self.detail = self._find_refreshed(it)
             await self._refresh(interaction)
@@ -1052,11 +1112,12 @@ class InventoryView(discord.ui.View):
             it = self.detail
             if not (it and self.can_edit):
                 return await self._refresh(interaction)
+            await self._defer_update(interaction)
             from utils.bey_deck import DeckError, clear_deck_slot
             try:
                 await mutate_user(self.owner.id, lambda prof: clear_deck_slot(prof, slot_idx))
             except DeckError as exc:
-                return await interaction.response.send_message(f"❌ {exc}", ephemeral=True)
+                return await self._error(interaction, f"❌ {exc}")
             await self._load_cache()
             self.detail = self._find_refreshed(it)
             await self._refresh(interaction)
@@ -1066,19 +1127,20 @@ class InventoryView(discord.ui.View):
         it = self.detail
         if not (it and self.can_edit):
             return await self._refresh(interaction)
+        await self._defer_update(interaction)
         if it["kind"] == "bey":
             if it.get("custom"):
                 from utils.bey_deck import DeckError, set_deck_slot
                 try:
                     await mutate_user(self.owner.id, lambda prof: set_deck_slot(prof, 0, custom=True))
                 except DeckError as exc:
-                    return await interaction.response.send_message(str(exc), ephemeral=True)
+                    return await self._error(interaction, str(exc))
             else:
                 from utils.bey_components import select_instance, EquipmentError
                 try:
                     await mutate_user(self.owner.id, lambda prof: select_instance(prof, it["instance_id"]))
                 except EquipmentError as exc:
-                    return await interaction.response.send_message(str(exc), ephemeral=True)
+                    return await self._error(interaction, str(exc))
         elif it["kind"] == "copy":
             from cogs.battle.boss import boss_copy as _bc
             await _bc.equip(self.owner.id, it["id"])
@@ -1091,7 +1153,7 @@ class InventoryView(discord.ui.View):
             try:
                 await self._toggle_part(it.get("instance_id") or it["name"])
             except EquipmentError as exc:
-                return await interaction.response.send_message(str(exc), ephemeral=True)
+                return await self._error(interaction, str(exc))
         await self._load_cache()
         self.detail = self._find_refreshed(it)
         await self._refresh(interaction)
@@ -1101,21 +1163,46 @@ class InventoryView(discord.ui.View):
         if not (it and self.can_edit and it.get("kind") == "copy"):
             return await self._refresh(interaction)
         from cogs.battle.boss import boss_copy as _bc
-        value = _bc.sell_value(it["copy"], it.get("src"))
-        gone  = await _bc.remove_copy(self.owner.id, it["id"])
-        if gone is None:
-            return await interaction.response.send_message(
-                "That copy is already gone.", ephemeral=True)
-        prof = await get_user(self.owner.id)
-        prof["coins"] = prof.get("coins", 0) + value
-        await update_user(self.owner.id, prof)
-        await self._load_cache()
-        self.detail = None
-        self._rebuild()
-        await interaction.response.edit_message(embed=self.build_embed(), view=self)
-        await interaction.followup.send(
-            f"🧬 Sold **{gone['name']}** ({gone['grade']} · `#{gone['id']}`) "
-            f"for 🪙 **{value:,}**.", ephemeral=True)
+        self.copy_sale_quote = (it["id"], _bc.sell_value(it["copy"], it.get("src")))
+        await self._refresh(interaction)
+
+    async def _confirm_copy_sale(self, interaction: discord.Interaction, quote):
+        if (interaction.user.id != self.owner.id or not self.can_edit
+                or self.copy_sale_quote is not quote or self._copy_sale_busy
+                or self.bulk_sale is not None or not self.detail
+                or self.detail.get("id") != quote[0]):
+            return await self._error(interaction, "That confirmation is no longer current.")
+        self._copy_sale_busy = True
+        try:
+            await self._defer_update(interaction)
+            from cogs.battle.boss import boss_copy as _bc
+            try:
+                gone = await _bc.sell_copy(self.owner.id, quote[0], quote[1])
+            except ValueError as exc:
+                self.copy_sale_quote = None
+                await self._refresh(interaction)
+                return await self._error(interaction, str(exc))
+            except Exception:
+                log.exception("Could not settle boss copy sale")
+                self.copy_sale_quote = None
+                return await self._error(interaction, "Couldn't verify that sale. Reopen inventory to check before retrying.")
+            self.copy_sale_quote = None
+            self.detail = None
+            if gone is None:
+                await self._load_cache()
+                await self._refresh(interaction)
+                return await self._error(interaction, "That copy is already gone.")
+            # Credit and removal are already committed together. Send the
+            # receipt even if refreshing the main inventory message fails.
+            try:
+                await self._load_cache()
+                await self._refresh(interaction)
+            finally:
+                await interaction.followup.send(
+                    f"🧬 Sold **{gone['name']}** ({gone['grade']} · `#{gone['id']}`) "
+                    f"for 🪙 **{quote[1]:,}**.", ephemeral=True)
+        finally:
+            self._copy_sale_busy = False
 
     async def _toggle_part(self, part_name: str, *, expected_instance: str | None = None) -> None:
         """Equip a part (replacing any same-type part) or unequip if already on."""
@@ -1150,12 +1237,13 @@ class InventoryView(discord.ui.View):
         idx   = int(interaction.data["values"][0])
         owned = self._cache.get("part", [])
         if 0 <= idx < len(owned):
+            expected = self.detail.get("instance_id") if self.parts_mode and self.detail and not self.detail.get("custom") else None
+            await self._defer_update(interaction)
             from utils.bey_components import EquipmentError
             try:
-                expected = self.detail.get("instance_id") if self.parts_mode and self.detail and not self.detail.get("custom") else None
                 await self._toggle_part(owned[idx].get("instance_id") or owned[idx]["name"], expected_instance=expected)
             except EquipmentError as exc:
-                return await interaction.response.send_message(str(exc), ephemeral=True)
+                return await self._error(interaction, str(exc))
             await self._load_cache()
             self.detail = self._find_refreshed(self.detail)
         await self._refresh(interaction)
@@ -1168,6 +1256,42 @@ class InventoryView(discord.ui.View):
                 await self.message.edit(view=self)
         except Exception:
             pass
+
+
+class InventoryPageModal(discord.ui.Modal):
+    """A button opens a numeric page selector: every page is reachable."""
+
+    def __init__(self, view: InventoryView, *, copies: bool):
+        super().__init__(title="Select inventory page")
+        self.view = view
+        self.copies = copies
+        self.context = (view.category, view.rarity, view.copy_group)
+        pages = view._copy_pages() if copies else view._pages()
+        self.page_input = discord.ui.TextInput(
+            label=f"Page number (1–{pages})",
+            default=str((view.copy_page if copies else view.page) + 1),
+            min_length=1, max_length=len(str(pages)))
+        self.add_item(self.page_input)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        view = self.view
+        if interaction.user.id != view.owner.id or view.is_finished() or view.bulk_sale is not None or view.detail or (
+                view.category, view.rarity, view.copy_group) != self.context:
+            return await interaction.response.send_message(
+                "This inventory page selector is no longer current.", ephemeral=True)
+        pages = view._copy_pages() if self.copies else view._pages()
+        try:
+            target = int(str(self.page_input.value))
+        except ValueError:
+            target = 0
+        if not 1 <= target <= pages:
+            return await interaction.response.send_message(
+                f"Enter a page number from 1 to {pages}.", ephemeral=True)
+        if self.copies:
+            view.copy_page = target - 1
+        else:
+            view.page = target - 1
+        await view._refresh(interaction)
 
 
 class InventoryUICog(commands.Cog, name="Inventory"):

@@ -393,6 +393,9 @@ def _update_user_sync(user_id: int, profile: dict, touch: bool = True) -> None:
     with _users_lock:
         def save(current):
             if current:
+                from .bey_favorites import SALE_REVISION
+                if int(profile.get(SALE_REVISION, 0) or 0) != int(current.get(SALE_REVISION, 0) or 0):
+                    raise ValueError("Stale inventory sale; reload before saving.")
                 from .corruption_progress import PERSISTENT_FIELDS, REVISION
                 if int(profile.get(REVISION, 0)) != int(current.get(REVISION, 0)):
                     raise ValueError("Stale Corruption inventory; reload before saving.")
@@ -411,6 +414,13 @@ def _update_user_sync(user_id: int, profile: dict, touch: bool = True) -> None:
                     profile['equipped_avatar'] = None
                 if profile.get('equipped_bit_beast') not in current['avatar_inventory']:
                     profile['equipped_bit_beast'] = None
+            # Favorites are independently owned by the exact-copy star action.
+            # A legacy save from a previously fetched profile cannot undo it.
+            from .bey_favorites import KEY as FAVORITES_KEY
+            if current and FAVORITES_KEY in current:
+                profile[FAVORITES_KEY] = copy.deepcopy(current[FAVORITES_KEY])
+            else:
+                profile.pop(FAVORITES_KEY, None)
             from .vote_rewards import preserve_vote_rewards
             preserve_vote_rewards(profile, current)
             from .bey_components import reconcile
@@ -667,31 +677,31 @@ async def get_stat_multiplier(user_id: int, blade_name: Optional[str] = None) ->
 
 
 def add_beyblade_to_inventory(user_id: int, beyblade_name: str) -> bool:
+    return add_beyblade_instance_to_inventory(user_id, beyblade_name) is not None
+
+
+def add_beyblade_instance_to_inventory(user_id: int, beyblade_name: str) -> str | None:
     """
     Append a Beyblade to a user's inventory.
     If the user has no active Beyblade, automatically equip this one.
     Always adds the Beyblade, even if the user already owns a copy (duplicates allowed).
-    Returns True on success, False when the inventory is at capacity — callers
+    Returns the new physical instance ID on success, None at capacity — callers
     must report that refusal rather than assume the bey landed.
     """
     from utils.inventory import can_add
+    from .bey_components import reconcile
     with _users_lock:
-        uid     = str(user_id)
-        profile = USER_STORE.get_one(uid) or _default_profile(uid)
-        # Refuse rather than overflow. Returning False was already this
-        # function's contract, so every caller has somewhere to put the
-        # refusal — but only three of the nine sites that add a bey come
-        # through here, and the other six check `inventory.require_room`
-        # themselves BEFORE they take anyone's money.
-        if not can_add(profile):
-            return False
-        profile.setdefault("inventory", []).append(beyblade_name)
-        if profile.get("active_beyblade") is None:
-            profile["active_beyblade"] = beyblade_name
-        from .bey_components import reconcile
-        reconcile(profile)
-        USER_STORE.put_one(uid, profile)
-    return True
+        uid = str(user_id)
+        def grant(profile):
+            profile = profile or _default_profile(uid)
+            if not can_add(profile):
+                return None, None
+            profile.setdefault("inventory", []).append(beyblade_name)
+            if profile.get("active_beyblade") is None:
+                profile["active_beyblade"] = beyblade_name
+            reconcile(profile)
+            return profile, profile["bey_instances"][-1]["instance_id"]
+        return USER_STORE.mutate_one(uid, grant)
 
 
 def set_active_beyblade(user_id: int, beyblade_name: str) -> bool:

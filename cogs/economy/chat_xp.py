@@ -33,7 +33,7 @@ import discord
 from discord.ext import commands
 
 from utils import bey_levels as BL
-from utils.database import get_user, update_user, grant_xp
+from utils.database import mutate_user, grant_xp
 
 log = logging.getLogger("beyblade_bot.chatxp")
 
@@ -102,19 +102,20 @@ class ChatXPCog(commands.Cog, name="Chat XP"):
         # the bot, so a busy chat channel read as a busy game.
         grant_xp(uid, random.randint(*TRAINER_XP), boostable=False, touch=False)
 
-        profile = await get_user(uid)
-        blade = profile.get("active_beyblade")
-        if not blade:
-            return
-        # Boss copies are fixed rolls and don't level.
-        if profile.get("active_copy"):
-            return
+        # Chat XP can arrive while a bulk sale is settling; write only on the
+        # live profile under its transaction, not an inventory/coins snapshot.
+        amount = random.randint(*BL.XP_CHAT)
+        def award_bey(profile):
+            blade = profile.get("active_beyblade")
+            if not blade or profile.get("active_copy"):
+                return None
+            return blade, BL.award(profile, blade, amount)
 
-        result = BL.award(profile, blade, random.randint(*BL.XP_CHAT))
-        await update_user(uid, profile, touch=False)     # same reason as above
-
-        if result["milestone"]:
-            await self._announce(message.channel, message.author, blade, result)
+        awarded = await mutate_user(uid, award_bey, touch=False)
+        if awarded:
+            blade, result = awarded
+            if result["milestone"]:
+                await self._announce(message.channel, message.author, blade, result)
 
     async def _announce(self, channel, member, blade_name: str,
                         result: dict) -> None:

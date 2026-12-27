@@ -107,7 +107,8 @@ def reconcile(profile: dict) -> None:
     # the exact fused copy or the one currently wagered against Unknown.
     from .corruption_progress import KEY as CORRUPTION_KEY, risk_instance
     locked = risk_instance(profile)
-    protected = set(profile.get(CORRUPTION_KEY) or {})
+    from .bey_favorites import favorite_ids, prune_favorites
+    protected = set(profile.get(CORRUPTION_KEY) or {}) | favorite_ids(profile)
     if locked:
         protected.add(locked)
     removed_ids = set()
@@ -126,6 +127,7 @@ def reconcile(profile: dict) -> None:
         entries.append(buckets[name].popleft() if buckets[name] else {
             "instance_id": uuid4().hex, "name": name, "parts": {}})
     profile["bey_instances"] = entries
+    prune_favorites(profile, entries)
     active_name = str(profile.get("active_beyblade") or "")
     selected = next((e for e in entries if e["instance_id"] == profile.get("active_bey_instance")
                      and e["name"] == active_name), None)
