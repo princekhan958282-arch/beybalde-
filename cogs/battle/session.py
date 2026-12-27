@@ -1356,8 +1356,8 @@ class BattleSession:
         expected = math.floor(self.base_max_hp[key] * previous)
         if self.max_hp_per_player[key] != expected:
             self.base_max_hp[key] = self.max_hp_per_player[key] / previous
-        from . import corruption
-        current = self.type_gimmicks.stat_multiplier(key) * corruption.hp_multiplier(self, key)
+        # Corruption scales offense/defense/stamina/Special, never HP.
+        current = self.type_gimmicks.stat_multiplier(key)
         self.max_hp_per_player[key] = math.floor(self.base_max_hp[key] * current)
         self._morph_hp_factor[key] = current
         self.hp[key] = min(self.hp[key], self.max_hp_per_player[key])

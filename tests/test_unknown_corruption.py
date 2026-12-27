@@ -128,6 +128,53 @@ def test_c_runtime_hits_multiplier_boost_lock_and_expiry(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("level,cs", [(n, False) for n in range(1, 8)] + [(7, True)])
+async def test_earned_corruption_never_changes_battle_hp(monkeypatch, level, cs):
+    from tools.sim_battle_ticks import build_pvp_session
+    from cogs.battle.purification import effective_stats
+
+    p, iid = profile_with()
+    record = mature(p, iid, now=time.time()-P.FUSION_SECONDS-1)
+    record.update(form=level, cs=cs, boost=10)
+    monkeypatch.setattr(C, "has_corruption_access", lambda _: False)
+    s, _, _, _ = build_pvp_session("Ace Dragon", "Void Longinus")
+    key = "1001"
+    s.blades[key]["component_snapshot"] = {"instance_id": iid}
+    s._prefetch[key] = {"profile": p}
+    C.init_session(s)
+    state = C.state_for(s, key)
+    state["unlocked"] = True
+    # Already damaged: activating either stage must not heal, expand the
+    # healing cap, or remove existing HP when a form or boost expires.
+    cap = s.max_hp_per_player[key]
+    s.hp[key] = cap - 25
+    health = s.hp[key]
+    original = effective_stats(s, key)
+
+    def unchanged_hp():
+        assert s.max_hp_per_player[key] == cap
+        assert s.hp[key] == health
+        s._sync_morph_hp(key)  # Actual round-start/end HP synchronization.
+        assert s.max_hp_per_player[key] == cap
+        assert s.hp[key] == health
+
+    assert C.activate_stage1(s, key)[0]
+    unchanged_hp()
+    for stat in ("attack", "defense", "stamina"):
+        assert effective_stats(s, key)[stat] == pytest.approx(original[stat] * P.form(record).stat_mult)
+    if level >= P.BOOST_UNLOCK:
+        assert C.activate_stage2(s, key)[0]
+        unchanged_hp()
+        assert C.stat_multiplier(s, key) == pytest.approx(P.form(record).stat_mult * 1.7)
+    for _ in range(P.form(record).turns):
+        C.end_of_turn(s, key)
+        unchanged_hp()
+    assert not C.is_corrupted(s, key)
+    for stat in ("attack", "defense", "stamina"):
+        assert effective_stats(s, key)[stat] == pytest.approx(original[stat])
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("lose_at,winning_bey", [
     (None, "Void Longinus"), (None, "Ace Dragon"),
     (0, "Void Longinus"), (3, "Void Longinus"), (4, "Void Longinus"),

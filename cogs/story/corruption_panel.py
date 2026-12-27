@@ -135,14 +135,14 @@ class CorruptionPanel(discord.ui.View):
         e.add_field(name="Form", value=f.code)
         e.add_field(name="Activation", value=f"{f.hits} hits")
         e.add_field(name="Duration", value=f"{f.turns} turns")
-        e.add_field(name="Combat", value=f"+{round((f.stat_mult-1)*100)}% stats · {f.move_mult:g}× move power", inline=False)
+        e.add_field(name="Combat", value=f"+{round((f.stat_mult-1)*100)}% combat stats (excluding HP) · {f.move_mult:g}× move power", inline=False)
         if self.form_at_open < 7:
             nxt = P.FORMS[self.form_at_open]
             count = P.copies_available(profile, state["bey_id"], (self.iid,))
             e.add_field(name=f"Next: {nxt.code}", value=f"{count:,}/{nxt.copies:,} eligible duplicate copies", inline=False)
         level = P.boost_level(state)
         essence = int(profile.get(P.ESSENCE_KEY, 0) or 0)
-        e.add_field(name="Corruption Boost", value=f"Lv {level}/10 · +{level*7}% stats" if level else "Locked until FC")
+        e.add_field(name="Corruption Boost", value=f"Lv {level}/10 · +{level*7}% combat stats (excluding HP)" if level else "Locked until FC")
         e.add_field(name="Dark Essence", value=f"{essence:,}")
         if 0 < level < 10:
             e.add_field(name="Next Boost", value=f"{level*10} Essence")

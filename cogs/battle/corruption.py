@@ -304,11 +304,6 @@ def stat_multiplier(session, key):
         float(st.get("boost_mult", STAGE2_STAT_MULT)) if is_boost_active(session, key) else 1.0)
 
 
-def hp_multiplier(session, key):
-    # Legacy CS never altered the HP capacity; keep it unchanged.
-    return stat_multiplier(session, key) if not is_legacy(session, key) else 1.0
-
-
 def _display(session, key):
     st = state_for(session, key)
     if is_legacy(session, key):
@@ -452,11 +447,8 @@ def activate_stage1(session: Any, key: str, *, newly_awakened: bool = False) -> 
         name = _display(session, key)
         # Preserve authored names/abilities for Bey-specific runtime routing;
         # the panel uses corrupted move labels and the normal damage hooks.
-        sync = getattr(session, "_sync_morph_hp", None)
-        if sync:
-            sync(key)
         message = (f"🌑 **{name}** awakened for {st['form_turns']} turns! "
-                   f"+{round((st['stat_mult'] - 1) * 100)}% stats · {st['move_mult']:g}× move power")
+                   f"+{round((st['stat_mult'] - 1) * 100)}% combat stats (excluding HP) · {st['move_mult']:g}× move power")
         return True, message, _anime_embed(f"🌑 {name} awakened", message)
 
     plus = st.get("cs_plus", False)
@@ -521,11 +513,8 @@ def activate_stage2(session: Any, key: str) -> tuple[bool, str, Optional[discord
     st["corruption_boost_used"] = True
 
     if not is_legacy(session, key):
-        sync = getattr(session, "_sync_morph_hp", None)
-        if sync:
-            sync(key)
         message = (f"⚡ **Corruption Boost Lv {st['boost_level']}** — "
-                   f"+{round((st['boost_mult'] - 1) * 100)}% stats for {st['boost_turns_remaining']} turns!")
+                   f"+{round((st['boost_mult'] - 1) * 100)}% combat stats (excluding HP) for {st['boost_turns_remaining']} turns!")
         return True, message, _anime_embed(f"⚡ {_display(session, key)}", message)
 
     log_line = (
@@ -564,9 +553,6 @@ def expire_corruption(session: Any, key: str, reason: str = "duration") -> tuple
     st["corruption_turns_remaining"] = 0
 
     if not is_legacy(session, key):
-        sync = getattr(session, "_sync_morph_hp", None)
-        if sync:
-            sync(key)
         message = f"🌘 **{_display(session, key)}** corruption expired ({reason})."
         return [message], [_anime_embed("Corruption faded", message)]
     blade = session.blades.get(key)
@@ -634,10 +620,6 @@ def end_of_turn(session: Any, key: str) -> tuple[list[str], list[discord.Embed]]
         if st["boost_turns_remaining"] == 0:
             _strip_stage2(st)
             logs.append(f"⚡ **Corruption Boost** expired — **{_display(session, key)}**'s Stage 2 modifiers fade!")
-            if not is_legacy(session, key):
-                sync = getattr(session, "_sync_morph_hp", None)
-                if sync:
-                    sync(key)
             embeds.append(
                 _anime_embed(
                     f"⚡ {_display(session, key)} — CORRUPTION BOOST FADED",
