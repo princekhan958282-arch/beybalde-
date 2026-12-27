@@ -240,11 +240,17 @@ async def run_unknown(cog, interaction):
                                name="Unknown CM", difficulty="grandmaster", previous=first)
         if not _clean_win(final, uid):
             return await settle_unknown_defeat(channel, uid, iid, winning_id, final, token)
-        record, created = await mutate_user(uid, lambda p: P.begin_fusion(p, iid, winning_id))
+        try:
+            record, created = await mutate_user(uid, lambda p: P.begin_fusion(p, iid, winning_id))
+        except P.CorruptionRejected as exc:
+            return await channel.send(embed=discord.Embed(
+                title=f"🌑 {entry['name']} — Corruption Rejected",
+                description=f"{exc}\n\n**Unknown was defeated.** Your Bey survives, but it refuses to inherit Corruption.",
+                colour=0x452758))
         if created:
             await channel.send(embed=discord.Embed(title="Corruption inherited",
-                description=f"**{entry['name']}** begins its 48-hour fusion.\n"
-                            f"Corruption unlocks <t:{int(record['ready_at'])}:R>.\n"
+                description=f"**{entry['name']}** begins its 24-hour fusion.\n"
+                            f"Corruption unlocks <t:{int(P.fusion_ready_at(record))}:R>.\n"
                             "Use `;corruption` to track fusion privately and `;info` after fusion.",
                 colour=0x79001D))
     except Exception:
@@ -306,7 +312,7 @@ class UnknownView(discord.ui.View):
     def embed(self):
         return discord.Embed(title="🌑 Unknown's Return",
             description="Complete the Trial of the Abyss: Power → Endurance → Will.\n"
-                        "Defeat Unknown in both phases to inherit Corruption for your equipped Bey.\n\n"
+                        "Defeat Unknown in both phases to inherit Corruption for an eligible equipped Bey (24-hour fusion). Some Beys reject the dark power even after victory.\n\n"
                         "⚠️ **Risk:** a loss or forfeit against Unknown (either phase) permanently destroys the exact Bey you used. Trials and draws do not destroy it.\n"
                         "🌑 Unknown’s Special deals true damage and breaks 50% DEF for the next 3 turns. After every third turn, Unknown steals up to 3 battle stamina. After turn 10 of either phase, all your HP recovery is sealed. Battle Stamina recovery remains available.",
             colour=0x452758)
