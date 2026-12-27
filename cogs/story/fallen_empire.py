@@ -118,14 +118,38 @@ class AzerothOpponent(LeagueOpponent):
         if self._fallen_knight_available(manager, key):
             manager.select_bit_beast_skill(key, 3)
             return
-        if manager.round != 1:
+        if manager.round == 1:
+            other = manager.enemy(key)
+            player_move = (getattr(manager.s, "moves", {}) or {}).get(other)
+            # Execution punishes healing / defensive play; Authority supports
+            # an attacking opening. Both are chosen via actual energy checks.
+            preferred = (2, 1) if player_move in ("defense", "stamina") else (1, 2)
+            for slot in preferred:
+                if manager.can_activate_bit_beast_skill(key, slot)[0]:
+                    manager.select_bit_beast_skill(key, slot)
+                    break
             return
-        other = manager.enemy(key)
-        player_move = (getattr(manager.s, "moves", {}) or {}).get(other)
-        # Execution punishes healing / defensive play; Authority supports
-        # an attacking opening. Both are chosen via actual energy checks.
-        preferred = (2, 1) if player_move in ("defense", "stamina") else (1, 2)
-        for slot in preferred:
+
+        if manager.round <= 10:
+            return
+
+        # After round 10, use any charged skill that still has value. Fallen
+        # Knight above retains priority; then Dominion builds remaining stacks,
+        # Raven's Omen can drain a recharged gauge, and the permanent Emperor
+        # effect is not wasted on a duplicate cast.
+        from cogs.battle import azeroth
+        stacks = manager.s.ability.counters.get((key, azeroth.CONQUEST_COUNTER), 0)
+        stack_cap = azeroth.conquest_limit(
+            manager.s, key, azeroth.CONQUEST_COUNTER, 10)
+        blader_slots = [2, 1, 3] if stacks < stack_cap else [1, 3]
+        for slot in blader_slots:
+            if slot == 3 and manager.effect(key, "veyrath_fallen_emperor"):
+                continue
+            if manager.can_activate_blader_skill(key, slot)[0]:
+                manager.select_blader_skill(key, slot)
+                break
+
+        for slot in (2, 1):
             if manager.can_activate_bit_beast_skill(key, slot)[0]:
                 manager.select_bit_beast_skill(key, slot)
                 break
