@@ -2,10 +2,9 @@
 """
 tools/sim_inventory_ui.py — the inventory panel at 2,000 items.
 
-The panel was built for the six beys most players have. At the new 2,000-slot
-ceiling, 6 items a page with prev/next only is **334 pages**, and the last one
-is 333 taps from the first. This drives the real `InventoryView` — its actual
-paging, its actual component tree — against a full collection.
+Drive the real grouped InventoryView and its physical-copy picker against
+a full 2,000-slot inventory. Group counts preserve every owned instance, while
+both the grouped list and the expanded copy picker respect Discord limits.
 
 Discord's limits are not advisory, and every one of them is asserted here
 rather than assumed: 5 component rows, 5 buttons a row, 25 options a select,
@@ -86,6 +85,7 @@ def install(uid, n_beys, n_parts=0, n_listed=0, bought=0):
     DB.get_avatar_inventory = lambda _uid: []
     UI.get_avatar_inventory = lambda _uid: []
     UI.get_equipped_avatar = _fake_get_equipped_avatar
+    UI.get_equipped_bit_beast = _fake_get_equipped_avatar
     return prof
 
 
@@ -117,10 +117,11 @@ t = time.perf_counter()
 v = view(uid=7, n_beys=2000)
 build_ms = (time.perf_counter() - t) * 1000
 check("a 2,000-bey panel opens in under 250 ms", build_ms < 250, f"{build_ms:.0f} ms")
-check("...with every bey loaded", len(v._cache["bey"]) == 2000,
-      len(v._cache["bey"]))
-check("2,000 beys is 167 pages, not 334",
-      v._pages() == 167, v._pages())
+check("...with every physical Bey counted", v._count_items(v._cache["bey"]) == 2000,
+      v._count_items(v._cache["bey"]))
+check("only distinct species get rows", len(v._cache["bey"]) <= len(ROSTER), len(v._cache["bey"]))
+check("2,000 mixed Beys need no more pages than distinct roster entries",
+      v._pages() <= -(-len(ROSTER) // UI.PAGE_SIZE["bey"]), v._pages())
 
 print("\n── 2. Discord's limits, at 2,000 items ─────────────────────────")
 
@@ -179,7 +180,7 @@ audit(v, "2,000 beys, page 1")
 v.page = v._pages() - 1
 v._rebuild()
 audit(v, "2,000 beys, last page")
-v.page = 83
+v.page = v._pages() // 2
 v._rebuild()
 audit(v, "2,000 beys, mid")
 
@@ -187,8 +188,8 @@ print("\n── 3. the page jump ───────────────�
 v.page = 0
 v._rebuild()
 jump = next(c for c in v.children if c.row == 4)
-check("a jump select appears at 167 pages", isinstance(jump, discord.ui.Select))
-check("...offering exactly 25 destinations", len(jump.options) == 25,
+check("a jump select appears for grouped pages", isinstance(jump, discord.ui.Select))
+check("...offering every grouped page", len(jump.options) == min(25, v._pages()),
       len(jump.options))
 targets = [int(o.value) for o in jump.options]
 check("...starting at page 1", targets[0] == 0, targets[:3])
@@ -200,7 +201,7 @@ check("...evenly spread, no clump", max(
 
 # Wherever you are must be offered, or the select shows a page you are not on
 # as "selected" and the panel lies about where you are.
-for p in (0, 1, 7, 83, 99, 165, 166):
+for p in sorted({0, 1, v._pages() // 2, v._pages() - 1}):
     v.page = p
     v._rebuild()
     j = next(c for c in v.children if c.row == 4)
@@ -213,8 +214,8 @@ for p in (0, 1, 7, 83, 99, 165, 166):
 
 small = view(uid=8, n_beys=30)
 j = [c for c in small.children if c.row == 4]
-check("30 beys is 3 pages, and all 3 are offered",
-      len(j) == 1 and len(j[0].options) == 3, j and len(j[0].options))
+check("30 beys require at most 3 pages, and all are offered",
+      len(j) == 1 and len(j[0].options) == small._pages() <= 3, j and len(j[0].options))
 
 tiny = view(uid=9, n_beys=5)
 check("a single page shows no jump select at all",
@@ -235,7 +236,7 @@ check("...with 'All rarities' first and selected",
 check("...and every option carrying a count",
       all("(" in o.label for o in filt.options[1:]))
 
-total = len(v._cache["bey"])
+total = v._count_items(v._cache["bey"])
 sum_counts = sum(n for _r, n in v._rarities())
 check("the counts add up to the collection", sum_counts == total,
       (sum_counts, total))
@@ -243,18 +244,18 @@ check("the counts add up to the collection", sum_counts == total,
 order = list(UI.RARITY_EMOJIS)
 present = [r for r, _n in v._rarities()]
 check("rarities are listed in roster order, not alphabetical",
-      present == sorted(present, key=order.index), present)
+      present == sorted(present, key=lambda r: order.index(r) if r in order else len(order)), present)
 
 for r, n in v._rarities():
     v.rarity, v.page = r, 0
     v._rebuild()
     got = v._items()
     check(f"filtering to {r} shows exactly its {n:,}",
-          len(got) == n and all(i["rarity"] == r for i in got), len(got))
+          v._count_items(got) == n and all(i["rarity"] == r for i in got), v._count_items(got))
 
 v.rarity = None
 v._rebuild()
-check("clearing the filter restores the whole tab", len(v._items()) == total)
+check("clearing the filter restores the whole tab", v._count_items(v._items()) == total)
 
 # Parts have no rarity — a filter there would be an empty dropdown.
 parts_v = view(uid=10, n_beys=10, n_parts=8)
@@ -342,8 +343,9 @@ check("...by editing the same message, not sending a new one",
       inter.response.edits)
 
 v = view(uid=7, n_beys=2000)
-asyncio.run(v._jump_cb(FakeInteraction(["99"])))
-check("the jump callback moves to the chosen page", v.page == 99)
+target = v._pages() // 2
+asyncio.run(v._jump_cb(FakeInteraction([str(target)])))
+check("the jump callback moves to the chosen page", v.page == target)
 asyncio.run(v._last_cb(FakeInteraction([])))
 check("⏭ goes to the last page", v.page == v._pages() - 1)
 asyncio.run(v._first_cb(FakeInteraction([])))
@@ -358,7 +360,7 @@ v.rarity = "Ultimate"
 asyncio.run(v._make_cat_cb("part")(FakeInteraction([])))
 check("changing tab clears the rarity filter", v.rarity is None)
 check("...and returns to page 1", v.page == 0)
-check("...and the parts tab is not empty", len(v._items()) == 8, len(v._items()))
+check("...and the parts tab is not empty", len(v._items()) >= 8, len(v._items()))
 
 print("\n── 6. every tab, every filter, at size ─────────────────────────")
 v = view(uid=11, n_beys=1500, n_parts=12)
@@ -376,7 +378,7 @@ for cat, _lbl in UI.CATEGORIES:
 print("\n── 7. the item select still points at the right item ────────────")
 v = view(uid=7, n_beys=2000)
 per = v._per_page()
-for page in (0, 1, 55, 166):
+for page in sorted({0, 1, v._pages() // 2, v._pages() - 1}):
     v.page = page
     v._rebuild()
     sel = next(c for c in v.children if c.row == 1)
@@ -387,8 +389,8 @@ for page in (0, 1, 55, 166):
           sel.options[0].label.startswith(f"{page * per + 1}."),
           sel.options[0].label)
     for i, o in enumerate(sel.options):
-        check_name = items[i]["name"][:80]
-        if not o.label.endswith(check_name):
+        check_name = UI._trunc(items[i]["name"], 65) or "?"
+        if check_name not in o.label:
             check(f"page {page}: option {i} names its item", False, o.label)
             break
     else:
@@ -399,9 +401,10 @@ v.rarity, v.page = v._rarities()[-1][0], 0
 v._rebuild()
 want = v._page_items()[0]
 asyncio.run(v._select_cb(FakeInteraction(["0"])))
-check("selecting under a filter opens the item that was shown",
-      v.detail is not None and v.detail["name"] == want["name"],
-      v.detail and v.detail["name"])
+opened = v.detail or v._opened_group()
+check("selecting under a filter opens the displayed species or copy",
+      opened is not None and opened["name"] == want["name"],
+      opened and opened["name"])
 
 print("\n── 8. the footer tells you where you stand ─────────────────────")
 v = view(uid=12, n_beys=1500, n_listed=20, bought=1400)
@@ -430,6 +433,36 @@ check("...with a message rather than a blank", "Nothing here" in e.description,
 check("...and no select to pick from",
       not [c for c in v.children if c.row == 1])
 audit(v, "empty")
+
+print("\n── 10. one 2,000-copy stack ──────────────────────────────────────")
+prof = install(17, n_beys=2000)
+prof["inventory"] = ["Victory Valkyrie"] * 2000
+me = FakeMember(17)
+t = time.perf_counter()
+v = asyncio.run(UI.InventoryView.create(me, me))
+ms = (time.perf_counter() - t) * 1000
+check("2,000 identical copies open as one stack in under 250 ms",
+      len(v._cache["bey"]) == v._pages() == 1 and ms < 250, f"{ms:.0f} ms")
+group = v._cache["bey"][0]
+check("stack counts all copies and does not lose physical identity",
+      group["count"] == len(set(group["instances"])) == 2000)
+check("slot usage remains 2,000 physical Beys", "2,000" in v.build_embed().footer.text)
+asyncio.run(v._select_cb(FakeInteraction(["0"], uid=17)))
+check("stack expands into 167 selectable copy pages", v._copy_pages() == 167, v._copy_pages())
+audit(v, "expanded stack page 1")
+v.copy_page = v._copy_pages() - 1
+v._rebuild()
+audit(v, "expanded stack last page")
+last = group["instances"][-1]
+check("last physical copy is reachable", last in v._copy_page_ids())
+asyncio.run(v._select_copy_cb(FakeInteraction([last], uid=17)))
+check("last copy resolves its precise identity and inventory slot",
+      v.detail["instance_id"] == last and v.detail["inventory_slot"] == 2000)
+asyncio.run(v._back_cb(FakeInteraction([], uid=17)))
+check("back returns to the stack's last copy page", v.detail is None and v.copy_page == 166)
+asyncio.run(v._back_cb(FakeInteraction([], uid=17)))
+check("back again collapses the copies to grouped inventory", v.copy_group is None and v._pages() == 1)
+audit(v, "collapsed stack")
 
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

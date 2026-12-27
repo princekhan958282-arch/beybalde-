@@ -60,7 +60,9 @@ jobs:
           python -m unittest tools.test_physical_components
           python -m unittest tools.test_hp_balance
       - name: PvP, Boss, Story, inventory controls and battle snapshots
-        run: python tools/test_component_battles.py
+        run: |
+          python tools/test_component_battles.py
+          python tools/sim_inventory_ui.py
       - name: Unknown encounter and physical Corruption progression
         run: python -m pytest -q tests/test_unknown_corruption.py
       - name: Startup registration without a Discord login

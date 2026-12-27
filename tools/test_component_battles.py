@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+import discord
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import sim_story as H
 from utils import database as DB
@@ -103,10 +104,33 @@ class ComponentBattleTests(unittest.IsolatedAsyncioTestCase):
         view = InventoryView(self.p1, self.p1)
         # The actual view caches/IDs drive the actual inventory button callbacks.
         await view._load_cache()
-        self.assertEqual(len({i['instance_id'] for i in view._cache['bey']}), 2)
-        second = view._cache['bey'][1]
-        await DB.mutate_user(701, lambda p: select_instance(p, second['instance_id']))
+        self.assertEqual(len(view._cache['bey']), 1)
+        group = view._cache['bey'][0]
+        self.assertEqual(group['count'], 2)
+        self.assertEqual(len(set(group['instances'])), 2)
+        from utils import corruption_progress as P
+        first_iid, second_iid = group['instances']
+        await DB.mutate_user(701, lambda p: P.begin_fusion(p, first_iid, P.bey_id(self.raw), now=0))
+        interaction = SimpleNamespace(user=self.p1, data={'values': ['0']},
+                                      response=SimpleNamespace(edit_message=AsyncMock(), send_message=AsyncMock()))
+        await view._select_cb(interaction)
+        self.assertEqual(view.copy_group, group['group_key'])
+        self.assertIsNone(view.detail)
+        select = next(c for c in view.children if isinstance(c, discord.ui.Select))
+        self.assertEqual([o.value for o in select.options], group['instances'])
+        interaction.data = {'values': [group['instances'][1]]}
+        await view._select_copy_cb(interaction)
+        second = view.detail
+        self.assertEqual(second['instance_id'], group['instances'][1])
+        self.assertNotEqual(view._physical_bey(group['instances'][0])['part_names'], second['part_names'])
+        self.assertEqual(view._card_parts(), second['part_names'])
+        await view._equip_cb(interaction)
+        self.assertEqual((await DB.get_user(701))['active_bey_instance'], second['instance_id'])
         before = await DB.get_user(701)
+        self.assertEqual(view.detail['stats'], assemble(before, self.raw)[0]['stats'])
+        self.assertIsNotNone(P.owned_record(before, first_iid))
+        self.assertIsNone(P.owned_record(before, second_iid))
+        self.assertEqual(before['inventory'].count('Dranzer'), 2)
         first_driver = before['bey_instances'][0]['parts']['driver']
         second_driver = before['bey_instances'][1]['parts']['driver']
         await view._toggle_part('Destroy Driver')
@@ -116,10 +140,27 @@ class ComponentBattleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(after['part_instances'], before['part_instances'])
         await view._toggle_part('Atomic Driver')
         await view._load_cache()
-        self.assertFalse(view._cache['bey'][0]['equipped'])
-        self.assertTrue(view._cache['bey'][1]['equipped'])
+        group = view._cache['bey'][0]
+        self.assertFalse(view._physical_bey(group['instances'][0])['equipped'])
+        self.assertTrue(view._physical_bey(group['instances'][1])['equipped'])
+        self.assertTrue(group['equipped'])
+        self.assertEqual(view._find_refreshed(second)['instance_id'], second['instance_id'])
         await view._toggle_part('Atomic Driver')
         self.assertIn('Atomic Driver', (await DB.get_user(701))['equipped_parts'])
+
+    async def test_grouped_copy_parts_stay_bound_if_active_changes(self):
+        from utils.bey_components import EquipmentError
+        view = await InventoryView.create(self.p1, self.p1)
+        group = view._cache["bey"][0]
+        first, second = group["instances"]
+        view.copy_group = group["group_key"]
+        view.detail = view._physical_bey(second)
+        self.assertEqual(view._card_parts(), view.detail["part_names"])
+        await DB.mutate_user(701, lambda p: select_instance(p, first))
+        before = copy.deepcopy((await DB.get_user(701))["bey_instances"])
+        with self.assertRaises(EquipmentError):
+            await view._toggle_part("Atomic Driver", expected_instance=second)
+        self.assertEqual((await DB.get_user(701))["bey_instances"], before)
 
     async def test_equippart_command_replaces_part_through_atomic_adapter(self):
         ctx = SimpleNamespace(author=self.p1, send=AsyncMock())

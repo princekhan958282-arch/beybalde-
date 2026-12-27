@@ -14,24 +14,11 @@ Design rules (phone-screen optimised):
   • Inventory snapshot cached on the view; refreshed only after an equip action
   • Max 5 component rows, ≤5 buttons per row, ≤25 options per select
 
-Built for the 2,000-slot ceiling, not the six beys most players have
---------------------------------------------------------------------
-At 6 items a page with prev/next only, a full 2,000-bey collection is **334
-pages** and the last one is 333 taps away. Three things fix that, and only
-together:
-
-  • **A rarity filter.** The reason anyone opens a 2,000-item list is to find
-    one blade, and rarity is the axis they think in. Filtering to Ultimate
-    turns 334 pages into one.
-  • **A page-jump select.** 25 evenly-spread destinations, always including
-    the first page, the last page and wherever you already are — so any page
-    in a 334-page collection is at most two taps away.
-  • **A bigger page on the bey tab.** 12 rather than 6: the bey line is the
-    shortest of the four kinds, and this halves the page count outright.
-    The other tabs keep 6, because avatars and parts are counted in dozens.
-
-The filter and the jump each cost a component row, which is why the row budget
-above went from 3 to 5. That is the ceiling — there is no sixth row.
+Duplicates are grouped by canonical Bey species before pagination. Every
+physical instance and attached part remains in the profile, and selecting a
+stack opens a paginated exact-copy picker. Only a selected copy's mounted build
+is assembled; the list uses labeled stock stats. Rarity filters, page jumps,
+and 12-entry Bey pages still support large collections within Discord limits.
 """
 
 from __future__ import annotations
@@ -126,7 +113,12 @@ class InventoryView(discord.ui.View):
         self.category = "bey"
         self.page     = 0
         self.rarity: str | None = None     # active rarity filter, None = all
-        self.detail: dict | None = None    # currently opened item
+        self.detail: dict | None = None    # currently opened physical item
+        self.copy_group: str | None = None
+        self.copy_page = 0
+        self._bey_groups: dict[str, dict] = {}
+        self._bey_copies: dict[str, dict] = {}
+        self._bey_part_records: dict[str, dict] = {}
         self.parts_mode = False            # "Change Parts" sub-view
         self.message: discord.Message | None = None
         self._cache: dict[str, list[dict]] = {}
@@ -156,46 +148,62 @@ class InventoryView(discord.ui.View):
                   else str(prof.get("active_beyblade") or "").lower())
         custom = prof.get("custom_bey") if isinstance(prof.get("custom_bey"), dict) else None
 
-        beys = []
-        # `beyblade_ref` hands back the SHARED cached record instead of a
-        # deepcopy. `get_beyblade` copies ~0.05 ms a record, which is nothing
-        # once and ~100 ms for a two-thousand-item inventory — synchronously,
-        # on the event loop, every time this panel opens. Nothing below writes
-        # to `blade`; it is read for display and handed to the info card,
-        # which also only reads.
-        from utils.bey_components import reconcile, assemble
-        from utils.bey_deck import is_equipped_in_deck
+        # Index ownership and deck membership once. Never assemble every
+        # physical duplicate just to display a counted inventory row.
+        from utils.bey_components import reconcile
+        from utils.bey_deck import get_deck_slots, is_equipped_in_deck
         reconcile(prof)
-        for slot, nm in enumerate(prof.get("inventory", [])):
-            name  = nm.get("name") if isinstance(nm, dict) else nm
-            is_custom = bool(custom and str(name).lower() == str(custom.get("name", "")).lower())
-            blade = (custom if is_custom else beyblade_ref(str(name))) or {}
-            instance = prof["bey_instances"][slot]
-            display_blade = blade
-            if "main_frame" in blade:
-                display_blade, _ = assemble(dict(prof, active_bey_instance=instance["instance_id"], active_beyblade=str(name)), blade)
-            dslot = is_equipped_in_deck(
-                prof,
-                instance_id=None if is_custom else instance["instance_id"],
-                name=str(name) if is_custom else None,
-            )
-            beys.append({
-                "kind": "bey", "name": str(name),
-                "instance_id": instance["instance_id"], "inventory_slot": slot + 1,
-                "custom": is_custom,
-                "deck_slot": dslot,
-                "rarity": blade.get("rarity", "?"),
-                "type": str(blade.get("type", "")).lower(),
-                "stats": display_blade.get("stats", {}),
-                "hp": blade_hp_stat(blade),
-                "max_hp": max_hp_for_blade(blade),
-                "blade": blade,                 # full doc — feeds the info card
-                "image": blade.get("image_url"),
-                "equipped": (
-                    bool(prof.get("active_custom_bey")) if is_custom
-                    else (str(name).lower() == active and instance["instance_id"] == prof.get("active_bey_instance"))
-                ),
-            })
+        deck = get_deck_slots(prof)
+        deck_ids = {entry["id"]: idx for idx, entry in enumerate(deck, 1)
+                    if entry and entry["kind"] == "instance"}
+        custom_slot = next((idx for idx, entry in enumerate(deck, 1)
+                            if entry and entry["kind"] == "custom"), None)
+        groups = {}
+        self._bey_copies = {}
+        self._bey_part_records = {part["instance_id"]: part for part in prof.get("part_instances", [])}
+        self._legacy_equipped_parts = prof.get("equipped_parts", [])
+        definitions = {}
+        for slot, instance in enumerate(prof["bey_instances"], 1):
+            name = instance["name"]
+            is_custom = bool(custom and str(name).casefold() == str(custom.get("name", "")).casefold())
+            lookup_key = (is_custom, str(name).casefold())
+            if lookup_key not in definitions:
+                definitions[lookup_key] = (custom if is_custom else beyblade_ref(str(name))) or {}
+            blade = definitions[lookup_key]
+            # Canonical species IDs merge aliases but not variants or boss copies.
+            key = ("custom:" if is_custom else "bey:") + str(blade.get("id") or name).casefold()
+            group = groups.get(key)
+            if group is None:
+                group = groups[key] = {
+                    "kind": "bey", "name": str(blade.get("name") or name),
+                    "group_key": key, "count": 0, "instances": [],
+                    "custom": is_custom, "rarity": blade.get("rarity", "?"),
+                    "type": str(blade.get("type", "")).lower(),
+                    "stats": blade.get("stats", {}), "hp": blade_hp_stat(blade),
+                    "max_hp": max_hp_for_blade(blade), "blade": blade,
+                    "image": blade.get("image_url"), "equipped": False,
+                    "deck_slot": None,
+                }
+            iid = instance["instance_id"]
+            dslot = custom_slot if is_custom else deck_ids.get(iid)
+            equipped = (bool(prof.get("active_custom_bey")) if is_custom else
+                        (str(name).lower() == active and iid == prof.get("active_bey_instance")))
+            group["count"] += 1
+            group["instances"].append(iid)
+            group["equipped"] = group["equipped"] or equipped
+            group["deck_slot"] = group["deck_slot"] or dslot
+            self._bey_copies[iid] = {
+                "instance": instance, "inventory_slot": slot,
+                "copy_number": group["count"], "group_key": key,
+                "equipped": equipped, "deck_slot": dslot,
+            }
+        self._bey_groups = groups
+        beys = list(groups.values())
+        # Singletons retain one-click detail access and exact physical identity.
+        for group in beys:
+            if group["count"] == 1:
+                group["instance_id"] = group["instances"][0]
+                group["inventory_slot"] = self._bey_copies[group["instance_id"]]["inventory_slot"]
 
         # Boss copies are rolled INSTANCES, not entries in beyblades.json, so
         # they can't ride along in prof["inventory"] without breaking equip,
@@ -316,6 +324,85 @@ class InventoryView(discord.ui.View):
         # The filtered view is derived from `_cache`, so it dies with it.
         self._view_cache = {}
 
+    def _copy_part_names(self, iid: str) -> dict:
+        from utils.character_registry import REGISTRY
+        rec = self._bey_copies.get(iid)
+        if not rec:
+            return {}
+        names = {}
+        for slot, part_id in rec["instance"].get("parts", {}).items():
+            record = self._bey_part_records.get(part_id)
+            part = REGISTRY.part(record["definition_id"]) if record else None
+            if part:
+                names[slot] = part["name"]
+        return names
+
+    def _physical_bey(self, iid: str) -> dict | None:
+        """Materialize only the selected copy's actual attached equipment."""
+        rec = self._bey_copies.get(iid)
+        if not rec:
+            return None
+        group = self._bey_groups[rec["group_key"]]
+        item = {k: v for k, v in group.items() if k not in ("count", "instances")}
+        item.update({k: v for k, v in rec.items() if k != "instance"})
+        item["instance_id"] = iid
+        item["group_count"] = group["count"]
+        item["part_names"] = self._copy_part_names(iid)
+        blade = item["blade"]
+        if "main_frame" in blade:
+            from utils.bey_components import assemble
+            # The component assembler only needs this one physical instance
+            # and its two part records, not the entire player's collection.
+            instance = rec["instance"]
+            build_profile = {
+                "component_equipment_version": 2,
+                "active_bey_instance": iid,
+                "bey_instances": [dict(instance, name=blade["name"])],
+                "part_instances": [self._bey_part_records[p] for p in instance["parts"].values()],
+                "equipped_parts": self._legacy_equipped_parts,
+            }
+            display, _ = assemble(build_profile, blade)
+            item["stats"] = display["stats"]
+            item["hp"] = blade_hp_stat(display)
+            item["max_hp"] = max_hp_for_blade(display)
+        return item
+
+    def _opened_group(self) -> dict | None:
+        return self._bey_groups.get(self.copy_group)
+
+    def _copy_pages(self) -> int:
+        group = self._opened_group()
+        return max(1, -(-(group["count"] if group else 0) // PAGE_SIZE["bey"]))
+
+    def _copy_page_ids(self) -> list[str]:
+        group = self._opened_group()
+        if not group:
+            return []
+        self.copy_page = max(0, min(self.copy_page, self._copy_pages() - 1))
+        per = PAGE_SIZE["bey"]
+        return group["instances"][self.copy_page * per:(self.copy_page + 1) * per]
+
+    @staticmethod
+    def _count_items(items: list[dict]) -> int:
+        return sum(it.get("count", 1) if it["kind"] == "bey" else 1 for it in items)
+
+    def _copy_group_embed(self) -> discord.Embed:
+        group = self._opened_group()
+        lines = []
+        for iid in self._copy_page_ids():
+            rec = self._bey_copies[iid]
+            parts = self._copy_part_names(iid)
+            slot = rec["deck_slot"]
+            badge = f" ✅ [S{slot}]" if slot else (" ✅" if rec["equipped"] else "")
+            lines.append(f"**Copy {rec['copy_number']}** · Inventory slot #{rec['inventory_slot']}{badge}\n"
+                         f"💿 {_trunc(parts.get('disk', '—'), 60)} · 🔩 {_trunc(parts.get('driver', '—'), 60)}")
+        embed = discord.Embed(
+            title=f"{_trunc(group['name'], 150)} · {group['count']:,}x (Page {self.copy_page + 1}/{self._copy_pages()})",
+            description="Choose an individual copy to view or equip its exact build.\n\n" + "\n".join(lines),
+            colour=rarity_colour(group["rarity"]),
+        )
+        return embed
+
     # ── Paging and filtering ─────────────────────────────────────────────────
 
     def _all_items(self) -> list[dict]:
@@ -359,7 +446,7 @@ class InventoryView(discord.ui.View):
         for it in self._all_items():
             r = it.get("rarity")
             if r and r != "?":
-                counts[r] = counts.get(r, 0) + 1
+                counts[r] = counts.get(r, 0) + self._count_items([it])
         order = list(RARITY_EMOJIS)
         return sorted(counts.items(),
                       key=lambda kv: (order.index(kv[0])
@@ -373,18 +460,21 @@ class InventoryView(discord.ui.View):
         are on are forced in, so the select can never fail to show where you
         already are or refuse to take you to the end.
         """
-        pages = self._pages()
+        return self._spread_pages(self._pages(), self.page)
+
+    @staticmethod
+    def _spread_pages(pages: int, current: int) -> list[int]:
         if pages <= MAX_SELECT_OPTIONS:
             return list(range(pages))
         last = pages - 1
         step = last / (MAX_SELECT_OPTIONS - 1)
         spread = {round(i * step) for i in range(MAX_SELECT_OPTIONS)}
-        spread |= {0, last, self.page}
+        spread |= {0, last, current}
         out = sorted(spread)
         # Forcing the current page in can push the count to 26 or 27; drop
         # from the middle, never the ends, and never the page you are on.
         while len(out) > MAX_SELECT_OPTIONS:
-            drop = next((p for p in out[1:-1] if p != self.page), None)
+            drop = next((p for p in out[1:-1] if p != current), None)
             if drop is None:
                 break
             out.remove(drop)
@@ -411,7 +501,7 @@ class InventoryView(discord.ui.View):
         head = f"**{idx}.** {self._icon(it)} **{it['name']}**{cnt_badge}{eq}"
         if it["kind"] == "bey":
             em  = RARITY_EMOJIS.get(it["rarity"], "")
-            sub = f"{em} {self._stat_sub(it)}"
+            sub = f"{em} Base {self._stat_sub(it)}"
         elif it["kind"] == "copy":
             lo, hi = it.get("band") or (0, 1)
             sub = (f"{it['grade']} · **{it['total']}** total "
@@ -434,11 +524,13 @@ class InventoryView(discord.ui.View):
     def build_embed(self) -> discord.Embed:
         if self.detail:
             return self._detail_embed()
+        if self._opened_group():
+            return self._copy_group_embed()
         self._clamp_page()
         items = self._page_items()
         per   = self._per_page()
         cat_label = dict(CATEGORIES).get(self.category, "👤 Bladers" if self.category == "avatar" else ("🎒 All" if self.category == "all" else self.category.title()))
-        shown, total = len(self._items()), len(self._all_items())
+        shown, total = self._count_items(self._items()), self._count_items(self._all_items())
 
         if not items and self.rarity:
             # Reachable only if the tab emptied under the view (an equip that
@@ -458,6 +550,8 @@ class InventoryView(discord.ui.View):
         # pushing the title past Discord's 256 characters on a long nickname.
         foot = (f"{shown:,} of {total:,} shown · {self.rarity}"
                 if self.rarity else f"{total:,} item(s)")
+        if self.category == "bey":
+            foot += f" · {len(self._items()):,} distinct Beys"
         if self.category in ("bey", "all") and self._slots:
             foot += f" · 🎒 {self._slots[0]:,}/{self._slots[1]:,} slots"
         e.set_footer(text=foot)
@@ -480,6 +574,11 @@ class InventoryView(discord.ui.View):
                 f"❤️ **{it.get('hp', '?')} HP** — `{it.get('max_hp', '?')}` battle pool"
                 + eq_line
             )
+            if it.get("copy_number"):
+                e.description += f"\n📦 Copy {it['copy_number']}/{it.get('group_count', 1)} · Inventory slot #{it['inventory_slot']}"
+                parts = it.get("part_names", {})
+                if parts:
+                    e.description += f"\n💿 {parts.get('disk', '—')} · 🔩 {parts.get('driver', '—')}"
             if it.get("image"):
                 e.set_thumbnail(url=it["image"])
         elif it["kind"] == "copy":
@@ -536,7 +635,10 @@ class InventoryView(discord.ui.View):
         self.clear_items()
         if self.detail:
             self._build_detail_components()
+        elif self._opened_group():
+            self._build_copy_group_components()
         else:
+            self.copy_group = None
             self._build_list_components()
 
     def _build_list_components(self) -> None:
@@ -561,8 +663,10 @@ class InventoryView(discord.ui.View):
                     # 400 as the empty value, one field over.
                     label=f"{self.page * per + i + 1}. "
                           + (f"[S{it['deck_slot']}] " if it.get("deck_slot") else "")
-                          + f"{_trunc(str(it['name']), 75) or '?'}",
-                    description=(f"Inventory slot #{it['inventory_slot']}" if it.get("inventory_slot") else None),
+                          + f"{_trunc(str(it['name']), 65) or '?'}"
+                          + (f" {it['count']}x" if it.get("count", 1) > 1 else ""),
+                    description=(f"{it['count']:,} copies — choose one" if it["kind"] == "bey" and it.get("count", 1) > 1
+                                 else (f"Inventory slot #{it['inventory_slot']}" if it.get("inventory_slot") else None)),
                     value=str(i),
                     emoji="✅" if (it.get("equipped") or it.get("deck_slot")) else None)
                 for i, it in enumerate(items[:MAX_SELECT_OPTIONS])
@@ -595,7 +699,7 @@ class InventoryView(discord.ui.View):
         # when there is more than one to choose between.
         rarities = self._rarities() if self.category in RARITY_TABS else []
         if len(rarities) > 1:
-            total = len(self._all_items())
+            total = self._count_items(self._all_items())
             opts = [discord.SelectOption(
                 label=f"All rarities ({total:,})", value=ALL_RARITIES,
                 emoji="🎒", default=self.rarity is None)]
@@ -626,6 +730,52 @@ class InventoryView(discord.ui.View):
                                     options=opts, row=4)
             sel.callback = self._jump_cb
             self.add_item(sel)
+
+    def _build_copy_group_components(self) -> None:
+        options = []
+        for iid in self._copy_page_ids():
+            rec = self._bey_copies[iid]
+            parts = self._copy_part_names(iid)
+            label = f"Copy {rec['copy_number']} · Slot #{rec['inventory_slot']}"
+            if rec["deck_slot"]:
+                label += f" [S{rec['deck_slot']}]"
+            options.append(discord.SelectOption(
+                label=label, value=iid,
+                description=_trunc(f"{parts.get('disk', '—')} / {parts.get('driver', '—')}", 100),
+                emoji="✅" if rec["equipped"] or rec["deck_slot"] else None))
+        if options:
+            select = discord.ui.Select(placeholder="Select an individual copy…", options=options, row=0)
+            select.callback = self._select_copy_cb
+            self.add_item(select)
+        pages = self._copy_pages()
+        for label, target, disabled in (
+            ("⏮", 0, self.copy_page == 0),
+            ("⬅️", self.copy_page - 1, self.copy_page == 0),
+            ("➡️", self.copy_page + 1, self.copy_page >= pages - 1),
+            ("⏭", pages - 1, self.copy_page >= pages - 1),
+        ):
+            button = discord.ui.Button(label=label, row=1, disabled=disabled)
+            async def turn(interaction, target=target):
+                self.copy_page = target
+                await self._refresh(interaction)
+            button.callback = turn
+            self.add_item(button)
+        back = discord.ui.Button(label="🔙 Back", row=1)
+        back.callback = self._back_cb
+        self.add_item(back)
+        if pages > 1:
+            jump = discord.ui.Select(placeholder="Jump to copy page…", row=2, options=[
+                discord.SelectOption(label=f"Page {page + 1}/{pages}", value=str(page),
+                                     default=page == self.copy_page)
+                for page in self._spread_pages(pages, self.copy_page)])
+            async def jump_to(interaction):
+                try:
+                    self.copy_page = int(interaction.data["values"][0])
+                except (KeyError, IndexError, TypeError, ValueError):
+                    pass
+                await self._refresh(interaction)
+            jump.callback = jump_to
+            self.add_item(jump)
 
     def _build_detail_components(self) -> None:
         it = self.detail
@@ -728,6 +878,7 @@ class InventoryView(discord.ui.View):
         async def cb(interaction: discord.Interaction):
             self.category = "blader" if key == "avatar" else key
             self.page, self.detail = 0, None
+            self.copy_group, self.copy_page = None, 0
             # The filter is per-tab by nature — "Ultimate" carried from beys
             # onto parts would show an empty list nobody asked for.
             self.rarity = None
@@ -774,22 +925,41 @@ class InventoryView(discord.ui.View):
         idx = int(interaction.data["values"][0])
         items = self._page_items()
         if 0 <= idx < len(items):
-            self.detail = items[idx]
+            item = items[idx]
+            if item["kind"] == "bey":
+                if item["count"] > 1:
+                    self.copy_group, self.copy_page = item["group_key"], 0
+                    self.detail = None
+                else:
+                    self.detail = self._physical_bey(item["instance_id"])
+            else:
+                self.detail = item
+        await self._refresh(interaction)
+
+    async def _select_copy_cb(self, interaction: discord.Interaction):
+        iid = (interaction.data.get("values") or [""])[0]
+        if iid not in self._copy_page_ids():
+            return await interaction.response.send_message("That copy is not on this page.", ephemeral=True)
+        self.detail = self._physical_bey(iid)
         await self._refresh(interaction)
 
     async def _back_cb(self, interaction: discord.Interaction):
+        if not self.detail:
+            self.copy_group, self.copy_page = None, 0
         self.detail, self.parts_mode = None, False
         await self._refresh(interaction)
 
     async def _parts_mode_cb(self, interaction: discord.Interaction):
-        if self.detail and self.detail.get("instance_id"):
+        selected = self.detail
+        if selected and selected.get("instance_id"):
             from utils.bey_components import select_instance, EquipmentError
+            iid = selected["instance_id"]
             try:
-                await mutate_user(self.owner.id, lambda p: select_instance(p, self.detail["instance_id"]))
+                await mutate_user(self.owner.id, lambda p: select_instance(p, iid))
             except EquipmentError as exc:
                 return await interaction.response.send_message(str(exc), ephemeral=True)
             await self._load_cache()
-            self.detail = self._find_refreshed(self.detail)
+            self.detail = self._find_refreshed(selected)
         self.parts_mode = True
         await self._refresh(interaction)
 
@@ -803,6 +973,8 @@ class InventoryView(discord.ui.View):
     def _find_refreshed(self, old: dict | None) -> dict | None:
         if not old:
             return None
+        if old["kind"] == "bey":
+            return self._physical_bey(old.get("instance_id"))
         for it in self._cache.get(old["kind"], []):
             if old.get("kind") == "part":
                 if str(it.get("name")).casefold() == str(old.get("name")).casefold():
@@ -945,17 +1117,22 @@ class InventoryView(discord.ui.View):
             f"🧬 Sold **{gone['name']}** ({gone['grade']} · `#{gone['id']}`) "
             f"for 🪙 **{value:,}**.", ephemeral=True)
 
-    async def _toggle_part(self, part_name: str) -> None:
+    async def _toggle_part(self, part_name: str, *, expected_instance: str | None = None) -> None:
         """Equip a part (replacing any same-type part) or unequip if already on."""
         prof     = await get_user(self.owner.id)
         from utils.character_registry import REGISTRY
-        from utils.bey_components import definition_for
+        from utils.bey_components import definition_for, EquipmentError
         if (definition_for(prof, part_name) or REGISTRY.part(part_name)) and REGISTRY.find_bey(prof.get("active_beyblade", "")):
             from utils.bey_components import equip
             def toggle(current):
+                if expected_instance and (current.get("active_bey_instance") != expected_instance
+                                          or current.get("active_copy") or current.get("active_custom_bey")):
+                    raise EquipmentError("The active Bey changed. Reopen the selected copy before changing parts.")
                 return equip(current, part_name)
             await mutate_user(self.owner.id, toggle)
             return
+        if expected_instance:
+            raise EquipmentError("The active Bey changed. Reopen the selected copy before changing parts.")
         equipped = prof.get("equipped_parts", [])
         cat      = _part_lookup(part_name) or {}
         ptype    = cat.get("type")
@@ -975,10 +1152,12 @@ class InventoryView(discord.ui.View):
         if 0 <= idx < len(owned):
             from utils.bey_components import EquipmentError
             try:
-                await self._toggle_part(owned[idx].get("instance_id") or owned[idx]["name"])
+                expected = self.detail.get("instance_id") if self.parts_mode and self.detail and not self.detail.get("custom") else None
+                await self._toggle_part(owned[idx].get("instance_id") or owned[idx]["name"], expected_instance=expected)
             except EquipmentError as exc:
                 return await interaction.response.send_message(str(exc), ephemeral=True)
             await self._load_cache()
+            self.detail = self._find_refreshed(self.detail)
         await self._refresh(interaction)
 
     async def on_timeout(self) -> None:
