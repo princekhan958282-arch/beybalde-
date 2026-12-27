@@ -294,7 +294,8 @@ def test_urgent_and_post_round10_fallen_knight(round_no, stamina, stability, ene
     mgr.begin_round([])
     expected_cost = 50 if expected else (25 if round_no > 10 and energy >= 25 else 0)
     assert st.bit_beast_energy == energy - expected_cost
-    assert s.ability.counters.get((B, azeroth.CONQUEST_COUNTER), 0) == before + (6 if expected else 0)
+    expected_stacks = (6 if expected else 0) + (10 if round_no > 10 else 0)
+    assert s.ability.counters.get((B, azeroth.CONQUEST_COUNTER), 0) == before + expected_stacks
     if expected:
         assert s.stamina_manager.stamina[B] == min(stamina + 10, s.stamina_manager.cap_for(B))
         assert s.stability_manager.stability[B] == min(stability + 60, s.stability_manager.max[B])
