@@ -168,12 +168,16 @@ async def test_boss_uses_exact_blader_schedule_and_holds_recovery_energy():
     assert mgr.effect(B, "veyrath_raven_omen")
     assert not mgr.effect(B, "veyrath_fallen_emperor")
     assert mgr.get_blader_energy(B) == 62
+    before = s.ability.counters[(B, azeroth.CONQUEST_COUNTER)]
+    assert mgr.states[B].cooldowns[2] == 5  # Ordinary round 1 cooldown.
     await play_round(s, "defense", "charge")
     assert not mgr.effect(B, "veyrath_fallen_emperor")
-    assert mgr.get_blader_energy(B) == 62
+    assert s.ability.counters[(B, azeroth.CONQUEST_COUNTER)] == min(30, before + 10)
+    assert mgr.states[B].cooldowns[2] == 7  # New cast really resolved on round 3.
+    assert mgr.get_blader_energy(B) == 50  # 62 + 13 reserve - 25 cost.
     await play_round(s, "defense", "charge")
     assert mgr.effect(B, "veyrath_fallen_emperor")
-    assert mgr.get_blader_energy(B) == 12
+    assert mgr.get_blader_energy(B) == 0
     assert azeroth.conquest_limit(s, B, azeroth.CONQUEST_COUNTER, 10) == 30
     # No emergency: do not spend a charged Fallen Knight before round 11.
     s.stamina_manager.stamina[B] = s.stamina_manager.cap_for(B)
@@ -181,7 +185,32 @@ async def test_boss_uses_exact_blader_schedule_and_holds_recovery_energy():
     before = s.ability.counters[(B, azeroth.CONQUEST_COUNTER)]
     await play_round(s, "defense", "charge")
     assert s.ability.counters[(B, azeroth.CONQUEST_COUNTER)] == before
-    assert mgr.get_blader_energy(B) == 12
+    assert mgr.get_blader_energy(B) == 0
+
+
+@pytest.mark.asyncio
+async def test_og5_second_dominion_reserve_does_not_bypass_seal_or_player_cooldown():
+    s = make_boss()
+    mgr = s.skills_manager
+    await play_round(s, "defense", "charge")
+    await play_round(s, "defense", "charge")
+    assert s.round == 3
+    s.avatar_cards[A] = copy.deepcopy(s.avatar_cards[B])
+    s.blades[A] = copy.deepcopy(get_beyblade("Azeroth Veyrath"))
+    mgr.states[A].cooldowns[2] = 5
+    mgr.states[B].sealed[2] = 3
+    before = s.ability.counters[(B, azeroth.CONQUEST_COUNTER)]
+    for _ in range(2):
+        s.npc_controller.select_signature_skills(mgr, B)
+        assert mgr.get_blader_energy(B) == 75  # One-time reserve only.
+        assert mgr.states[B].blader_pending is None
+    assert mgr.can_activate_blader_skill(A, 2) == (False, "Ready in round 5.")
+    await play_round(s, "defense", "charge")
+    assert s.ability.counters[(B, azeroth.CONQUEST_COUNTER)] == before
+    assert mgr.get_blader_energy(B) == 75
+    await play_round(s, "defense", "charge")
+    assert mgr.effect(B, "veyrath_fallen_emperor")
+    assert mgr.get_blader_energy(B) == 25
 
 
 @pytest.mark.asyncio

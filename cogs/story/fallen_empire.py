@@ -108,9 +108,18 @@ class AzerothOpponent(LeagueOpponent):
         return "stamina"
 
     def select_signature_skills(self, manager, key):
-        # Fixed one-use Blader schedule. A sealed or unaffordable skill is not
-        # forced through; ordinary players' cooldown and cost checks stay live.
-        slot = {1: 2, 2: 1, 4: 3}.get(manager.round)
+        # Round 3 is a boss-exclusive extra Knight Dominion cast. The normal
+        # four-round skill cooldown would prevent it, and the full scripted
+        # sequence costs 113 energy. Supply only the missing 13 energy once.
+        # Keep all other legality checks (including skill seals) intact.
+        if manager.round == 3 and not getattr(self, "_dominion_recharge_applied", False):
+            from cogs.battle.battle_skills import MAX_ENERGY
+            st = manager.states[key]
+            st.blader_energy = min(MAX_ENERGY, st.blader_energy + 13)
+            if st.cooldowns.get(2, 0) > manager.round:
+                st.cooldowns[2] = manager.round
+            self._dominion_recharge_applied = True
+        slot = {1: 2, 2: 1, 3: 2, 4: 3}.get(manager.round)
         if slot is not None and manager.can_activate_blader_skill(key, slot)[0]:
             manager.select_blader_skill(key, slot)
         # Recovery always wins priority, including every affordable cast from
