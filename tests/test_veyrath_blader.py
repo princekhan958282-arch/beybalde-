@@ -149,6 +149,81 @@ def test_dominion_and_bit_beast_use_same_permanent_counter_and_cap():
     assert new.ability.counters[(A, n)] == 10
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dominion,critical,expected_pierce", [
+    (False, "none", .50), (False, "hit", .60),
+    (True, "none", .95), (True, "strike", .95), (True, "hit", .95),
+])
+async def test_knight_dominion_actual_defense_penetration_in_battle(dominion, critical, expected_pierce):
+    from cogs.battle.purification import effective_stats
+    from cogs.battle.combat_rules import base_damage, hp_damage
+    from cogs.battle.button_profile import move_power
+
+    s, mgr = make()
+    s.blades[B] = {"name": "Neutral Armor Test", "type": "Unknown", "abilities": [],
+                   "stats": {"hp": 500, "attack": 10, "defense": 1000, "stamina": 100}}
+    s.type_gimmicks.types[B] = "unknown"
+    s.bey_levels[A] = 100
+    s.hp[B] = s.max_hp_per_player[B] = s.base_max_hp[B] = 100000
+    if dominion:
+        cast(s, mgr, 2)
+    if critical != "strike":
+        s.type_gimmicks.suppressed.add((A, "critical_strike"))
+    s.type_gimmicks.rng = lambda: .99 if critical == "none" else 0.0
+    before = s.hp[B]
+    attack = effective_stats(s, A)["attack"]
+    defense = effective_stats(s, B)["defense"]
+    power = move_power(s.blades[A], "attack")
+    multiplier = {"none": 1.0, "strike": 2.0, "hit": 1.5}[critical]
+    expected = hp_damage(base_damage(100, power, attack, defense * (1 - expected_pierce)) * multiplier)
+    with patch("random.random", return_value=.99):
+        await play_round(s, "attack", "attack")
+    assert before - s.hp[B] == expected
+    assert effective_stats(s, B)["defense"] == defense  # No permanent target debuff.
+    assert s.status.get_duration("ignore_defense_turns", A) == 0  # no legacy full bypass
+    assert azeroth.defense_pierce(s, A, B) == pytest.approx(.95 if dominion else .50)
+
+
+def test_dominion_pierce_is_battle_local_and_respects_encounter_resistance():
+    from cogs.story import unknown
+    s, mgr = make()
+    cast(s, mgr, 2)
+    assert azeroth.defense_pierce(s, A, B) == pytest.approx(.95)
+    # Refreshing the skill does not increase the fraction above 95%.
+    mgr.end_round([])
+    s.round = 10
+    cast(s, mgr, 2)
+    assert azeroth.defense_pierce(s, A, B) == pytest.approx(.95)
+    s.blades[B] = copy.deepcopy(unknown.BASE)
+    assert azeroth.defense_pierce(s, A, B) == pytest.approx(.725)
+    assert azeroth.defense_pierce(s, A, B, critical_hit=True) == pytest.approx(.95)
+    new, _ = make()
+    assert azeroth.defense_pierce(new, A, B) == .5
+    s.ability.ability_2_disabled[A] = True
+    assert azeroth.defense_pierce(s, A, B, critical_hit=True) == pytest.approx(.45)
+    s.blades[A]["custom"] = True
+    assert azeroth.defense_pierce(s, A, B) == 0
+
+
+@pytest.mark.asyncio
+async def test_dominion_special_pierces_defense_type_without_extra_crit_penetration():
+    from cogs.battle.type_gimmicks import defense_reduction
+    from cogs.battle.damage_rules import resolve_special_hits
+    s, mgr = make()
+    s.blades[B] = {"name": "Defense Armor Test", "type": "Defense", "abilities": [],
+                   "stats": {"hp": 500, "attack": 10, "defense": 1000, "stamina": 100}}
+    s.type_gimmicks.types[B] = "defense"
+    s.hp[B] = s.max_hp_per_player[B] = s.base_max_hp[B] = 100000
+    cast(s, mgr, 2)
+    s.type_gimmicks.rng = lambda: 0.0
+    s.stamina_manager.gauge[A] = 150
+    before = s.hp[B]
+    raw = sum(resolve_special_hits(s.blades[A], s.special_stats[A])) + s.status.get_buff_bonus(A, "attack")
+    with patch("random.random", return_value=.99):
+        await play_round(s, "special", "charge")
+    assert before - s.hp[B] == int(raw * 1.5 * (1 - defense_reduction("defense") * .05))
+
+
 def attack_project(s, value=200, move="attack"):
     return s.ability.apply(A, B, s.blades[A], s.blades[B], move, "win", value, 0)[0]
 

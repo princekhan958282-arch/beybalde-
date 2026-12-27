@@ -1771,6 +1771,11 @@ class AbilityEngine:
                     logs.append(f"🤐 **{ab_name}** — enemy silenced "
                                 f"{int(op.get('turns', val or 1))} turn(s)!")
             elif kind == "ignore_defense":
+                from cogs.battle import azeroth
+                if ab_name == azeroth.KNIGHT_AUTHORITY and azeroth.is_veyrath_bey(self.session, key):
+                    # Its source data says partial 50% pierce, not the legacy
+                    # full-pierce window. Resolve the real fraction per hit.
+                    continue
                 self.st.set_duration("ignore_defense_turns", key, int(op.get("turns", val or 1)))
                 # Re-arming pierce on the attack that already used it should
                 # not repeat AttackManager's applied-effect announcement.
@@ -2742,13 +2747,21 @@ class AbilityEngine:
                 pierce += crit_def_ignore * 100
             if move == MOVE_SPECIAL:
                 pierce += self.special_pierce_pct.pop(mover_key, 0) + self.tactical.special_defense_pierce(mover_key)
+            from cogs.battle import azeroth
+            if move in (MOVE_ATTACK, MOVE_SPECIAL) and azeroth.is_veyrath_bey(self.session, mover_key):
+                set_pierce = azeroth.defense_pierce(self.session, mover_key, other_key,
+                                                  critical_hit=exclusive_crit, special=move == MOVE_SPECIAL)
+                if move == MOVE_SPECIAL:
+                    set_pierce = max(set_pierce, float(special.get("ignore_def_pct", 0)))
+                pierce = min(azeroth.MAX_PIERCE * 100, max(pierce, set_pierce * 100))
             if not true and not bypass:
                 dmg_dealt, logs = self.session.attack_manager._apply_passive_reduction(
                     other_key, other_blade, dmg_dealt, logs)
             dmg_dealt = engine.mitigate(mover_key, other_key, hit_move, dmg_dealt,
                                        true_damage=true, bypass_reduction=bypass,
                                        pierce_pct=pierce)
-            if pierce > 0 and not true and not bypass and engine.types[other_key] == 'defense':
+            if (pierce > 0 and not true and not bypass and engine.types[other_key] == 'defense'
+                    and not azeroth.is_veyrath_bey(self.session, mover_key)):
                 logs.append(f"  🗡️ **{mover_blade['name']}** cuts through **{min(100, pierce):g}%** of {other_blade['name']}'s Defense mitigation!")
             if engine.states[other_key].kinetic_counter_active and move == MOVE_ATTACK:
                 # Do not add ordinary guard counter to the special exact-return.
