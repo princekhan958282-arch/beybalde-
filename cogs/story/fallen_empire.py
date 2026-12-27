@@ -117,7 +117,8 @@ class AzerothOpponent(LeagueOpponent):
         # round 11 onward. Earlier turns bank energy unless recovery is urgent.
         if self._fallen_knight_available(manager, key):
             manager.select_bit_beast_skill(key, 3)
-            return
+            if manager.round <= 10:
+                return
         if manager.round == 1:
             other = manager.enemy(key)
             player_move = (getattr(manager.s, "moves", {}) or {}).get(other)
