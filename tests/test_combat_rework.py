@@ -285,7 +285,7 @@ class RealRounds(unittest.IsolatedAsyncioTestCase):
             s_pierce.stamina_manager.gauge[P] = 150
             s_pierce.type_gimmicks.rng = lambda: 0.99
             before = s_pierce.hp[E]
-            s_pierce.moves = {P: "special", E: "charge"}
+            s_pierce.moves = {P: "special", E: "defense"}
             with patch("cogs.abilities.ability_engine.random.random", return_value=0.99):
                 await s_pierce._BattleSession__resolve_round_body()
             pierce_results.append(before - s_pierce.hp[E])
