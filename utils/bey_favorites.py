@@ -67,8 +67,8 @@ def duplicate_candidates(profile):
     return result
 
 
-def remove_auto_sale_ids(profile, requested_ids):
-    """Remove only confirmed, currently eligible copies; preserve one per species.
+def remove_auto_sale_ids(profile, requested_ids, *, keep_one=True):
+    """Remove only confirmed, currently eligible copies. Keep one by default.
 
     Return actual removed entries for settlement. Components remain in inventory,
     matching the existing duplicate-sale behavior. Reconciliation never has to
@@ -81,7 +81,7 @@ def remove_auto_sale_ids(profile, requested_ids):
     inventory, entries, removed = [], [], []
     for item, entry in zip(profile["inventory"], profile["bey_instances"]):
         key = _key(entry)
-        if entry["instance_id"] in eligible and counts[key] > 1:
+        if entry["instance_id"] in eligible and (not keep_one or counts[key] > 1):
             counts[key] -= 1
             removed.append(entry)
         else:
@@ -93,9 +93,9 @@ def remove_auto_sale_ids(profile, requested_ids):
     return removed
 
 
-def settle_auto_sale(profile, prices_by_id):
+def settle_auto_sale(profile, prices_by_id, *, keep_one=True):
     """Atomically pay only approved physical copies actually removed."""
-    removed = remove_auto_sale_ids(profile, prices_by_id)
+    removed = remove_auto_sale_ids(profile, prices_by_id, keep_one=keep_one)
     earned = sum(prices_by_id[e["instance_id"]] for e in removed)
     profile["coins"] = profile.get("coins", 0) + earned
     return removed, earned, profile["coins"]

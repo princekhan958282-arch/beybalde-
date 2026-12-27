@@ -193,17 +193,17 @@ check("category is one select in row 0",
 check("category options match all five categories",
       [o.value for o in r[0][0].options] == [k for k, _ in UI.CATEGORIES])
 check("Beys is selected by default", [o.value for o in r[0][0].options if o.default] == ["bey"])
-check("row 1 has Previous, Page, Next and Favorites buttons",
-      len(r[1]) == 4 and all(isinstance(c, discord.ui.Button) for c in r[1])
-      and [c.label for c in r[1]] == ["◀ Previous", f"Page 1/{v._pages()}", "Next ▶", "⭐ Favorites"])
+check("row 1 has Previous, Page, Next, Favorites and Bulk Sell buttons",
+      len(r[1]) == 5 and all(isinstance(c, discord.ui.Button) for c in r[1])
+      and [c.label for c in r[1]] == ["◀ Previous", f"Page 1/{v._pages()}", "Next ▶", "⭐ Favorites", "💰 Bulk Sell"])
 check("equipment select follows navigation", isinstance(r[2][0], discord.ui.Select))
 check("no extra page-jump select", 4 not in r)
 check("at first page only Previous is disabled",
-      [c.disabled for c in r[1]] == [True, False, False, False])
+      [c.disabled for c in r[1]] == [True, False, False, False, False])
 v.page = v._pages() - 1
 v._rebuild()
 check("at last page only Next is disabled",
-      [c.disabled for c in rows(v)[1]] == [False, False, True, False])
+      [c.disabled for c in rows(v)[1]] == [False, False, True, False, False])
 
 tiny = view(uid=9, n_beys=5)
 check("a single page has no extra jump dropdown", 4 not in rows(tiny))

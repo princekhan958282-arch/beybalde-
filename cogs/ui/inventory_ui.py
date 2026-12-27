@@ -8,7 +8,7 @@ Unified Inventory System — mobile-first UI.
 Design rules (phone-screen optimised):
   • 6 items per page, 2 short lines each — fits one screen, no scrolling
   • Row 0: category dropdown — Beys, Bladers, Bit Beasts, Parts, Copies
-  • Row 1: Previous | Page x/y (tap to jump) | Next | Favorites (on Bey tabs)
+  • Row 1: Previous | Page x/y (tap to jump) | Next | Favorites | Bulk Sell (on Bey tabs)
   • Row 2: equipment dropdown → exact copy or detail → action dropdown
   • Optional rarity filter below equipment; all navigation edits the SAME message
   • Inventory snapshot cached on the view; refreshed only after an equip action
@@ -122,6 +122,7 @@ class InventoryView(discord.ui.View):
         self._bey_copies: dict[str, dict] = {}
         self._bey_part_records: dict[str, dict] = {}
         self.parts_mode = False            # "Change Parts" sub-view
+        self.bulk_sale = None               # owner-only bulk sale chooser
         self.message: discord.Message | None = None
         self._cache: dict[str, list[dict]] = {}
         self._view_cache: dict[tuple, list[dict]] = {}
@@ -519,6 +520,8 @@ class InventoryView(discord.ui.View):
         return _stat_line(it.get("stats", {}), it.get("hp"))
 
     def build_embed(self) -> discord.Embed:
+        if self.bulk_sale is not None:
+            return self.bulk_sale.build_embed()
         if self.detail:
             return self._detail_embed()
         if self._opened_group():
@@ -632,7 +635,9 @@ class InventoryView(discord.ui.View):
 
     def _rebuild(self) -> None:
         self.clear_items()
-        if self.detail:
+        if self.bulk_sale is not None:
+            self.bulk_sale.build_components()
+        elif self.detail:
             self._build_detail_components()
         elif self._opened_group():
             self._build_copy_group_components()
@@ -686,6 +691,10 @@ class InventoryView(discord.ui.View):
                 await self._refresh(interaction)
             fav.callback = open_favorites
             self.add_item(fav)
+        if self.can_edit and self.category == "bey":
+            sell = discord.ui.Button(label="💰 Bulk Sell", row=1, style=discord.ButtonStyle.secondary)
+            sell.callback = self._bulk_sale_cb
+            self.add_item(sell)
 
     def _build_list_components(self) -> None:
         self._clamp_page()
@@ -718,7 +727,7 @@ class InventoryView(discord.ui.View):
                 "copy": "Select a Copy…", "favorite": "Select a favorite Bey…",
             }.get(self.category, "Select equipment…"), options=opts, row=2)
             async def select_item(interaction):
-                if self.detail or self._opened_group() or self._page_items() != items:
+                if self.bulk_sale is not None or self.detail or self._opened_group() or self._page_items() != items:
                     return await self._error(interaction, "The inventory page changed. Select the equipment again.")
                 await self._select_cb(interaction)
 
@@ -873,6 +882,8 @@ class InventoryView(discord.ui.View):
             await interaction.response.send_message(message, ephemeral=True)
 
     async def _category_cb(self, interaction: discord.Interaction):
+        if self.bulk_sale is not None:
+            return await self._error(interaction, "Return to inventory first.")
         key = (interaction.data.get("values") or [""])[0]
         if key not in dict(CATEGORIES) or (key == "favorite" and not self.can_edit):
             return await interaction.response.send_message("Choose a valid category.", ephemeral=True)
@@ -927,6 +938,18 @@ class InventoryView(discord.ui.View):
         if not self.detail:
             self.copy_group, self.copy_page = None, 0
         self.detail, self.parts_mode = None, False
+        await self._refresh(interaction)
+
+    async def _bulk_sale_cb(self, interaction: discord.Interaction):
+        if not self.can_edit or interaction.user.id != self.owner.id or self.bulk_sale is not None:
+            return await self._error(interaction, "Open your own inventory to bulk sell.")
+        from cogs.ui.inventory_bulk_sale import BulkSalePanel
+        from utils.bey_bulk_sale import build_quote
+        await self._defer_update(interaction)
+        groups = build_quote(await get_user(self.owner.id), self.owner.id)
+        if self.bulk_sale is not None:
+            return await self._error(interaction, "The bulk-sale panel is already open.")
+        self.bulk_sale = BulkSalePanel(self, groups)
         await self._refresh(interaction)
 
     async def _favorite_cb(self, interaction: discord.Interaction):
@@ -1188,7 +1211,7 @@ class InventoryPageModal(discord.ui.Modal):
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         view = self.view
-        if interaction.user.id != view.owner.id or view.is_finished() or view.detail or (
+        if interaction.user.id != view.owner.id or view.is_finished() or view.bulk_sale is not None or view.detail or (
                 view.category, view.rarity, view.copy_group) != self.context:
             return await interaction.response.send_message(
                 "This inventory page selector is no longer current.", ephemeral=True)

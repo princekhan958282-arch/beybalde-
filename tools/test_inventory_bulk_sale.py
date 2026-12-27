@@ -1,0 +1,183 @@
+"""Bulk sell from the real inventory panel, with SQLite profile settlement."""
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import discord
+from cogs.ui.inventory_ui import InventoryView
+from cogs.economy.shop import BEY_QUICKSELL_VALUE
+from utils import database as DB, bey_favorites as F
+from utils.bey_bulk_sale import build_quote, settle_bulk_sale
+from utils.bey_components import reconcile
+from utils.character_registry import REGISTRY
+from utils.userstore import UserStore
+
+
+class BulkSaleTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = UserStore(str(Path(self.temp.name) / "users.db"))
+        self.store.ensure_ready()
+        self.patch = patch.object(DB, "USER_STORE", self.store)
+        self.patch.start()
+        self.me = SimpleNamespace(id=810, display_name="Tester")
+        self.seed(["Dranzer"] + ["Victory Valkyrie"] * 57)
+
+    async def asyncTearDown(self):
+        self.patch.stop()
+        self.store.close()
+        self.temp.cleanup()
+
+    def seed(self, names):
+        p = DB._default_profile(str(self.me.id))
+        p.update(inventory=names, active_beyblade=names[0] if names else None, coins=100)
+        reconcile(p)
+        self.store.put_one(str(self.me.id), p)
+        self.ids = [e["instance_id"] for e in p["bey_instances"]]
+        return p
+
+    def interaction(self, values=None, user=None):
+        i = SimpleNamespace(user=user or self.me, data={"values": values or []},
+                            response=SimpleNamespace(edit_message=AsyncMock(), send_message=AsyncMock()),
+                            edit_original_response=AsyncMock(), followup=SimpleNamespace(send=AsyncMock()))
+        done = False
+        async def ack():
+            nonlocal done
+            done = True
+        i.response.defer = AsyncMock(side_effect=ack)
+        i.response.is_done = lambda: done
+        return i
+
+    @staticmethod
+    def button(view, label):
+        return next(c for c in view.children if isinstance(c, discord.ui.Button) and c.label.startswith(label))
+
+    @staticmethod
+    def selector(view):
+        return next(c for c in view.children if isinstance(c, discord.ui.Select))
+
+    async def open(self):
+        view = await InventoryView.create(self.me, self.me)
+        inter = self.interaction()
+        await self.button(view, "💰 Bulk Sell").callback(inter)
+        inter.response.defer.assert_awaited_once()
+        self.assertIsNotNone(view.bulk_sale)
+        return view
+
+    async def test_select_57_whole_stack_and_confirm_exact_value(self):
+        view = await self.open()
+        options = self.selector(view).options
+        group = next(o for o in options if "Victory Valkyrie" in o.label)
+        self.assertIn("×57", group.label)
+        await self.selector(view).callback(self.interaction([group.value]))
+        self.assertEqual(view.bulk_sale._totals()[0], 57)
+        self.assertEqual(len((await DB.get_user(self.me.id))["inventory"]), 58)
+        await self.button(view, "Preview Sale").callback(self.interaction())
+        self.assertIn("Victory Valkyrie ×57", view.build_embed().description)
+        confirm = self.button(view, "Confirm Sell 57")
+        await confirm.callback(self.interaction())
+        p = await DB.get_user(self.me.id)
+        self.assertEqual(p["inventory"], ["Dranzer"])
+        value = BEY_QUICKSELL_VALUE[DB.get_beyblade("Victory Valkyrie")["rarity"]]
+        self.assertEqual(p["coins"], 100 + 57 * value)
+        self.assertEqual(len(p["part_instances"]), 116)
+        self.assertIn("Sold **57 Beyblade(s)**", view.build_embed().description)
+        # A stale confirmation cannot charge or sell again.
+        await confirm.callback(self.interaction())
+        self.assertEqual((await DB.get_user(self.me.id))["coins"], p["coins"])
+        await self.button(view, "↩ Return").callback(self.interaction())
+        self.assertIsNone(view.bulk_sale)
+        self.assertEqual(view._count_items(view._all_items()), 1)
+
+    async def test_select_all_keeps_favorites_and_revalidates_new_stars(self):
+        await DB.mutate_user(self.me.id, lambda p: F.set_favorite(p, self.ids[1], True))
+        view = await self.open()
+        await self.button(view, "Select All").callback(self.interaction())
+        self.assertEqual(view.bulk_sale._totals()[0], 56)
+        await self.button(view, "Preview Sale").callback(self.interaction())
+        await DB.mutate_user(self.me.id, lambda p: F.set_favorite(p, self.ids[2], True))
+        newly_added = DB.add_beyblade_instance_to_inventory(self.me.id, "Victory Valkyrie")
+        await self.button(view, "Confirm Sell 56").callback(self.interaction())
+        p = await DB.get_user(self.me.id)
+        self.assertEqual({e["instance_id"] for e in p["bey_instances"]},
+                         {self.ids[0], self.ids[1], self.ids[2], newly_added})
+        self.assertEqual(F.favorite_ids(p), {self.ids[1], self.ids[2]})
+        self.assertIn("**1** protected", view.build_embed().description)
+
+    async def test_select_all_across_multiple_pages_and_cancel(self):
+        names = [b["name"] for b in REGISTRY.load("bey").values()
+                 if b.get("rarity") in BEY_QUICKSELL_VALUE and not b.get("owner_ids")][:40]
+        self.seed(names)
+        view = await self.open()
+        self.assertGreater(view.bulk_sale._pages(), 1)
+        first = self.selector(view).options[0]
+        await self.selector(view).callback(self.interaction([first.value]))
+        await self.button(view, "Next").callback(self.interaction())
+        another = self.selector(view).options[0]
+        await self.selector(view).callback(self.interaction([another.value]))
+        self.assertEqual(view.bulk_sale.selected, {first.value, another.value})
+        await self.button(view, "Select All").callback(self.interaction())
+        self.assertEqual(len(view.bulk_sale.selected), len(view.bulk_sale.groups))
+        await self.button(view, "Preview Sale").callback(self.interaction())
+        self.assertGreater(view.bulk_sale._pages(), 1)
+        await self.button(view, "Next").callback(self.interaction())
+        self.assertIn("Page 2/", view.build_embed().footer.text)
+        await self.button(view, "Cancel").callback(self.interaction())
+        self.assertIsNone(view.bulk_sale)
+        self.assertEqual((await DB.get_user(self.me.id))["inventory"], names)
+
+    async def test_two_thousand_copy_stack_and_component_limits(self):
+        self.seed(["Dranzer"] + ["Victory Valkyrie"] * 1999)
+        view = await self.open()
+        await self.button(view, "Select All").callback(self.interaction())
+        self.assertEqual(view.bulk_sale._totals()[0], 1999)
+        for components in view.to_components():
+            self.assertLessEqual(len(components["components"]), 5)
+            for component in components["components"]:
+                if "options" in component:
+                    self.assertLessEqual(len(component["options"]), 25)
+                    self.assertTrue(all(1 <= len(o["label"]) <= 100 for o in component["options"]))
+        self.assertLessEqual(len(view.build_embed().description), 4096)
+        await self.button(view, "Preview Sale").callback(self.interaction())
+        self.assertIn("×1,999", view.build_embed().description)
+        await self.button(view, "Confirm Sell 1,999").callback(self.interaction())
+        p = await DB.get_user(self.me.id)
+        self.assertEqual(p["inventory"], ["Dranzer"])
+        self.assertEqual(len(p["part_instances"]), 4000)
+
+    async def test_foreign_inventory_and_protected_rarities(self):
+        exclusive = next(b["name"] for b in REGISTRY.load("bey").values() if b["rarity"] == "Exclusive")
+        owner_bound = next(b["name"] for b in REGISTRY.load("bey").values() if b.get("owner_ids"))
+        p = self.seed(["Dranzer", exclusive, owner_bound, "Victory Valkyrie"])
+        view = await InventoryView.create(SimpleNamespace(id=811, display_name="Other"), self.me)
+        self.assertFalse(any(getattr(c,"label","") == "💰 Bulk Sell" for c in view.children))
+        quote = build_quote(p, self.me.id)
+        self.assertEqual([g.name for g in quote], ["Victory Valkyrie"])
+
+    async def test_preview_skips_missing_ids_not_newly_acquired_or_price_changed(self):
+        p = await DB.get_user(self.me.id)
+        quote = build_quote(p, self.me.id)
+        new_id = DB.add_beyblade_instance_to_inventory(self.me.id, "Victory Valkyrie")
+        with patch.dict(BEY_QUICKSELL_VALUE, {quote[0].rarity: quote[0].price + 1}):
+            sold, earned, _ = await DB.mutate_user(self.me.id, lambda p: settle_bulk_sale(p, self.me.id, quote))
+        self.assertEqual((sold, earned), ([],0))
+        self.assertIn(new_id, {e["instance_id"] for e in (await DB.get_user(self.me.id))["bey_instances"]})
+
+    async def test_corrupted_and_deck_copies_preserved(self):
+        from utils.corruption_progress import begin_fusion, bey_id
+        from utils.bey_deck import set_deck_slot
+        p = self.seed(["Dranzer", "Draciel F", "Draciel F", "Dranzer", "Dranzer"])
+        def protected(p):
+            set_deck_slot(p, 1, instance_id=self.ids[1])
+            begin_fusion(p, self.ids[3], bey_id(DB.get_beyblade("Dranzer")), now=0)
+        await DB.mutate_user(self.me.id, protected)
+        p = await DB.get_user(self.me.id)
+        quote = build_quote(p, self.me.id)
+        ids = {iid for g in quote for iid in g.ids}
+        self.assertEqual(ids, {self.ids[2], self.ids[4]})
+        sold, _, _ = await DB.mutate_user(self.me.id, lambda p: settle_bulk_sale(p,self.me.id,quote))
+        self.assertEqual({e["instance_id"] for e in sold}, ids)
+        self.assertEqual({e["instance_id"] for e in (await DB.get_user(self.me.id))["bey_instances"]},
+                         {self.ids[0],self.ids[1],self.ids[3]})
