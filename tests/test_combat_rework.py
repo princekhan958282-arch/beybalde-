@@ -295,7 +295,7 @@ class RealRounds(unittest.IsolatedAsyncioTestCase):
             pierce_results[0], pierce_results[1],
             f"pierce results={pierce_results}; logs={pierce_logs}; "
             f"type={s_pierced.type_gimmicks.types.get(E)}; "
-            f"special={s_pierced.blades[P].get(\"special_move\")}",
+            f"special={s_pierced.blades[P].get('special_move')}",
         )
         self.assertIn("40%", pierce_logs[0])
 
