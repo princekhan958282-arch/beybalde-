@@ -140,11 +140,12 @@ class TypeGimmickEngine:
             self.types[key] = new_type
             self.states[key] = GimmickState()
 
-    def begin_round(self, actions, *, started=False, crit_chance_reductions=None):
+    def begin_round(self, actions, *, started=False, crit_chance_reductions=None, crit_chance_bonuses=None):
         if not started:
             self.start_round()
         logs = []
         crit_reds = crit_chance_reductions or {}
+        crit_bonuses = crit_chance_bonuses or {}
         for key, action in actions.items():
             state = self.states[key]
             state.critical_strike_active = False
@@ -158,7 +159,7 @@ class TypeGimmickEngine:
                     if name == 'adaptive_morph':
                         state.adaptive_morph_rounds = 0
                     continue
-                granted = (self.critical_strike_grants.get(key, 0.0)
+                granted = (self.critical_strike_grants.get(key, 0.0) + crit_bonuses.get(key, 0.0)
                            if name == "critical_strike" and action == "attack" else 0.0)
                 if not (valid or forced or granted):
                     continue

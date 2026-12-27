@@ -120,8 +120,9 @@ class AttackManager:
         else:
             from cogs.abilities.genetic_engine import GeneticEngine
             specs = GeneticEngine.static_critical_hit_specs(mblade, move)
-        from . import veyrath
-        bonus = veyrath.crit_bonus(self.session, mkey) if move in (MOVE_ATTACK, MOVE_SPECIAL) else 0.0
+        from . import veyrath, azeroth
+        bonus = (veyrath.crit_bonus(self.session, mkey) + azeroth.conquest_crit_bonus(self.session, mkey)
+                 if move in (MOVE_ATTACK, MOVE_SPECIAL) else 0.0)
         if bonus:
             specs = [dict(spec) for spec in specs]
             if specs:
@@ -129,7 +130,7 @@ class AttackManager:
                 target = max(specs, key=lambda spec: float(spec.get("chance", CRITICAL_HIT_CHANCE)))
                 target["chance"] = min(1.0, float(target.get("chance", CRITICAL_HIT_CHANCE)) + bonus)
             else:
-                specs = [{"chance": bonus, "dmg_mult": CRITICAL_HIT_DAMAGE_MULT,
+                specs = [{"chance": min(1.0, bonus), "dmg_mult": CRITICAL_HIT_DAMAGE_MULT,
                           "def_ignore": CRITICAL_HIT_DEF_IGNORE, "per_hit": False}]
         return (
             [s for s in specs if not s.get("per_hit")],

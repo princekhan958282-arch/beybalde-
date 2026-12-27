@@ -3,6 +3,7 @@ BEAST_ID = "avatar_bb_azeroth"
 BEY_ID = "BB041"
 CONQUEST_NAME = "Imperial Conquest"
 CONQUEST_COUNTER = CONQUEST_NAME + "_stacks"
+CONQUEST_DUAL_CRIT_PER_STACK = .06
 
 
 def is_beast(card):
@@ -12,6 +13,18 @@ def is_beast(card):
 def is_veyrath_bey(session, key):
     blade = (getattr(session, "blades", None) or {}).get(key) or {}
     return blade.get("id") == BEY_ID and not blade.get("custom")
+
+
+def conquest_crit_bonus(session, key):
+    """Hidden dedicated crit chance from the live, shared Conquest counter."""
+    if not is_veyrath_bey(session, key):
+        return 0.0
+    status = getattr(session, "status", None)
+    if callable(getattr(status, "is_silenced", None)) and status.is_silenced(key):
+        return 0.0
+    counters = getattr(getattr(session, "ability", None), "counters", {})
+    count = max(0, int(counters.get((key, CONQUEST_COUNTER), 0)))
+    return min(1.0, count * CONQUEST_DUAL_CRIT_PER_STACK)
 
 
 def conquest_limit(session, key, counter, default):

@@ -135,7 +135,8 @@ def test_dominion_and_bit_beast_use_same_permanent_counter_and_cap():
     for _ in range(20):
         eng._fire("on_attack_win", A, B, s.blades[A], "attack", "win", 0, 0, [])
     assert eng.counters[(A, n)] == 30
-    assert eng.crit_chance_bonus[A] == pytest.approx(.60)
+    assert eng.crit_chance_bonus.get(A, 0) == 0
+    assert azeroth.conquest_crit_bonus(s, A) == 1.0
     buffs = [b for b in s.status.active_buffs[A] if b.get("source") == f"stack:{n}"]
     assert len(buffs) == 30
     assert sum(b["amount"] for b in buffs) == 30 * round(s.blades[A]["stats"]["attack"] * .04)
@@ -229,3 +230,54 @@ def test_legacy_boss_adapter_does_not_offer_unsupported_partial_skill_execution(
     from cogs.battle.boss.original_generation_adapter import project
     s, _ = make()
     assert project(None, SimpleNamespace(avatar_card=s.avatar_cards[A]), None, {}) is None
+
+
+@pytest.mark.asyncio
+async def test_azeroth_conquest_grants_both_dedicated_critical_rolls_only():
+    s, mgr = make(beast=True)
+    n = azeroth.CONQUEST_COUNTER
+    # Ten real Attack-win stacks: +60 percentage points to both dedicated rolls.
+    for _ in range(10):
+        s.ability._fire("on_attack_win", A, B, s.blades[A], "attack", "win", 0, 0, [])
+    assert s.ability.counters[(A, n)] == 10
+    assert s.ability.crit_chance_bonus.get(A, 0) == 0  # no third generic roll
+    specs, per_hit = s.attack_manager._crit_specs_for(A, s.blades[A], "attack")
+    assert max(x["chance"] for x in specs + per_hit) == pytest.approx(.65)
+    spec, per_hit = s.attack_manager._crit_specs_for(A, s.blades[A], "special")
+    assert max(x["chance"] for x in spec + per_hit) == pytest.approx(.65)
+    assert azeroth.conquest_crit_bonus(s, B) == 0
+    # Through the real round entry point, even before Veyrath uses Raven Omen.
+    s.type_gimmicks.rng = lambda: .64
+    await play_round(s, "attack", "charge")
+    assert s.type_gimmicks.critical_applies(A, "attack")
+    s.type_gimmicks.rng = lambda: .66
+    await play_round(s, "attack", "charge")
+    assert not s.type_gimmicks.critical_applies(A, "attack")
+    # Raven Omen adds to the same existing dedicated chances.
+    assert mgr.select_blader_skill(A, 1)[0]
+    mgr.begin_round([])
+    specs, _ = s.attack_manager._crit_specs_for(A, s.blades[A], "attack")
+    assert max(x["chance"] for x in specs) == pytest.approx(.95)
+    s.type_gimmicks.rng = lambda: .94
+    s.type_gimmicks.begin_round({A: "attack", B: "defense"},
+                                crit_chance_bonuses={A: azeroth.conquest_crit_bonus(s, A)})
+    assert s.type_gimmicks.critical_applies(A, "attack")
+    # No changes to other Beys, even counters with matching names.
+    other, _ = make("Victory Valkyrie")
+    other.ability.counters[(A, n)] = 10
+    assert azeroth.conquest_crit_bonus(other, A) == 0
+
+
+def test_dominion_high_stacks_clamp_both_chances_to_probability_cap():
+    s, mgr = make(beast=True)
+    cast(s, mgr, 2)
+    azeroth.grant_conquest(s, A, B, 30)
+    assert s.ability.counters[(A, azeroth.CONQUEST_COUNTER)] == 30
+    specs, per_hit = s.attack_manager._crit_specs_for(A, s.blades[A], "attack")
+    assert max(x["chance"] for x in specs + per_hit) == 1.0
+    s.type_gimmicks.rng = lambda: .9999
+    s.type_gimmicks.begin_round({A: "attack", B: "defense"},
+                                crit_chance_bonuses={A: azeroth.conquest_crit_bonus(s, A)})
+    assert s.type_gimmicks.critical_applies(A, "attack")
+    s.status.silence(A, 1)
+    assert azeroth.conquest_crit_bonus(s, A) == 0

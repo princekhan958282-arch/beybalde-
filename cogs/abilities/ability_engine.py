@@ -1112,6 +1112,11 @@ class AbilityEngine:
                     logs.append(f"📊 **{ab_name}** — +{add} damage "
                                 f"(scales with {based.replace('_',' ')})!")
             elif kind == "crit_chance":
+                from cogs.battle.azeroth import CONQUEST_NAME, is_veyrath_bey
+                if ab_name == CONQUEST_NAME and is_veyrath_bey(self.session, key):
+                    # Azeroth now uses dedicated Strike/Hit chances rather
+                    # than an additional generic ability critical roll.
+                    continue
                 p = float(val)
                 p = p if p <= 1 else p / 100
                 self.crit_chance_bonus[key] = max(self.crit_chance_bonus.get(key, 0.0), p)
@@ -1596,7 +1601,7 @@ class AbilityEngine:
                         pass
             elif kind == "stacking_buff":
                 cname = op.get("name", f"{ab_name}_stacks")
-                from cogs.battle.azeroth import conquest_limit
+                from cogs.battle.azeroth import conquest_limit, CONQUEST_COUNTER, is_veyrath_bey
                 mx    = conquest_limit(self.session, key, cname, int(op.get("max", 99)))
                 cur   = self.counters.get((key, cname), 0)
                 if cur < mx:
@@ -1605,7 +1610,8 @@ class AbilityEngine:
                     base = (self.session.blades.get(key) or {}).get("stats") or {}
                     self.counters[(key, cname)] = cur + 1
                     parts = []
-                    if op.get("crit_per_stack"):
+                    if op.get("crit_per_stack") and not (
+                            cname == CONQUEST_COUNTER and is_veyrath_bey(self.session, key)):
                         self.crit_chance_bonus[key] = max(self.crit_chance_bonus.get(key, 0.0),
                                                          (cur + 1) * float(op["crit_per_stack"]))
                     # One shared stack can grant several stats. All grants use

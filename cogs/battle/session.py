@@ -1633,8 +1633,11 @@ class BattleSession:
             k1: self.ability.incoming_crit_chance_reduction(k2),
             k2: self.ability.incoming_crit_chance_reduction(k1),
         }
+        from . import azeroth
+        crit_bonuses = {key: azeroth.conquest_crit_bonus(self, key) for key in (k1, k2)}
         gimmick_logs = self.type_gimmicks.begin_round(
-            {k1: m1, k2: m2}, started=True, crit_chance_reductions=crit_reds
+            {k1: m1, k2: m2}, started=True, crit_chance_reductions=crit_reds,
+            crit_chance_bonuses=crit_bonuses
         )
         for key in (k1, k2):
             gimmick_logs = [line.replace(f"— {key} activates", f"— {self.blades[key]['name']} activates") for line in gimmick_logs]

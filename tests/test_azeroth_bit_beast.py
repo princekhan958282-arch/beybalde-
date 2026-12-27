@@ -87,7 +87,8 @@ def test_ultimate_uses_native_counter_caps_and_does_not_damage_or_overfill():
     assert s.stability_manager.stability[A] == min(85, s.stability_manager.max[A])
     assert engine.counters[(A, azeroth.CONQUEST_COUNTER)] == 10
     assert s.status.get_buff_bonus(A, "attack") - base == 5 * round(s.blades[A]["stats"]["attack"] * .04)
-    assert engine.crit_chance_bonus[A] == pytest.approx(.20)
+    assert engine.crit_chance_bonus.get(A, 0) == 0
+    assert azeroth.conquest_crit_bonus(s, A) == pytest.approx(.60)
     assert "50⚡" not in " ".join(logs)
     s.round = 2
     mgr.end_round([])
