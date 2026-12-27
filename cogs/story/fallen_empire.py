@@ -1,4 +1,4 @@
-"""Pass-only first-time Fallen Empire story and normal BattleSession challenge."""
+"""Free-first Fallen Empire story and normal BattleSession challenge."""
 from __future__ import annotations
 
 import asyncio
@@ -203,12 +203,13 @@ async def run_encounter(cog, interaction):
     token = uuid4().hex
     session = None
     reserved = False
+    reservation = None
     lease = None
     try:
         await mutate_user(uid, E.recover_expired, touch=False)
         profile = await get_user(uid)
-        if E.passes(profile) < 1:
-            await interaction.followup.send("You need an Azeroth Boss Battle Pass. Vote to earn 2.", ephemeral=True)
+        if not E.free_available(profile) and E.passes(profile) < 1:
+            await interaction.followup.send("Your free challenge has been used. Use /vote to earn 2 Azeroth Boss Battle Passes.", ephemeral=True)
             return
         built = await player_blade(uid)
         if not built:
@@ -222,11 +223,14 @@ async def run_encounter(cog, interaction):
             payout=False, spend_energy=True, avatars_enabled=True,
             profiles={str(uid): profile})
         # Reserve exactly once, after all prerequisites and session creation.
-        await mutate_user(uid, lambda p: E.reserve(p, token), touch=False)
+        reservation = await mutate_user(uid, lambda p: E.reserve(p, token), touch=False)
         reserved = True
         lease = asyncio.create_task(_renew(uid, token))
         battle.active_battles[uid] = session
-        await interaction.followup.send("🎟️ One Azeroth Boss Battle Pass consumed. The challenge begins!", ephemeral=True)
+        entry_notice = ("🎟️ Your first Azeroth challenge is free! No Battle Pass consumed."
+                        if reservation == "free" else
+                        "🎟️ One Azeroth Boss Battle Pass consumed. The challenge begins!")
+        await interaction.followup.send(entry_notice, ephemeral=True)
         await session.run()
         await session.corruption_settled.wait()
     except E.EmpireError as exc:
@@ -234,7 +238,7 @@ async def run_encounter(cog, interaction):
     except Exception:
         log.exception("Fallen Empire encounter failed")
         if not reserved:
-            await interaction.followup.send("The challenge could not start. No pass was consumed.", ephemeral=True)
+            await interaction.followup.send("The challenge could not start. No attempt or pass was consumed.", ephemeral=True)
     finally:
         try:
             if reserved:
@@ -258,14 +262,18 @@ async def run_encounter(cog, interaction):
                 if saved:
                     text = {"win": "👑 **Veyrath defeated!** You obtained **1 Azeroth Clone**, worth one Azeroth sacrifice toward CS.",
                             "loss": "The guardian remains undefeated. No clone was awarded.",
-                            "abort": "The challenge ended unexpectedly. Your Azeroth Battle Pass was returned."}[outcome]
+                            "abort": ("The challenge ended unexpectedly. Your free challenge was restored."
+                                      if reservation == "free" else
+                                      "The challenge ended unexpectedly. Your Azeroth Battle Pass was returned.")}[outcome]
+                    if reservation == "free" and outcome != "abort":
+                        text += "\n🎟️ Your next challenge costs 1 Battle Pass. Use `/vote` to earn 2 Azeroth Boss Battle Passes."
                     try:
                         await interaction.channel.send(text)
                     except Exception:
                         log.exception("Fallen Empire result notice failed")
                 else:
                     try:
-                        await interaction.followup.send("The challenge could not be settled. Report this battle; do not retry until the reserved pass is recovered.", ephemeral=True)
+                        await interaction.followup.send("The challenge could not be settled. Report this battle; do not retry until your reserved entry is recovered.", ephemeral=True)
                     except Exception:
                         pass
         finally:
@@ -298,8 +306,9 @@ class FallenEmpireView(discord.ui.View):
         e.add_field(name="Battle Passes", value=str(E.passes(self.profile)), inline=True)
         e.add_field(name="Azeroth Clones", value=str(E.clones(self.profile)), inline=True)
         if self.stage >= 2:
-            e.add_field(name="Entry and reward", value="1 pass per attempt · Victory: 1 Azeroth Clone. The original Bey never drops.", inline=False)
-        e.set_footer(text="Vote to earn two Battle Passes. Clones are CS sacrifice material only.")
+            entry = "First challenge FREE · then 1 pass per attempt" if E.free_available(self.profile) else "1 pass per attempt"
+            e.add_field(name="Entry and reward", value=f"{entry} · Victory: 1 Azeroth Clone. The original Bey never drops.", inline=False)
+        e.set_footer(text="Use /vote to earn two Battle Passes. Clones are CS sacrifice material only.")
         return e
 
     async def advance(self, interaction):

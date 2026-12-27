@@ -1,4 +1,4 @@
-"""Pass-only story, reward ledger, boss full kit and defense immunity."""
+"""Free-first story, reward ledger, boss full kit and defense immunity."""
 import copy
 import time
 from types import SimpleNamespace
@@ -24,30 +24,60 @@ def test_ledger_passes_clone_rewards_abort_and_duplicate_settlement():
     p = {}
     E.grant_vote(p)
     assert E.passes(p) == 2 and not E.story_seen(p)
-    E.reserve(p, "first", now=100)
-    assert E.passes(p) == 1 and E.story_seen(p)
+    assert E.free_available(p)
+    assert E.reserve(p, "first", now=100) == "free"
+    assert E.passes(p) == 2 and E.story_seen(p) and not E.free_available(p)
     with pytest.raises(E.EmpireError):
         E.reserve(p, "second", now=101)
     assert E.renew(p, "first", now=102)
     assert E.settle(p, "first", "win")
     assert not E.settle(p, "first", "win")
     assert E.clones(p) == 1
-    E.reserve(p, "second", now=200)
+    assert E.reserve(p, "second", now=200) == "pass"
     assert E.settle(p, "second", "loss")
-    assert E.passes(p) == 0 and E.clones(p) == 1
-    with pytest.raises(E.EmpireError):
-        E.reserve(p, "third", now=201)
+    assert E.passes(p) == 1 and E.clones(p) == 1
+    assert E.reserve(p, "third", now=201) == "pass"
+    assert E.settle(p, "third", "loss")
+    assert E.passes(p) == 0
+    with pytest.raises(E.EmpireError, match="/vote"):
+        E.reserve(p, "fourth", now=202)
     E.grant_vote(p)
-    E.reserve(p, "third", now=300)
-    assert E.settle(p, "third", "abort")
+    E.reserve(p, "fourth", now=300)
+    assert E.settle(p, "fourth", "abort")
     assert E.passes(p) == 2
-    assert not E.settle(p, "third", "abort")
+    assert not E.settle(p, "fourth", "abort")
     E.reserve(p, "crash", now=400)
     assert not E.recover_expired(p, now=401)
     assert E.recover_expired(p, now=400 + E.LEASE_SECONDS)
     assert E.passes(p) == 2
     assert not E.recover_expired(p, now=10000)
     assert not E.settle(p, "crash", "win")
+
+
+def test_free_entry_abort_and_expired_lease_restore_only_free_attempt():
+    p = {}
+    assert E.reserve(p, "free", now=1) == "free"
+    assert E.passes(p) == 0 and not E.free_available(p)
+    assert E.settle(p, "free", "abort")
+    assert E.free_available(p) and E.story_seen(p) and E.passes(p) == 0
+    assert not E.settle(p, "free", "win")
+    assert E.reserve(p, "crash", now=2) == "free"
+    assert E.recover_expired(p, now=2+E.LEASE_SECONDS)
+    assert E.free_available(p) and E.passes(p) == 0
+    assert E.reserve(p, "retry", now=1000) == "free"
+    assert E.settle(p, "retry", "loss")
+    assert not E.free_available(p) and E.passes(p) == 0 and E.clones(p) == 0
+    with pytest.raises(E.EmpireError, match="/vote"):
+        E.reserve(p, "retry2", now=1001)
+
+
+def test_legacy_paid_profile_does_not_gain_second_free_attempt():
+    p = {E.KEY: {"passes": 1, "clones": 0, "story_seen": True}}
+    assert not E.free_available(p)
+    assert E.reserve(p, "paid", now=1) == "pass"
+    assert E.passes(p) == 0
+    assert E.settle(p, "paid", "abort")
+    assert E.passes(p) == 1 and not E.free_available(p)
 
 
 def test_clone_cs_ascension_materials_not_collectibles_and_atomic_sacrifice():
@@ -99,7 +129,12 @@ async def test_stale_profile_cannot_restore_spent_pass_or_clone(tmp_path, monkey
     try:
         await DB.mutate_user(123, E.grant_vote)
         stale = await DB.get_user(123)
-        await DB.mutate_user(123, lambda p: E.reserve(p, "battle"))
+        assert await DB.mutate_user(123, lambda p: E.reserve(p, "free")) == "free"
+        await DB.mutate_user(123, lambda p: E.settle(p, "free", "loss"))
+        await DB.update_user(123, stale)
+        assert not E.free_available(await DB.get_user(123))
+        stale = await DB.get_user(123)
+        assert await DB.mutate_user(123, lambda p: E.reserve(p, "battle")) == "pass"
         await DB.mutate_user(123, lambda p: E.settle(p, "battle", "win"))
         await DB.update_user(123, stale)
         current = await DB.get_user(123)
@@ -352,17 +387,20 @@ async def test_story_scene_transitions_owner_only_and_repeat_skip():
     await v2.advance(owner_interaction)
     v3 = owner_interaction.response.edit_message.call_args.kwargs["view"]
     assert v3.children[0].label == "Challenge Veyrath"
-    assert E.passes(p) == 2  # story navigation never spends
-    E.reserve(p, "battle")
+    assert E.passes(p) == 2 and E.free_available(p)  # story navigation never spends
+    assert "FREE" in next(f.value for f in v3.embed().fields if f.name == "Entry and reward")
+    assert E.reserve(p, "battle") == "free"
     E.settle(p, "battle", "win")
-    assert F.FallenEmpireView(cog, owner, p).stage == 3
+    repeat = F.FallenEmpireView(cog, owner, p)
+    assert repeat.stage == 3
+    assert "FREE" not in next(f.value for f in repeat.embed().fields if f.name == "Entry and reward")
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("outcome", ["win", "loss", "abort", "create_error"])
-async def test_encounter_entry_and_outcome_real_profile_ledger(monkeypatch, outcome):
-    p = {}
-    E.grant_vote(p)
+@pytest.mark.parametrize("free", [True, False])
+async def test_encounter_entry_and_outcome_real_profile_ledger(monkeypatch, outcome, free):
+    p = {} if free else {E.KEY: {"story_seen": True, "passes": 2, "clones": 0}}
     owner = SimpleNamespace(id=int(A))
     battle = SimpleNamespace(active_battles={}, pending_picks=set())
     cog = SimpleNamespace(bot=SimpleNamespace(get_cog=lambda _: battle), _active=set())
@@ -370,7 +408,8 @@ async def test_encounter_entry_and_outcome_real_profile_ledger(monkeypatch, outc
     session = SimpleNamespace(finished=False, winner_id=None, technical_abort=False, corruption_forfeit=False,
                               corruption_settled=SimpleNamespace(wait=AsyncMock()), panel_msg=None)
     async def run():
-        assert E.passes(p) == 1
+        assert E.passes(p) == (0 if free else 1)
+        assert not E.free_available(p)
         if outcome == "abort":
             session.technical_abort = True
             session.finished = True
@@ -396,8 +435,23 @@ async def test_encounter_entry_and_outcome_real_profile_ledger(monkeypatch, outc
     interaction = SimpleNamespace(user=owner, channel=SimpleNamespace(send=AsyncMock()),
                        response=SimpleNamespace(defer=AsyncMock()), followup=SimpleNamespace(send=AsyncMock()))
     await F.run_encounter(cog, interaction)
-    assert E.passes(p) == (2 if outcome in ("abort", "create_error") else 1)
+    assert E.passes(p) == (0 if free else (2 if outcome in ("abort", "create_error") else 1))
     assert E.clones(p) == (1 if outcome == "win" else 0)
+    assert E.free_available(p) == (free and outcome in ("abort", "create_error"))
+    if free and outcome != "create_error":
+        assert "first Azeroth challenge is free" in interaction.followup.send.await_args_list[0].args[0]
+        result = interaction.channel.send.await_args_list[0].args[0]
+        if outcome == "abort":
+            assert "free challenge was restored" in result
+        else:
+            assert "`/vote`" in result
+            # The next challenge is blocked before a session can be created.
+            interaction.followup.send.reset_mock()
+            BattleSession.create.reset_mock()
+            await F.run_encounter(cog, interaction)
+            BattleSession.create.assert_not_awaited()
+            assert "/vote" in interaction.followup.send.await_args.args[0]
+            assert E.clones(p) == (1 if outcome == "win" else 0)
     assert not battle.pending_picks and not battle.active_battles and not cog._active
 
 

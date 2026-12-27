@@ -34,6 +34,24 @@ def story_seen(profile):
     return bool((profile.get(KEY) or {}).get("story_seen"))
 
 
+def free_available(profile):
+    """One free completed attempt per player, independent of vote balances.
+
+    Legacy entries that have already started an encounter count as used.
+    An explicitly refunded free reservation may retry without replaying lore.
+    """
+    st = profile.get(KEY) or {}
+    return not bool(st.get("free_used", st.get("story_seen", False)))
+
+
+def _refund(profile, reservation):
+    st = _state(profile)
+    if reservation.get("free", False):
+        st["free_used"] = False
+    else:
+        st["passes"] = passes(profile) + 1
+
+
 def preserve(incoming, current):
     if current and KEY in current:
         incoming[KEY] = deepcopy(current[KEY])
@@ -52,7 +70,7 @@ def recover_expired(profile, now=None):
     active = st.get("active")
     if active and float(active.get("expires_at", 0)) <= now:
         st.pop("active", None)
-        st["passes"] = passes(profile) + 1
+        _refund(profile, active)
         return True
     return False
 
@@ -63,11 +81,16 @@ def reserve(profile, token, now=None):
     st = _state(profile)
     if st.get("active"):
         raise EmpireError("You already have a Fallen Empire challenge in progress.")
-    if passes(profile) < 1:
-        raise EmpireError("You need an Azeroth Boss Battle Pass. Vote to earn 2.")
-    st["passes"] = passes(profile) - 1
+    free = free_available(profile)
+    if free:
+        st["free_used"] = True
+    else:
+        if passes(profile) < 1:
+            raise EmpireError("You need an Azeroth Boss Battle Pass. Use /vote to earn 2.")
+        st["passes"] = passes(profile) - 1
     st["story_seen"] = True
-    st["active"] = {"token": token, "expires_at": now + LEASE_SECONDS}
+    st["active"] = {"token": token, "expires_at": now + LEASE_SECONDS, "free": free}
+    return "free" if free else "pass"
 
 
 def renew(profile, token, now=None):
@@ -89,7 +112,7 @@ def settle(profile, token, outcome):
     if outcome == "win":
         st["clones"] = clones(profile) + 1
     elif outcome == "abort":
-        st["passes"] = passes(profile) + 1
+        _refund(profile, active)
     return True
 
 
