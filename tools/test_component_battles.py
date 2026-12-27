@@ -100,9 +100,9 @@ class ComponentBattleTests(unittest.IsolatedAsyncioTestCase):
         for stat in ('attack','defense','stamina'):
             self.assertEqual(session.battle_stats['701'][stat],(expected[stat]+delta[stat])*passive_stat_multiplier(self.raw['type'],stat))
 
-    async def test_inventory_buttons_select_exact_copy_and_validate_parts(self):
+    async def test_inventory_dropdowns_select_exact_copy_and_validate_parts(self):
         view = InventoryView(self.p1, self.p1)
-        # The actual view caches/IDs drive the actual inventory button callbacks.
+        # The actual view caches/IDs drive the actual inventory dropdown callbacks.
         await view._load_cache()
         self.assertEqual(len(view._cache['bey']), 1)
         group = view._cache['bey'][0]
@@ -111,20 +111,35 @@ class ComponentBattleTests(unittest.IsolatedAsyncioTestCase):
         from utils import corruption_progress as P
         first_iid, second_iid = group['instances']
         await DB.mutate_user(701, lambda p: P.begin_fusion(p, first_iid, P.bey_id(self.raw), now=0))
-        interaction = SimpleNamespace(user=self.p1, data={'values': ['0']},
-                                      response=SimpleNamespace(edit_message=AsyncMock(), send_message=AsyncMock()))
-        await view._select_cb(interaction)
+        acknowledged = False
+
+        async def defer():
+            nonlocal acknowledged
+            acknowledged = True
+
+        interaction = SimpleNamespace(
+            user=self.p1, data={'values': ['0']},
+            response=SimpleNamespace(edit_message=AsyncMock(), send_message=AsyncMock(),
+                                     is_done=lambda: acknowledged, defer=AsyncMock(side_effect=defer)),
+            edit_original_response=AsyncMock())
+        view._rebuild()
+        select = next(c for c in view.children if c.row == 2 and isinstance(c, discord.ui.Select))
+        await select.callback(interaction)
         self.assertEqual(view.copy_group, group['group_key'])
         self.assertIsNone(view.detail)
-        select = next(c for c in view.children if isinstance(c, discord.ui.Select))
-        self.assertEqual([o.value for o in select.options], group['instances'])
+        select = next(c for c in view.children if c.row == 2 and isinstance(c, discord.ui.Select))
+        self.assertEqual([o.value for o in select.options], group['instances'] + ['__back__'])
         interaction.data = {'values': [group['instances'][1]]}
-        await view._select_copy_cb(interaction)
+        await select.callback(interaction)
         second = view.detail
         self.assertEqual(second['instance_id'], group['instances'][1])
         self.assertNotEqual(view._physical_bey(group['instances'][0])['part_names'], second['part_names'])
         self.assertEqual(view._card_parts(), second['part_names'])
-        await view._equip_cb(interaction)
+        interaction.data = {'values': ['equip']}
+        actions = next(c for c in view.children if isinstance(c, discord.ui.Select))
+        await actions.callback(interaction)
+        interaction.response.defer.assert_awaited_once()
+        interaction.edit_original_response.assert_awaited_once()
         self.assertEqual((await DB.get_user(701))['active_bey_instance'], second['instance_id'])
         before = await DB.get_user(701)
         self.assertEqual(view.detail['stats'], assemble(before, self.raw)[0]['stats'])
