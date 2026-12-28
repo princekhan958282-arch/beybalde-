@@ -188,12 +188,9 @@ def test_boss_identity_full_set_level_and_immunity():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("strike", [True, False])
-async def test_vessel_dominion_really_pierces_full_cs_plus_defense(strike):
+async def test_boss_balance_and_corruption_restrictions():
     from cogs.story.story_match import build_opponent_blade
     from cogs.battle import corruption as C
-    from cogs.battle.combat_rules import base_damage, hp_damage
-    from cogs.battle.button_profile import move_power
     from utils import bey_levels as L
 
     avatar_engine.load()
@@ -205,26 +202,35 @@ async def test_vessel_dominion_really_pierces_full_cs_plus_defense(strike):
                           npc_controller=controller, payout=False,
                           _prefetch={A: {"profile": profile, "stat_mult": 1,
                                         "effective_special": spriggan["stats"]["special"]}})
+        assert C.state_for(s, A) is None
+        assert not C.can_activate_stage1(s, A)
+        assert C.active_button_for(s) is None
         s.type_gimmicks.rng = lambda: .99
         await play_round(s, "defense", "stamina")
-        assert azeroth.defense_pierce(s, B, A) == pytest.approx(.95)
-        C.state_for(s, A)["unlocked"] = True
-        assert C.activate_stage1(s, A)[0]
-        assert C.activate_stage2(s, A)[0] and C.activate_stage2(s, A)[0]
-        if not strike:
-            s.type_gimmicks.suppressed.add((B, "critical_strike"))
-        # No Balance morph, then force the requested boss crit.
-        rolls = iter([.99] + [0.0] * 30)
-        s.type_gimmicks.rng = lambda: next(rolls, .99)
-        # Give the challenger full HP to isolate raw incoming damage.
-        s.hp[A] = s.max_hp_per_player[A]
-        before = s.hp[A]
-        stats, target = effective_stats(s, B), effective_stats(s, A)
-        amount = hp_damage(base_damage(100, move_power(s.blades[B], "attack"), stats["attack"],
-                                       target["defense"] * .05) * (2.0 if strike else 1.5))
-        await play_round(s, "attack", "attack")
-        assert before - s.hp[A] == min(before, amount)
-        assert amount > 1800
+        assert s.skills_manager.effect(B, "veyrath_knight_dominion")
+        assert azeroth.defense_pierce(s, B, A) == pytest.approx(.5)
+        assert azeroth.conquest_limit(s, B, azeroth.CONQUEST_COUNTER, 10) == 10
+        assert s.ability.counters[(B, azeroth.CONQUEST_COUNTER)] == 10
+        assert s.attack_manager._crit_specs_for(B, s.blades[B], "attack") == ([], [])
+        assert s.attack_manager._crit_specs_for(B, s.blades[B], "special") == ([], [])
+        # The same collectible on the player's side retains its normal critical hits.
+        s.blades[A] = copy.deepcopy(get_beyblade("Azeroth Veyrath"))
+        assert any(s.attack_manager._crit_specs_for(A, s.blades[A], "attack"))
+
+
+@pytest.mark.asyncio
+async def test_prime_whisper_corruption_cannot_awaken_against_boss():
+    avatar_engine.load()
+    npc, vessel, controller = F.build_vessel()
+    whisper = copy.deepcopy(get_beyblade("Prime Whisper"))
+    s = BattleSession(None, FakeChannel(), FakePlayer(int(A), "Challenger"), npc,
+                      whisper, vessel, npc_controller=controller, payout=False)
+    s.hp[A] = int(s.max_hp_per_player[A] * .3)
+    await s._check_corruption_intercept([])
+    s.ability.check_awakening_thresholds([])
+    assert not s.blades[A].get("has_awakened")
+    assert not s.blades[A].get("is_awakened")
+    assert s.status.get_buff_bonus(A, "attack") == 0
 
 
 @pytest.mark.asyncio
@@ -249,7 +255,7 @@ async def test_boss_uses_exact_blader_schedule_and_holds_recovery_energy():
     await play_round(s, "defense", "charge")
     assert mgr.effect(B, "veyrath_fallen_emperor")
     assert mgr.get_blader_energy(B) == 12
-    assert azeroth.conquest_limit(s, B, azeroth.CONQUEST_COUNTER, 10) == 30
+    assert azeroth.conquest_limit(s, B, azeroth.CONQUEST_COUNTER, 10) == 10
     # No emergency: do not spend a charged Fallen Knight before round 11.
     s.stamina_manager.stamina[B] = s.stamina_manager.cap_for(B)
     s.stability_manager.stability[B] = s.stability_manager.max[B]
@@ -280,7 +286,7 @@ def test_og5_uses_charged_skills_after_round_10():
     st.bit_beast_used_round = 11
     st.blader_energy = 100
     st.bit_beast_energy = 100
-    s.ability.counters[(B, azeroth.CONQUEST_COUNTER)] = 30
+    s.ability.counters[(B, azeroth.CONQUEST_COUNTER)] = 10
     s.npc_controller.select_signature_skills(mgr, B)
     assert st.blader_pending == 1
     assert st.bit_beast_pending == 3
@@ -370,7 +376,7 @@ def test_urgent_and_post_round10_fallen_knight(round_no, stamina, stability, ene
     expected_cost = 50 if expected else (25 if round_no > 10 and energy >= 25 else 0)
     assert st.bit_beast_energy == energy - expected_cost
     expected_stacks = (6 if expected else 0) + (10 if round_no > 10 else 0)
-    assert s.ability.counters.get((B, azeroth.CONQUEST_COUNTER), 0) == before + expected_stacks
+    assert s.ability.counters.get((B, azeroth.CONQUEST_COUNTER), 0) == min(10, before + expected_stacks)
     if expected:
         assert s.stamina_manager.stamina[B] == min(stamina + 10, s.stamina_manager.cap_for(B))
         assert s.stability_manager.stability[B] == min(stability + 60, s.stability_manager.max[B])
@@ -401,7 +407,7 @@ async def test_opening_bit_beast_skill_uses_actual_player_move():
     s.moves = {A: "attack", B: "attack"}
     mgr.begin_round([])
     assert mgr.effect(B, "azeroth_authority")
-    assert s.ability.counters[(B, azeroth.CONQUEST_COUNTER)] == 11
+    assert s.ability.counters[(B, azeroth.CONQUEST_COUNTER)] == 10
     assert mgr.get_bit_beast_energy(B) == 12
 
 

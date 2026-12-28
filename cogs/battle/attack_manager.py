@@ -114,6 +114,9 @@ class AttackManager:
         return getattr(ab, "genetic", None)
 
     def _crit_specs_for(self, mkey: str, mblade: dict, move: str) -> tuple[list[dict], list[dict]]:
+        from .fallen_empire_rules import imperial_armor
+        if imperial_armor(self.session, mkey):
+            return [], []
         gen = self._genetic_engine()
         if gen is not None:
             specs = gen.critical_hit_specs(mkey, mblade, move)

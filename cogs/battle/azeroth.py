@@ -43,7 +43,7 @@ def defense_pierce(session, key, target, *, critical_hit=False, special=False):
         base = next((float(ab.get("ignore_def_pct", 0)) for ab in blade.get("abilities", [])
                      if ab.get("name") == KNIGHT_AUTHORITY), 0.0)
     dominion = veyrath.effect(session, key, "veyrath_knight_dominion") or {}
-    extra = float(dominion.get("defense_pierce_pct", 0))
+    extra = 0.0 if imperial_armor(session, key) else float(dominion.get("defense_pierce_pct", 0))
     if not critical_hit:
         extra = unknown_rules.resist_fraction(session, target, extra)
     return max(0.0, min(MAX_PIERCE, base + extra))
@@ -75,6 +75,9 @@ def conquest_crit_bonus(session, key):
 def conquest_limit(session, key, counter, default):
     if counter != CONQUEST_COUNTER or not is_veyrath_bey(session, key):
         return default
+    from .fallen_empire_rules import imperial_armor
+    if imperial_armor(session, key):
+        return min(default, 10)
     from . import veyrath
     dominion = veyrath.effect(session, key, "veyrath_knight_dominion")
     return max(default, int(dominion["cap"])) if dominion else default
