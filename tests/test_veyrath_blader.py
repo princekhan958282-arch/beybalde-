@@ -1,5 +1,6 @@
 """Permanent Veyrath gameplay and hidden paired costs through real battle paths."""
 import copy
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -153,6 +154,7 @@ def test_dominion_and_bit_beast_use_same_permanent_counter_and_cap():
 @pytest.mark.parametrize("dominion,critical,expected_pierce", [
     (False, "none", .50), (False, "hit", .60),
     (True, "none", .95), (True, "strike", .95), (True, "hit", .95),
+    (True, "both", .95),
 ])
 async def test_knight_dominion_actual_defense_penetration_in_battle(dominion, critical, expected_pierce):
     from cogs.battle.purification import effective_stats
@@ -167,16 +169,20 @@ async def test_knight_dominion_actual_defense_penetration_in_battle(dominion, cr
     s.hp[B] = s.max_hp_per_player[B] = s.base_max_hp[B] = 100000
     if dominion:
         cast(s, mgr, 2)
-    if critical != "strike":
+    if critical not in ("strike", "both"):
         s.type_gimmicks.suppressed.add((A, "critical_strike"))
     s.type_gimmicks.rng = lambda: .99 if critical == "none" else 0.0
     before = s.hp[B]
     attack = effective_stats(s, A)["attack"]
     defense = effective_stats(s, B)["defense"]
     power = move_power(s.blades[A], "attack")
-    multiplier = {"none": 1.0, "strike": 2.0, "hit": 1.5}[critical]
+    multiplier = {"none": 1.0, "strike": 2.0, "hit": 1.5, "both": 3.0}[critical]
     expected = hp_damage(base_damage(100, power, attack, defense * (1 - expected_pierce)) * multiplier)
-    with patch("random.random", return_value=.99):
+    # A zero RNG roll triggers both dedicated criticals. Suppress only the
+    # Critical Hit roll when testing the isolated Critical Strike case.
+    hit_roll = (patch.object(s.attack_manager, "_roll_critical_hit", return_value=False)
+                if critical == "strike" else nullcontext())
+    with patch("random.random", return_value=.99), hit_roll:
         await play_round(s, "attack", "attack")
     assert before - s.hp[B] == expected
     assert effective_stats(s, B)["defense"] == defense  # No permanent target debuff.

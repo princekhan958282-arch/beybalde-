@@ -1428,6 +1428,9 @@ class BattleSession:
 
     async def _check_corruption_intercept(self, round_log: list[str]) -> None:
         """Health threshold intercept for Prime Whisper's Corruption awakening."""
+        from .fallen_empire_rules import corruption_blocked
+        if corruption_blocked(self):
+            return
         AWAKENED_URL = "https://cdn.discordapp.com/attachments/1510856884943454208/1573560966925520957/40999_transparent.png?ex=6b027459&is=6b0122d9&hm=b8202b8c7232222d71b252303fd9b8d331d760fc92453f862bcf3db039a902bb&"
         p1, p2 = self.players
         keys = (str(p1.id), str(p2.id))

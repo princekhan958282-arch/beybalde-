@@ -180,6 +180,19 @@ def state_for(session: Any, key: str) -> Optional[dict]:
 def init_session(session: Any) -> None:
     """Initialize corruption tracking for eligible granted Storm Spriggan players."""
     session.corruption_states = {}
+    from .fallen_empire_rules import corruption_blocked
+    if corruption_blocked(session):
+        # Prime Whisper also has a separate once-per-battle Corruption rule
+        # that the generic ability engine can fire without the button.
+        engine = getattr(session, "ability", None)
+        if engine is not None:
+            for key, blade in (getattr(session, "blades", None) or {}).items():
+                if blade.get("id") != "BB170":
+                    continue
+                for rid, rule in engine._rules_for(blade, key):
+                    if str(rule.get("_name", "")).startswith("Corruption") and rule.get("once") == "battle":
+                        engine.once_fired.add((key, rid))
+        return
     blades = getattr(session, "blades", {}) or {}
     is_npc = getattr(session, "_is_npc", lambda _k: False)
     for key, blade in blades.items():

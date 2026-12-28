@@ -11,3 +11,8 @@ def imperial_armor(session, key):
 
 def blocks_defense_debuff(session, key, stat):
     return stat in ("defense", "defence") and imperial_armor(session, key)
+
+
+def corruption_blocked(session):
+    """The Fallen Empire vessel encounter prohibits Corruption for both sides."""
+    return any(imperial_armor(session, key) for key in (getattr(session, "blades", None) or {}))
