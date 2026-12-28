@@ -460,6 +460,21 @@ async def test_opening_bit_beast_skill_uses_actual_player_move():
 
 
 @pytest.mark.asyncio
+async def test_fallen_empire_scene_art_uses_refreshable_attachment_urls():
+    # Each approved original attachment is reused without an expiring signature.
+    approved = (
+        "https://cdn.discordapp.com/attachments/1520321120123748432/1586794083060293683/15a53a2abd084ae5b8b1751a86e1846b.jpg",
+        "https://cdn.discordapp.com/attachments/1520321120123748432/1586794091302359200/3806b2512197244d61631641f2acfee8.jpg",
+        "https://cdn.discordapp.com/attachments/1520321120123748432/1586794097111474307/44680ba32734b9e59ecd0d980d3b15b3.jpg",
+    )
+    owner = SimpleNamespace(id=1001)
+    for stage in range(4):
+        view = F.FallenEmpireView(SimpleNamespace(), owner, {}, stage=stage)
+        assert view.embed().image.url == approved[min(stage, 2)]
+        assert "?" not in view.embed().image.url
+
+
+@pytest.mark.asyncio
 async def test_story_scene_transitions_owner_only_and_repeat_skip():
     p = {}
     E.grant_vote(p)

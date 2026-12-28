@@ -19,23 +19,25 @@ BOSS_ID = 9021
 BEY_NAME = "Azeroth Veyrath"
 BLADER_ID = "avatar_veyrath"
 BIT_BEAST_ID = "avatar_bb_azeroth"
+# Discord refreshes attachment URLs passed to embed images without signatures.
+# These paths are used only in Discord embeds, not downloaded by our renderers.
 SCENES = (
     ("The Forgotten Empire",
      "After a long journey, you discover an empire abandoned by time. Its towering castle still stands, yet not a single soul remains within its walls.\n\n"
      "Once the mightiest kingdom of all, it now lies in eternal silence.\n\n*Something inside is waiting for you.*",
-     "https://cdn.discordapp.com/attachments/1520321120123748432/1586794083060293683/15a53a2abd084ae5b8b1751a86e1846b.jpg?ex=6b3298a6&is=6b314726&hm=d44554c99acebfdacc2f2b14356fdd8d399c2c6c92fd0729128281bab9b0cae8&",
+     "https://cdn.discordapp.com/attachments/1520321120123748432/1586794083060293683/15a53a2abd084ae5b8b1751a86e1846b.jpg",
      "Enter the Empire"),
     ("The Legend of the Ancient Knight",
      "Deep within the abandoned empire, you discover a towering statue of an ancient knight holding a crown above his head.\n\n"
      "His name was Azeroth. A hero of the world, a mortal powerful enough to stand toe to toe with **NEMESIS ÆTHERION org**, Unknown, and Excalibur Ascendant.\n\n"
      "But mortals do not possess eternal life. Even the greatest legends must face their downfall.\n\nAnd so, the age of Azeroth came to an end.",
-     "https://cdn.discordapp.com/attachments/1520321120123748432/1586794091302359200/3806b2512197244d61631641f2acfee8.jpg?ex=6b3298a8&is=6b314728&hm=f8cefd7dee05459f2cdf542f2e9ef8901e1424fd8a6f7e4604e3709913160c2f&",
+     "https://cdn.discordapp.com/attachments/1520321120123748432/1586794091302359200/3806b2512197244d61631641f2acfee8.jpg",
      "Explore Further"),
     ("Guardian of the Fallen Empire",
      "As you approach the throne, thousands of ravens descend upon the ruins. A knight clad in black armor stands before you.\n\n"
      "**Veyrath:** “The Emperor may be gone, but his will lives on through me. I am his vessel, the eternal guardian of this fallen empire.”\n\n"
      "“If you seek even a fragment of his power, prove yourself worthy.”",
-     "https://cdn.discordapp.com/attachments/1520321120123748432/1586794097111474307/44680ba32734b9e59ecd0d980d3b15b3.jpg?ex=6b3298a9&is=6b314729&hm=8a1bf399678de34646ba18ae208a8bb90bbded572fdffed100064ec975a128ff&",
+     "https://cdn.discordapp.com/attachments/1520321120123748432/1586794097111474307/44680ba32734b9e59ecd0d980d3b15b3.jpg",
      "Challenge Veyrath"),
 )
 
