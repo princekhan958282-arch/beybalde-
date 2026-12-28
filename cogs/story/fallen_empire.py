@@ -96,13 +96,22 @@ class AzerothOpponent(LeagueOpponent):
             return None
         # The turn is already charged in a live session; the call is idempotent.
         session.skills_manager.on_turn_start(session.round)
-        if player_move == "special":
+        opponent_card = (getattr(session, "avatar_cards", {}) or {}).get(other) or {}
+        opponent_skills = session.skills_manager.states.get(other)
+        deathless_selected = (opponent_card.get("id") == "avatar_x002"
+                              and opponent_skills is not None
+                              and opponent_skills.blader_pending == 3)
+        if deathless_selected:
+            preferred = "defense"
+        elif session.round > 4:
+            preferred = "attack"
+        elif player_move == "special":
             preferred = "special" if self._legal_after_recovery(session, "special") else "defense"
         else:
             preferred = {"attack": "attack", "defense": "stamina",
                          "stamina": "attack", "charge": "attack"}[player_move]
-        # No predictive substitutions. Fall back only if the scripted action
-        # is illegal/unaffordable under the live BattleSession costs.
+        # Deathless takes priority; otherwise Attack is preferred from
+        # round 5. Fall back when the chosen move cannot legally be paid for.
         if self._legal_after_recovery(session, preferred):
             return preferred
         return "stamina"
