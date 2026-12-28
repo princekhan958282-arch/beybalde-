@@ -15,6 +15,51 @@ def is_veyrath_bey(session, key):
     return blade.get("id") == BEY_ID and not blade.get("custom")
 
 
+KNIGHT_AUTHORITY = "Knight Authority"
+MAX_PIERCE = .95
+
+
+def defense_pierce(session, key, target, *, critical_hit=False, special=False):
+    """Actual DEF penetration for the genuine set, additive and capped.
+
+    Knight Authority's authored 50% owns the first part; Knight Dominion's
+    permanent skill adds 45 points. This is not a persistent enemy stat debuff.
+    Imperial Armor retains its ordinary-Attack reduction immunity, and
+    Unknown still resists the Blader portion except on exclusive crits.
+    """
+    if not is_veyrath_bey(session, key):
+        return 0.0
+    from . import veyrath, unknown_rules
+    from .fallen_empire_rules import imperial_armor
+    if imperial_armor(session, target) and not special:
+        return 0.0
+    blade = session.blades[key]
+    engine = getattr(session, "ability", None)
+    status = getattr(session, "status", None)
+    silenced = callable(getattr(status, "is_silenced", None)) and status.is_silenced(key)
+    disabled = bool(getattr(engine, "ability_2_disabled", {}).get(key))
+    base = 0.0
+    if not silenced and not disabled:
+        base = next((float(ab.get("ignore_def_pct", 0)) for ab in blade.get("abilities", [])
+                     if ab.get("name") == KNIGHT_AUTHORITY), 0.0)
+    dominion = veyrath.effect(session, key, "veyrath_knight_dominion") or {}
+    extra = float(dominion.get("defense_pierce_pct", 0))
+    if not critical_hit:
+        extra = unknown_rules.resist_fraction(session, target, extra)
+    return max(0.0, min(MAX_PIERCE, base + extra))
+
+
+def pierce_stats(stats, fraction):
+    """Only adjust the hit calculation; keep full DEF for ordinary counters."""
+    if fraction <= 0 or stats.get("_ignore_defense", False):
+        return stats
+    out = dict(stats)
+    before = float(stats.get("defense", 50))
+    out["_counter_defense"] = before
+    out["defense"] = max(1.0, before * (1.0 - fraction))
+    return out
+
+
 def conquest_crit_bonus(session, key):
     """Hidden dedicated crit chance from the live, shared Conquest counter."""
     if not is_veyrath_bey(session, key):

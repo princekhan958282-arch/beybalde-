@@ -53,7 +53,9 @@ def activate(manager, key, other, raw):
             gauge = max(0, sm.gauge.get(other, 0))
             sm.gauge[other] = max(0, gauge - int(gauge * float(raw.get("gauge_drain_pct", .60))))
     elif kind == "veyrath_knight_dominion" and paired(session, key):
-        manager.put(key, "veyrath_knight_dominion", PERMANENT, cap=int(raw.get("stack_cap", 30)))
+        manager.put(key, "veyrath_knight_dominion", PERMANENT,
+                    cap=int(raw.get("stack_cap", 30)),
+                    defense_pierce_pct=float(raw.get("defense_pierce_pct", .45)))
         azeroth.grant_conquest(session, key, other, int(raw.get("stacks", 10)), source="blader")
     elif kind == "veyrath_fallen_emperor":
         manager.put(key, "veyrath_fallen_emperor", PERMANENT, fraction=float(raw.get("true_fraction", .50)))

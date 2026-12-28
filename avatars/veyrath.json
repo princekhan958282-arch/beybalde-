@@ -47,11 +47,12 @@
     },
     {
       "name": "Knight Dominion",
-      "description": "Unlocks Azeroth Veyrath’s Conquest limit of 30 for this battle and grants 10 Conquest Stacks immediately. Requires Azeroth Veyrath.",
+      "description": "Unlocks Azeroth Veyrath’s Conquest limit of 30 for this battle and grants 10 Conquest Stacks immediately. Ignores an additional 45% of enemy DEF for the rest of battle (95% total with Knight Authority). Requires Azeroth Veyrath.",
       "energy_cost": 50,
       "effect_type": "veyrath_knight_dominion",
       "stack_cap": 30,
-      "stacks": 10
+      "stacks": 10,
+      "defense_pierce_pct": 0.45
     },
     {
       "name": "Throne of the Fallen Emperor",

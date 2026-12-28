@@ -188,6 +188,46 @@ def test_boss_identity_full_set_level_and_immunity():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("strike", [True, False])
+async def test_vessel_dominion_really_pierces_full_cs_plus_defense(strike):
+    from cogs.story.story_match import build_opponent_blade
+    from cogs.battle import corruption as C
+    from cogs.battle.combat_rules import base_damage, hp_damage
+    from cogs.battle.button_profile import move_power
+    from utils import bey_levels as L
+
+    avatar_engine.load()
+    npc, vessel, controller = F.build_vessel()
+    spriggan, _ = build_opponent_blade("Storm Spriggan", 100)
+    profile = {P.CS_PLUS_KEY: True, "bey_progress": {"Storm Spriggan": {"xp": L.xp_for_level(100)}}}
+    with patch.object(C, "has_corruption_access", lambda key: str(key) == A):
+        s = BattleSession(None, FakeChannel(), FakePlayer(int(A), "Challenger"), npc, spriggan, vessel,
+                          npc_controller=controller, payout=False,
+                          _prefetch={A: {"profile": profile, "stat_mult": 1,
+                                        "effective_special": spriggan["stats"]["special"]}})
+        s.type_gimmicks.rng = lambda: .99
+        await play_round(s, "defense", "stamina")
+        assert azeroth.defense_pierce(s, B, A) == pytest.approx(.95)
+        C.state_for(s, A)["unlocked"] = True
+        assert C.activate_stage1(s, A)[0]
+        assert C.activate_stage2(s, A)[0] and C.activate_stage2(s, A)[0]
+        if not strike:
+            s.type_gimmicks.suppressed.add((B, "critical_strike"))
+        # No Balance morph, then force the requested boss crit.
+        rolls = iter([.99] + [0.0] * 30)
+        s.type_gimmicks.rng = lambda: next(rolls, .99)
+        # Give the challenger full HP to isolate raw incoming damage.
+        s.hp[A] = s.max_hp_per_player[A]
+        before = s.hp[A]
+        stats, target = effective_stats(s, B), effective_stats(s, A)
+        amount = hp_damage(base_damage(100, move_power(s.blades[B], "attack"), stats["attack"],
+                                       target["defense"] * .05) * (2.0 if strike else 1.5))
+        await play_round(s, "attack", "attack")
+        assert before - s.hp[A] == min(before, amount)
+        assert amount > 1800
+
+
+@pytest.mark.asyncio
 async def test_boss_uses_exact_blader_schedule_and_holds_recovery_energy():
     s = make_boss()
     mgr = s.skills_manager

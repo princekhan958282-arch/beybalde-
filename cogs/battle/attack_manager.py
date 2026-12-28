@@ -156,11 +156,19 @@ class AttackManager:
         return best
 
     def _apply_def_ignore_to_ostats(
-        self, okey: str, ostats: dict, def_ignore: float
+        self, okey: str, ostats: dict, def_ignore: float, *, attacker_key=None
     ) -> dict:
+        from . import azeroth
+        genuine_set = (attacker_key is not None and azeroth.is_veyrath_bey(self.session, attacker_key))
         if self._negates_crit(okey):
-            return ostats
+            return (azeroth.pierce_stats(ostats, azeroth.defense_pierce(self.session, attacker_key, okey))
+                    if genuine_set else ostats)
         ostats = unknown_rules.bypass_resistance(self.session, okey, ostats)
+        if genuine_set:
+            # Critical Hit's existing 60% and the set's 95% are alternative
+            # penetration amounts, never successive multiplications.
+            fraction = max(def_ignore, azeroth.defense_pierce(self.session, attacker_key, okey, critical_hit=True))
+            return azeroth.pierce_stats(ostats, min(azeroth.MAX_PIERCE, fraction))
         if def_ignore <= 0 or ostats.get("_ignore_defense", False):
             return ostats
         out = dict(ostats)
@@ -329,6 +337,10 @@ class AttackManager:
         mh_cfg = gen.attack_multi_hit_cfg(mkey, mblade) if (mmove == MOVE_ATTACK and gen is not None) else None
         mh_hits = mh_cfg["hits"] if mh_cfg else 1
 
+        base_ostats = ostats
+        from . import azeroth
+        if mmove == MOVE_ATTACK:
+            ostats = azeroth.pierce_stats(ostats, azeroth.defense_pierce(self.session, mkey, okey))
         pre_crit_ostats = ostats
         has_crit_strike = False
         allow_dual_crit = False
@@ -352,7 +364,7 @@ class AttackManager:
                 hit0_crit = base_crit or self._roll_crit_specs(per_hit_crit_specs, per_hit_flag=True, defender_key=okey)
             if hit0_crit is not None:
                 self._active_crit_hits[mkey] = hit0_crit
-                ostats = self._apply_def_ignore_to_ostats(okey, ostats, hit0_crit[1])
+                ostats = self._apply_def_ignore_to_ostats(okey, base_ostats, hit0_crit[1], attacker_key=mkey)
         from . import corruption
         calc_mblade = mblade
         if mmove == MOVE_ATTACK and corruption.is_corrupted(self.session, mkey):
@@ -563,7 +575,7 @@ class AttackManager:
                     sub_crit = self._roll_crit_specs(per_hit_crit_specs, per_hit_flag=True, defender_key=okey)
 
                 if sub_crit is not None and sub_crit is not base_crit:
-                    adj_ostats = self._apply_def_ignore_to_ostats(okey, pre_crit_ostats, sub_crit[1])
+                    adj_ostats = self._apply_def_ignore_to_ostats(okey, base_ostats, sub_crit[1], attacker_key=mkey)
                     sub_calc, _, _, _ = calc_damage(mmove, mstats, adj_ostats, mblade, omove)
                     sub_base = math.ceil(sub_calc * scale)
                 elif uncretted_raw is not None:
