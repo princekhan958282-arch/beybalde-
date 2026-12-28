@@ -2589,15 +2589,27 @@ class AbilityEngine:
                 self.last_hit_was_crit = True
                 logs.append(f"🎯 **CRITICAL!** — damage ×{eff_mult:g}!")
 
-        from cogs.battle.special_guard import guarded, reduce_special
+        from cogs.battle.special_guard import guarded, reduce_special, special_pierce_pct
         # A hit floor belongs before guard and shields. Applying it after
         # mitigation would restore absorbed damage or defeat invulnerability.
         if move == MOVE_SPECIAL and dmg_dealt > 0 and minimum_hit_damage > 0:
             dmg_dealt = max(dmg_dealt, minimum_hit_damage)
+        special = mover_blade.get("special_move") or {}
+        special_pierce = special_pierce_pct(special) if move == MOVE_SPECIAL else 0.0
         if guarded(self.session, mover_key, other_key, move):
-            dmg_dealt = reduce_special(self.session, mover_key, other_key, move, dmg_dealt)
+            dmg_dealt = reduce_special(
+                self.session, mover_key, other_key, move, dmg_dealt,
+                pierce_pct=special_pierce,
+            )
             if is_first_hit:
-                logs.append('🛡️ **Defense vs Special** — incoming Special damage reduced by **60%**!')
+                reduction_pct = 60.0 * (1.0 - special_pierce / 100.0)
+                if special_pierce > 0:
+                    logs.append(
+                        f'🛡️ **Defense vs Special** — incoming Special damage reduced by '
+                        f'**{reduction_pct:g}%** after **{special_pierce:g}% Defense pierce**!'
+                    )
+                else:
+                    logs.append('🛡️ **Defense vs Special** — incoming Special damage reduced by **60%**!')
 
         if engine is not None:
             # Offensive effects have completed; type crit precedes defenses.
@@ -2633,6 +2645,7 @@ class AbilityEngine:
                     self.session, mover_key, False,
                     chance_reduction=self.incoming_crit_chance_reduction(other_key),
                 )
+            from cogs.battle import azeroth
             if negate_crit and (
                 forced_special
                 or (move == MOVE_ATTACK and (forced or forced_hit or crit_hit))
@@ -2662,7 +2675,21 @@ class AbilityEngine:
                     logs.append(f"💥 **Avatar** — critical strike! Damage ×{eff_mult:g}!")
                 if forced:
                     self.guaranteed_crit_turns[mover_key] = max(0, forced - 1)
-            elif move in (MOVE_ATTACK, MOVE_SPECIAL) and crit_hit and not natural:
+            elif move in (MOVE_ATTACK, MOVE_SPECIAL) and crit_hit and (
+                not natural or (
+                    move == MOVE_ATTACK
+                    and azeroth.is_veyrath_bey(self.session, mover_key)
+                )
+            ):
+                # Azeroth can land both independent effects: preserve the
+                # already-active type Critical Strike before applying Hit.
+                if natural:
+                    before_crit = dmg_dealt
+                    after_crit = engine.critical(mover_key, move, dmg_dealt, logs)
+                    dmg_dealt = self.apply_incoming_crit_mitigation(
+                        other_key, before_crit, after_crit
+                    )
+                    self.last_hit_was_crit = True
                 eff_mult = self.mitigate_crit_multiplier(other_key, crit_dmg_mult)
                 dmg_dealt *= eff_mult
                 self.last_hit_was_crit = True
@@ -2732,7 +2759,8 @@ class AbilityEngine:
             special = mover_blade.get("special_move") or {}
             true = self.st.get_duration("true_damage_turns", mover_key) > 0 or (move == MOVE_SPECIAL and special.get("true_damage", False))
             bypass = (move == MOVE_SPECIAL and special.get("ignores_defense", False)) or self.st.get_duration("ignore_defense_turns", mover_key) > 0 or getattr(self.session, "_damage_bypass", {}).get(mover_key, False)
-            pierce = special.get("pierce_defense_pct", 0) if move == MOVE_SPECIAL else 0
+            # Shared normalization also feeds the Defense-button Special guard above.
+            pierce = special_pierce if move == MOVE_SPECIAL else 0.0
             has_strike_override = natural or (
                 move == MOVE_ATTACK and (forced or forced_hit or avatar_crit)
             ) or (

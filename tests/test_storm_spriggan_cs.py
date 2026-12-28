@@ -169,6 +169,7 @@ class StormSprigganCSTests(unittest.TestCase):
         self.assertEqual(plus_card["name"], C.CS_PLUS_NAME)
         self.assertEqual(plus_card["stats"]["attack"], round(_storm_spriggan()["stats"]["attack"] * 2.3))
         self.assertIn("no Corruption turn cost", plus_card["special_move"]["description"])
+        self.assertIn("500%", plus_card["abilities"][1]["description"])
         self.assertIn("storm spriggan cs", IC._art_aliases(C.CS_PLUS_NAME))
 
         # Revoke works cleanly
@@ -291,7 +292,13 @@ class StormSprigganCSTests(unittest.TestCase):
         sess.ability.apply(p1, p2, sess.blades[p1], sess.blades[p2], MOVE_SPECIAL, "win", 100, 0,
                            is_first_hit=True, is_last_hit=True)
         _, reflected, _ = sess.ability.apply(p2, p1, sess.blades[p2], sess.blades[p1], MOVE_ATTACK, "win", 40, 0)
-        self.assertEqual(reflected, 200)
+        self.assertEqual(reflected, 200)  # 40 incoming damage × 500% evolved Counter Break
+        sess.ability.apply(p1, p2, sess.blades[p1], sess.blades[p2], MOVE_SPECIAL, "win", 100, 0,
+                           is_first_hit=True, is_last_hit=True)
+        _, reflected_crit, crit_logs = sess.ability.apply(
+            p2, p1, sess.blades[p2], sess.blades[p1], MOVE_ATTACK, "win", 80, 0
+        )  # already-critical 80 damage yields a 400-point Counter Break reflection
+        self.assertGreaterEqual(reflected_crit, 400)  # the attacker can add other return damage
         C.cleanup_on_ringout(sess, p1)
         self.assertFalse(C.is_corrupted(sess, p1))
         self.assertEqual(C.stat_multiplier(sess, p1), 1)

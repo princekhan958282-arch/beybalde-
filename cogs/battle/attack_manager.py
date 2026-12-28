@@ -331,6 +331,7 @@ class AttackManager:
 
         pre_crit_ostats = ostats
         has_crit_strike = False
+        allow_dual_crit = False
         base_crit: tuple[float, float, bool] | None = None
         per_hit_crit_specs: list[dict] = []
         hit0_crit: tuple[float, float, bool] | None = None
@@ -342,7 +343,11 @@ class AttackManager:
                 or self.session.status.get_duration("guaranteed_crit_turns", mkey) > 0
                 or getattr(self.session.ability, "attack_guaranteed_crit", {}).get(mkey, False)
             )
-            if not has_crit_strike:
+            from . import azeroth
+            allow_dual_crit = azeroth.is_veyrath_bey(self.session, mkey)
+            # Azeroth's Critical Hit and type Critical Strike have separate
+            # authored chances. Let both rolls resolve on the same Attack.
+            if not has_crit_strike or allow_dual_crit:
                 base_crit = self._roll_crit_specs(move_crit_specs, per_hit_flag=False, defender_key=okey)
                 hit0_crit = base_crit or self._roll_crit_specs(per_hit_crit_specs, per_hit_flag=True, defender_key=okey)
             if hit0_crit is not None:
@@ -554,7 +559,7 @@ class AttackManager:
             for hit_n in range(1, mh_hits):
                 scale = float(hit_scales[hit_n]) if hit_n < len(hit_scales) else 0.85
                 sub_crit = base_crit
-                if sub_crit is None and per_hit_crit_specs and not has_crit_strike:
+                if sub_crit is None and per_hit_crit_specs and (not has_crit_strike or allow_dual_crit):
                     sub_crit = self._roll_crit_specs(per_hit_crit_specs, per_hit_flag=True, defender_key=okey)
 
                 if sub_crit is not None and sub_crit is not base_crit:

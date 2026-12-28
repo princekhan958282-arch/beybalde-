@@ -275,6 +275,53 @@ class RealRounds(unittest.IsolatedAsyncioTestCase):
                     self.assertNotIn("Critical Hit!", sent_fs, f"{label} Special should NOT trigger Critical Hit at {crit_roll}")
             self.assertGreater(sp_dmgs[True], sp_dmgs[False], f"{label} Special Critical Hit must deal more damage")
 
+        # Azeroth's legacy fractional special pierce must affect Defense mitigation.
+        s_pierced = make_session(azeroth_veyrath, "Defense")
+        s_plain = make_session(azeroth_veyrath, "Defense")
+        s_plain.blades[P]["special_move"].pop("ignore_def_pct", None)
+        pierce_results = []
+        pierce_logs = []
+        for s_pierce in (s_pierced, s_plain):
+            s_pierce.stamina_manager.gauge[P] = 150
+            s_pierce.type_gimmicks.rng = lambda: 0.99
+            before = s_pierce.hp[E]
+            s_pierce.moves = {P: "special", E: "defense"}
+            with patch("cogs.abilities.ability_engine.random.random", return_value=0.99):
+                await s_pierce._BattleSession__resolve_round_body()
+            pierce_results.append(before - s_pierce.hp[E])
+            pierce_logs.append(" ".join(str(m["embed"].to_dict() if isinstance(m, dict) and m.get("embed") else m)
+                                        for m in s_pierce.channel.sent))
+        self.assertGreater(
+            pierce_results[0], pierce_results[1],
+            f"pierce results={pierce_results}; logs={pierce_logs}; "
+            f"type={s_pierced.type_gimmicks.types.get(E)}; "
+            f"special={s_pierced.blades[P].get('special_move')}",
+        )
+        self.assertIn("40%", pierce_logs[0])
+        self.assertIn("36%", pierce_logs[0])
+
+        # At 10 Conquest stacks, Critical Strike and Critical Hit each get
+        # their 65% chance. A Critical Strike must not cancel the separate Hit roll.
+        async def dual_crit_attack(critical_hit_roll):
+            s_dual = make_session(azeroth_veyrath, "Defense")
+            s_dual.ability.counters[(P, "Imperial Conquest_stacks")] = 10
+            s_dual.type_gimmicks.rng = lambda: 0.01  # Critical Strike succeeds
+            s_dual.attack_manager._roll_critical_hit = (
+                lambda chance=0.05, defender_key="": critical_hit_roll < chance
+            )
+            before = s_dual.hp[E]
+            s_dual.moves = {P: "attack", E: "charge"}
+            await s_dual._BattleSession__resolve_round_body()
+            rendered = " ".join(str(m["embed"].to_dict() if isinstance(m, dict) and m.get("embed") else m)
+                                for m in s_dual.channel.sent)
+            return before - s_dual.hp[E], rendered
+
+        strike_only_damage, strike_only_log = await dual_crit_attack(0.99)
+        both_crit_damage, both_crit_log = await dual_crit_attack(0.01)
+        self.assertNotIn("Critical Hit!", strike_only_log)
+        self.assertIn("Critical Hit!", both_crit_log)
+        self.assertGreater(both_crit_damage, strike_only_damage)
+
         # Argus Org's Critical Strike uses its actual Eye count on Attack,
         # including after a round spent charging rather than dealing damage.
         for roll, expect_crit in ((.149999, True), (.150001, False)):
