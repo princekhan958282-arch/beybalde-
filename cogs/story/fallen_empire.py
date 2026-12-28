@@ -96,13 +96,15 @@ class AzerothOpponent(LeagueOpponent):
             return None
         # The turn is already charged in a live session; the call is idempotent.
         session.skills_manager.on_turn_start(session.round)
-        if player_move == "special":
+        if session.round > 4:
+            preferred = "attack"
+        elif player_move == "special":
             preferred = "special" if self._legal_after_recovery(session, "special") else "defense"
         else:
             preferred = {"attack": "attack", "defense": "stamina",
                          "stamina": "attack", "charge": "attack"}[player_move]
-        # No predictive substitutions. Fall back only if the scripted action
-        # is illegal/unaffordable under the live BattleSession costs.
+        # From round 5 onward Attack takes priority; fall back only when the
+        # chosen move is illegal or unaffordable under live battle costs.
         if self._legal_after_recovery(session, preferred):
             return preferred
         return "stamina"

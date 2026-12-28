@@ -323,6 +323,28 @@ async def test_og5_reacts_only_after_human_choice_and_uses_correct_special_gate(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("player_move", ["attack", "defense", "stamina", "charge", "special"])
+async def test_og5_prioritizes_attack_after_round_four(player_move):
+    s = make_boss()
+    s.round = 5
+    s.moves = {A: player_move, B: None}
+    s.stamina_manager.stamina[B] = s.stamina_manager.cap_for(B)
+    await s._prime_npc_move()
+    assert s.moves[B] == "attack"
+
+
+@pytest.mark.asyncio
+async def test_og5_attack_falls_back_when_unaffordable():
+    s = make_boss()
+    s.round = 5
+    s.moves = {A: "defense", B: None}
+    s.stamina_manager.stamina[B] = 0.5
+    s.skills_manager._state_for(B).bit_beast_energy = 0
+    await s._prime_npc_move()
+    assert s.moves[B] == "stamina"
+
+
+@pytest.mark.asyncio
 async def test_actual_submit_move_acknowledges_then_locks_reactive_move():
     import asyncio
     s = make_boss()
