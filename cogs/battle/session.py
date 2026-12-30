@@ -904,6 +904,8 @@ class BattleSession:
         self._resolve_lock = asyncio.Lock()
         from . import corruption
         corruption.init_session(self)
+        from . import unknown_org
+        unknown_org.initialize(self)
 
     # ── Convenience property so legacy code can read self.stamina[key] ────────
     def _commit_skill(self, player_id) -> dict:
@@ -1184,6 +1186,9 @@ class BattleSession:
             """Return a list of compact effect tag strings (one per effect)."""
             dm   = self.defense_manager
             tags = []
+            from . import unknown_org
+            if unknown_org.active(self, key):
+                tags.append(f"🌑 Stage {unknown_org.stage(self)+1}/4 • {unknown_org.POWERS[unknown_org.stage(self)]:.0%} power")
             tags.extend(self.ability.dranzer.tags(key))
             from . import requiem
             form_tag = requiem.tag(self, key)
@@ -1263,7 +1268,9 @@ class BattleSession:
                 gauge_line += (f"\n`{'▰' * min(5, round(5 * _extra['have'] / _extra['need']))}"
                                f"{'▱' * (5 - min(5, round(5 * _extra['have'] / _extra['need'])))}` "
                                f"{_extra['emoji']} {_extra['have']}/{_extra['need']}")
-            stab_line = f"`{stability_bar(stab_now, stab_max, length=5)}` {stab_now}/{stab_max}"
+            from . import unknown_org
+            stab_line = ("**∞** — Divine Immunity" if unknown_org.active(self, key) else
+                         f"`{stability_bar(stab_now, stab_max, length=5)}` {stab_now}/{stab_max}")
 
             # Effects: max 2 tags per row to stay narrow
             fx_list = active_effects(key)
@@ -1352,6 +1359,9 @@ class BattleSession:
 
     def _sync_morph_hp(self, key):
         """Refresh temporary HP capacity while preserving ability-owned changes."""
+        from .unknown_org import active as divine_immune
+        if divine_immune(self, key):
+            return
         previous = self._morph_hp_factor[key]
         expected = math.floor(self.base_max_hp[key] * previous)
         if self.max_hp_per_player[key] != expected:
@@ -1590,6 +1600,9 @@ class BattleSession:
         sm     = self.stamina_manager
 
         round_log: list[str] = []
+        from . import unknown_org
+        org_key = unknown_org.boss_key(self)
+        org_stamina_before = sm.stamina[org_key] if org_key is not None else None
         from . import unknown_rules
         if self.round == unknown_rules.HEAL_LOCK_AFTER_TURN + 1 and any(
                 unknown_rules.healing_locked(self, key) for key in (k1, k2)):
@@ -1685,8 +1698,13 @@ class BattleSession:
                 )
 
         # ── Deduct stamina costs ──────────────────────────────────────────────
+        if org_key is not None:
+            # No opponent effect may drain the divine stamina pool before
+            # the action cost. Ordinary costs still deduct normally.
+            sm.stamina[org_key] = org_stamina_before
         for key, move in ((k1, m1), (k2, m2)):
             round_log.extend(sm.deduct_cost(key, move))
+        org_stamina_paid = sm.stamina[org_key] if org_key is not None else None
 
         # Snapshot ability-driven Stability costs BEFORE damage/abilities.
         # A stack earned by this move affects the next move, matching stamina
@@ -1699,7 +1717,7 @@ class BattleSession:
         # ── Passive stamina regen (after cost deduction) ────────────────────────
         for key in (k1, k2):
             move_this_round = self.moves[key]
-            if move_this_round in (MOVE_STAMINA, MOVE_CHARGE):
+            if move_this_round in (MOVE_STAMINA, MOVE_CHARGE, unknown_org.FROZEN):
                 continue
             round_log.extend(sm.apply_passive_regen(key, self.hp))
 
@@ -1860,6 +1878,8 @@ class BattleSession:
         # ── Attrition ─────────────────────────────────────────────────────────
         # Applied before the Stamina-KO check so a blade drained to 0 this
         # round is resolved immediately rather than a round late.
+        if org_key is not None:
+            sm.stamina[org_key] = max(org_stamina_paid, sm.stamina[org_key])
         round_log.extend(self.attrition.apply_round(self.round))
         # Unknown's end-of-turn siphon must resolve before the shared
         # stamina-KO check, including a drain of the opponent's last point.
@@ -1940,7 +1960,7 @@ class BattleSession:
             # MOVE_SPECIAL is intentionally excluded: _resolve_special already
             # decrements once; adding it here causes double-decrement (Bug fix).
             move_this = m1 if key == k1 else m2
-            if move_this in (MOVE_STAMINA, MOVE_CHARGE):
+            if move_this in (MOVE_STAMINA, MOVE_CHARGE, unknown_org.FROZEN):
                 d = st.ignore_defense_turns
                 if d.get(key, 0) > 0:
                     d[key] = max(0, d[key] - 1)
@@ -1976,6 +1996,9 @@ class BattleSession:
             e_logs, e_embeds = corruption.end_of_turn(self, key)
             round_log.extend(e_logs)
             self._round_corruption_embeds.extend(e_embeds)
+
+        if org_key is not None:
+            unknown_org.restore_life(self, round_log)
 
         # ── Build round summary (via AttackManager) ───────────────────────────
         lines = am.build_round_summary(
@@ -2018,17 +2041,30 @@ class BattleSession:
             await self._end_battle()
             return
 
+        if getattr(self, "_org_compressed", False):
+            self._org_pause_log.append(f"**Round {self.round-1}** — " + description)
+            return
+
         # ── Stop old panel so stale button clicks can't re-trigger resolution ─
         if self._current_view:
             self._current_view.stop()
+
+        if org_key is not None:
+            await self._send_battle_notice(embed=result_embed)
+            for c_embed in self._round_corruption_embeds:
+                await self._send_battle_notice(embed=c_embed)
+            await unknown_org.before_panel(self, self.__resolve_round_body)
+            if self.finished:
+                return
 
         # The card reads the next round's state before its first await.
         # Render it while Discord sends the result, then post the next panel.
         card_task = asyncio.create_task(self._battle_card_file())
         try:
-            await self._send_battle_notice(embed=result_embed)
-            for c_embed in self._round_corruption_embeds:
-                await self._send_battle_notice(embed=c_embed)
+            if org_key is None:
+                await self._send_battle_notice(embed=result_embed)
+                for c_embed in self._round_corruption_embeds:
+                    await self._send_battle_notice(embed=c_embed)
             sm = getattr(self, "skills_manager", None) or getattr(self, "original_generation", None)
             if sm and hasattr(sm, "on_turn_start"):
                 sm.on_turn_start(self.round)
@@ -2074,6 +2110,9 @@ class BattleSession:
         Returns None on ANY failure (missing Pillow, render error) so battles
         always fall back to the classic text embed and never break.
         """
+        from . import unknown_org
+        if unknown_org.boss_key(self) is not None:
+            return None  # Text embed explicitly shows infinite stability.
         try:
             from utils.image_generator import render_battle_card, CARD_ENABLED
             from cogs.admin.actions import battle_ui_mode
@@ -2173,6 +2212,9 @@ class BattleSession:
         middle site exists to patch — an ability draining stability that only
         some of the checks knew about.
         """
+        from . import unknown_org
+        if unknown_org.active(self, key):
+            return False
         stab = self.stability_manager
         if not stab.check_ring_out(key):
             return False

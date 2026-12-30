@@ -122,7 +122,7 @@ def _state_icon(profile: dict, n: int, difficulty: str) -> str:
 class ChapterSelect(discord.ui.Select):
     """🏫 Beyblade Burst School · Published Story Campaigns · 🔒 Xender Dojo."""
 
-    def __init__(self, cog: "StoryCog", user: discord.Member) -> None:
+    def __init__(self, cog: "StoryCog", user: discord.Member, org_completed=False) -> None:
         opts = []
         for ch in SD.CHAPTERS:
             opts.append(discord.SelectOption(
@@ -130,8 +130,9 @@ class ChapterSelect(discord.ui.Select):
                 value=ch["key"],
                 description=ch["blurb"][:100] or None,
                 emoji=ch["emoji"]))
-        opts.append(discord.SelectOption(label="Unknown's Return", value="unknown_return",
-                    description="The Trial of the Abyss", emoji="🌑"))
+        if not org_completed:
+            opts.append(discord.SelectOption(label="Unknown's Return", value="unknown_return",
+                        description="The Trial of the Abyss", emoji="🌑"))
         opts.append(discord.SelectOption(label="Azeroth: The Fallen Empire", value="fallen_empire",
                     description="First challenge free · Azeroth Clone reward", emoji="👑"))
         try:
@@ -158,9 +159,14 @@ class ChapterSelect(discord.ui.Select):
             from .fallen_empire import open_fallen_empire
             return await open_fallen_empire(self.cog, interaction)
         if key == "unknown_return":
-            from .unknown import UnknownView
-            view = UnknownView(self.cog, self.user)
-            return await interaction.response.edit_message(embed=view.embed(), view=view)
+            from .unknown_org import UnknownOrgView
+            from cogs.battle.unknown_org import COMPLETED
+            await interaction.response.defer()
+            profile = await get_user(self.user.id)
+            if profile.get(COMPLETED):
+                return await interaction.followup.send("You have already defeated Unknown Org.", ephemeral=True)
+            view = UnknownOrgView(self.cog, self.user)
+            return await interaction.edit_original_response(embed=view.embed(), view=view)
         if key.startswith("campaign:"):
             await interaction.response.defer()
             chapter_id = key[len("campaign:"):]
@@ -544,7 +550,16 @@ class StoryCog(commands.Cog, name="Story Mode"):
             parts = parts[:-1]
 
         if not parts:
-            view = ChapterPickView(self, ctx.author)
+            from cogs.battle import unknown_org as O
+            from utils.database import mutate_user
+            profile = await get_user(ctx.author.id)
+            completed = profile.get(O.COMPLETED)
+            if isinstance(completed, dict) and not completed.get("claimed"):
+                if await mutate_user(ctx.author.id, O.claim_pending):
+                    await ctx.send("🎁 Your Galactic Astral reward has been added to your inventory.")
+                else:
+                    await ctx.send("Your Galactic Astral reward is saved. Free an inventory slot and open `;story` again.")
+            view = ChapterPickView(self, ctx.author, org_completed=bool(completed))
             return await ctx.send(embed=view.embed(), view=view)
 
         try:
@@ -715,11 +730,12 @@ class StoryCog(commands.Cog, name="Story Mode"):
 
 
 class ChapterPickView(discord.ui.View):
-    def __init__(self, cog: StoryCog, user: discord.Member) -> None:
+    def __init__(self, cog: StoryCog, user: discord.Member, org_completed=False) -> None:
         super().__init__(timeout=300)
         self.cog = cog
         self.user = user
-        self.add_item(ChapterSelect(cog, user))
+        self.org_completed = bool(org_completed)
+        self.add_item(ChapterSelect(cog, user, org_completed=self.org_completed))
         try:
             if SP.is_storywriter(user):
                 studio_btn = discord.ui.Button(
@@ -754,7 +770,8 @@ class ChapterPickView(discord.ui.View):
         for ch in SD.CHAPTERS:
             e.add_field(name=f"{ch['emoji']} {ch['name']}",
                         value=ch["blurb"], inline=False)
-        e.add_field(name="🌑 Unknown's Return", value="The Trial of the Abyss.", inline=False)
+        if not self.org_completed:
+            e.add_field(name="🌑 Unknown's Return", value="The Trial of the Abyss.", inline=False)
         e.add_field(name="👑 Azeroth: The Fallen Empire", value="First challenge free; use vote-earned Battle Passes for later attempts.", inline=False)
         try:
             campaigns = SS.list_chapters(published_only=True)

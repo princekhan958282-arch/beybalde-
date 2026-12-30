@@ -1070,6 +1070,9 @@ class BattleSkillManager:
             if slot == 1: self.put(key, 'mark', 2)
             elif slot == 2: self.put(key, 'lightning')
             elif slot == 3:
+                from .unknown_org import active as divine_immune
+                if divine_immune(self.s, other):
+                    return
                 enemy_st = self.states.get(other)
                 if enemy_st and enemy_st.last_skill:
                     enemy_st.sealed[enemy_st.last_skill] = self.round + 1
@@ -1242,6 +1245,9 @@ class BattleSkillManager:
         elif eff_type == "bastion_reflect":
             self.put(key, 'bb_mitigate', 1, pct=raw.get("mitigate_pct", 0.50), reflect=raw.get("reflect_pct", 0.25))
         elif eff_type == "stamina_siphon":
+            from .unknown_org import active as divine_immune
+            if divine_immune(self.s, other):
+                return
             drain = raw.get("drain", 3)
             sm = getattr(self.s, "stamina_manager", None)
             if sm:
@@ -1327,11 +1333,17 @@ class BattleSkillManager:
         return actual
 
     def _sap_energy(self, key: str, amount: int) -> None:
+        from .unknown_org import active as divine_immune
+        if divine_immune(self.s, key):
+            return
         st = self._state_for(key)
         st.blader_energy = max(0, st.blader_energy - max(0, amount))
         st.bit_beast_energy = max(0, st.bit_beast_energy - max(0, amount))
 
     def _drain_stamina(self, target: str, pct: float, owner: str) -> float:
+        from .unknown_org import active as divine_immune
+        if divine_immune(self.s, target):
+            return 0.0
         sm = getattr(self.s, "stamina_manager", None)
         if not sm:
             return 0.0
@@ -1344,6 +1356,9 @@ class BattleSkillManager:
 
     def _apply_wolborg_chill(self, target: str, raw: dict, logs: list[str]) -> None:
         from . import wolborg
+        from .unknown_org import active as divine_immune
+        if divine_immune(self.s, target):
+            return
         turns = max(0, int(raw.get("chilled_turns", 0)))
         if turns:
             state = wolborg.get_state(self.s, target)
@@ -1355,7 +1370,8 @@ class BattleSkillManager:
             logs.append(f"🥶 **Chilled** — target ATK reduced by {pct}% for {turns} turn(s).")
 
     def _apply_wolborg_frozen_lock(self, target: str, turns: int, logs: list[str]) -> None:
-        if turns <= 0:
+        from .unknown_org import active as divine_immune
+        if turns <= 0 or divine_immune(self.s, target):
             return
         from . import wolborg
         wolborg.apply_frozen_lock(self.s, target, logs=logs)
@@ -1558,16 +1574,20 @@ class BattleSkillManager:
         if self.split_success.pop(key, False) and self.s.hp.get(key, 0) > 0:
             self.stamina(key, 0.4)
             logs.append('🐯 **Tiger Claw** — all 3 strikes connect; +0.4 stamina!')
+        from .unknown_org import active as divine_immune
         if self.effect(key, 'saber'):
             self.states[key].effects.pop('saber', None)
-            self.debuffs[(other, 'scorch')] = self.round + 2
-            self.debuffs[(other, 'scorch_start')] = self.round + 1
+            if not divine_immune(self.s, other):
+                self.debuffs[(other, 'scorch')] = self.round + 2
+                self.debuffs[(other, 'scorch_start')] = self.round + 1
         if self.effect(key, 'scratch'):
             self.states[key].effects.pop('scratch', None)
-            self.debuffs[(other, 'wound')] = self.round + 1
+            if not divine_immune(self.s, other):
+                self.debuffs[(other, 'wound')] = self.round + 1
         if self.effect(key, 'monkey'):
             self.states[key].effects.pop('monkey', None)
-            self.debuffs[(other, 'energy_denial')] = self.round + 1
+            if not divine_immune(self.s, other):
+                self.debuffs[(other, 'energy_denial')] = self.round + 1
         if move == 'attack' and self.action_cutter.pop(key, False):
             if hasattr(self.s, "stability_manager"):
                 logs.extend(self.s.stability_manager._apply(other, -4))

@@ -215,8 +215,8 @@ async def test_story_entry_runs_normal_sessions_and_destroys_only_losing_unknown
     cog = StoryCog(bot)
     interaction = SimpleNamespace(user=player, channel=channel,
         response=SimpleNamespace(defer=AsyncMock()), followup=SimpleNamespace(send=AsyncMock()))
-    view = unknown.UnknownView(cog, player)
-    task = asyncio.create_task(view.children[0].callback(interaction))
+    # Retired encounter regression: the live menu now launches Unknown Org.
+    task = asyncio.create_task(unknown._run_legacy_unknown(cog, interaction))
     seen = []
     try:
         for idx in range(5 if lose_at is None else lose_at+1):

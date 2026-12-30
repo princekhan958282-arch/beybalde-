@@ -358,6 +358,6 @@ def calc_damage(
         return raw * LOSING_PENALTY_MULT, _counter_hit(0, defender_stats.get("_counter_defense", defender_stats.get("defense", 50))), "lose", False
     if defender_move == MOVE_STAMINA:
         return raw * ATTACK_VS_STAMINA_MULT, 0, "win", False
-    if defender_move == MOVE_CHARGE:
+    if defender_move in (MOVE_CHARGE, "time_frozen"):
         return raw * WINNING_BONUS_MULT, 0, "win", False
     return raw * LOSING_PENALTY_MULT, 0, "lose", False

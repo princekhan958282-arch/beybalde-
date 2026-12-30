@@ -108,7 +108,11 @@ async def _session(bot, channel, player, blade, profile, opponent, hp_gain,
     from cogs.story.story_match import NPCFighter
 
     npc = NPCFighter(9017, name)
-    if is_unknown_blade(opponent):
+    from cogs.battle.unknown_org import is_blade as is_org
+    if is_org(opponent):
+        from cogs.story.story_ai import UnknownOrgOpponent
+        controller_type = UnknownOrgOpponent
+    elif is_unknown_blade(opponent):
         controller_type = UnknownOpponent
     elif true_hits(opponent):  # Only the Trial of Will receives the mastered Astral.
         controller_type = GalacticTrialOpponent
@@ -176,7 +180,8 @@ async def _keep_risk_lease(uid, token):
             log.exception("Could not refresh Unknown risk lease")
 
 
-async def run_unknown(cog, interaction):
+async def _run_legacy_unknown(cog, interaction):
+    """Historical encounter used only by compatibility regression tests."""
     from cogs.story.story_cog import player_blade
     from cogs.story.story_match import build_opponent_blade
     from cogs.avatar import avatar_skills
@@ -311,20 +316,22 @@ async def run_exclusive(cog, interaction, iid):
 
 
 class UnknownView(discord.ui.View):
+    """Old menu references cannot reopen the retired Corruption-awarding route."""
     def __init__(self, cog, user):
         super().__init__(timeout=300)
         self.cog, self.user = cog, user
 
     def embed(self):
-        return discord.Embed(title="🌑 Unknown's Return",
-            description="Complete the Trial of the Abyss: Power → Endurance → Will.\n"
-                        "Defeat Unknown in both phases to inherit Corruption for an eligible equipped Bey (24-hour fusion). Some Beys reject the dark power even after victory.\n\n"
-                        "⚠️ **Risk:** a loss or forfeit against Unknown (either phase) permanently destroys the exact Bey you used. Trials and draws do not destroy it.\n"
-                        "🌑 Unknown’s Special deals true damage and breaks 50% DEF for the next 3 turns. After every third turn, Unknown steals up to 3 battle stamina. After turn 10 of either phase, all your HP recovery is sealed. Battle Stamina recovery remains available.",
-            colour=0x452758)
+        from .unknown_org import UnknownOrgView
+        return UnknownOrgView(self.cog, self.user).embed()
 
     @discord.ui.button(label="Accept Risk & Enter Trial", style=discord.ButtonStyle.danger)
     async def enter(self, interaction, button):
         if interaction.user.id != self.user.id:
             return await interaction.response.send_message("Not your menu.", ephemeral=True)
         await run_unknown(self.cog, interaction)
+
+
+async def run_unknown(cog, interaction):
+    from .unknown_org import run_org
+    return await run_org(cog, interaction)

@@ -247,6 +247,11 @@ class StaminaManager:
                                  button_profile.stamina_cost(
                                      self._blades.get(key), move,
                                      STAMINA_COST.get(move, 0.0)))
+        from .unknown_org import is_blade
+        if is_blade(self._blades.get(key)):
+            # Divine immunity: use the authored ordinary base cost only,
+            # never temporary or repeated-action surcharges.
+            return cost, ""
         og = getattr(self, "original_generation", None)
         if cost <= 0 and not (og and og.states) and not getattr(self, 'draciel_runtime', None):
             return 0.0, ""

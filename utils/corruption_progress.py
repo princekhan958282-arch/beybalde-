@@ -195,7 +195,7 @@ def risk_instance(profile, now=None):
     return risk.get("iid") if float(risk.get("until", 0)) > (time.time() if now is None else now) else None
 
 
-def reserve_risk(profile, iid, expected_bey_id, token, *, now=None):
+def reserve_risk(profile, iid, expected_bey_id, token, *, now=None, allow_corrupted=False):
     now = time.time() if now is None else now
     if risk_instance(profile, now):
         raise CorruptionError("That Bey is already reserved for Unknown.")
@@ -203,8 +203,9 @@ def reserve_risk(profile, iid, expected_bey_id, token, *, now=None):
     if (not entry or profile.get("active_bey_instance") != iid
             or profile.get("active_copy") or profile.get("active_custom_bey")
             or bey_id({"name": entry["name"]}) != expected_bey_id
-            or owned_record(profile, iid)):
-        raise CorruptionError("Equip the same uncorrupted official Bey and retry.")
+            or (owned_record(profile, iid) and not allow_corrupted)):
+        raise CorruptionError("Equip the same official Bey and retry." if allow_corrupted else
+                              "Equip the same uncorrupted official Bey and retry.")
     profile[RISK_KEY] = {"iid": iid, "token": token, "until": now + RISK_SECONDS}
 
 

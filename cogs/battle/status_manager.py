@@ -212,7 +212,8 @@ class StatusManager:
         if rounds <= 0:
             return  # Reject 0-round buffs without banking conversion.
         from .fallen_empire_rules import blocks_defense_debuff
-        if amount < 0 and blocks_defense_debuff(self.session, key, stat):
+        from .unknown_org import active as divine_immune
+        if amount < 0 and (divine_immune(self.session, key) or blocks_defense_debuff(self.session, key, stat)):
             return
         from .purification import reduce_debuff
         if amount < 0 and hostile:
@@ -299,6 +300,9 @@ class StatusManager:
 
     def silence(self, key: str, turns: int) -> None:
         """Apply (or extend) a silence on *key*."""
+        from .unknown_org import active as divine_immune
+        if divine_immune(self.session, key):
+            return
         from .purification import reduce_debuff
         turns = int(reduce_debuff(self.session, key, turns))
         from cogs.abilities.extended_effects import runtime
@@ -400,6 +404,9 @@ class StatusManager:
 
     def apply_burn(self, target_key: str, ab: dict) -> list[str]:
         """Apply or stack a burn from an ability dict onto *target_key*."""
+        from .unknown_org import active as divine_immune
+        if divine_immune(self.session, target_key):
+            return []
         logs       = []
         per_turn   = ab.get("burn_damage_per_turn", 0)
         duration   = ab.get("burn_duration", 0)

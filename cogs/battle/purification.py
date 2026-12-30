@@ -36,6 +36,9 @@ def stat_bonus(session, key, stat):
 
 
 def effective_stats(session, key, include_dranzer=True):
+    from . import unknown_org
+    if unknown_org.active(session, key):
+        return unknown_org.stats(session, key)
     adapter = getattr(session, "effective_stats_for", None)
     if adapter:
         return adapter(key)
