@@ -128,14 +128,14 @@ def test_c_runtime_hits_multiplier_boost_lock_and_expiry(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("level,cs", [(n, False) for n in range(1, 8)] + [(7, True)])
-async def test_earned_corruption_never_changes_battle_hp(monkeypatch, level, cs):
+@pytest.mark.parametrize("level,cs,turbo", [(n, False, False) for n in range(1, 8)] + [(7, True, False), (7, True, True)])
+async def test_earned_corruption_never_changes_battle_hp(monkeypatch, level, cs, turbo):
     from tools.sim_battle_ticks import build_pvp_session
     from cogs.battle.purification import effective_stats
 
     p, iid = profile_with()
     record = mature(p, iid, now=time.time()-P.FUSION_SECONDS-1)
-    record.update(form=level, cs=cs, boost=10)
+    record.update(form=level, cs=cs, cs_turbo=turbo, boost=10)
     monkeypatch.setattr(C, "has_corruption_access", lambda _: False)
     s, _, _, _ = build_pvp_session("Ace Dragon", "Void Longinus")
     key = "1001"
@@ -479,23 +479,28 @@ async def test_info_corruption_is_private_and_bound_to_equipped_copy(monkeypatch
     entry = secret["view"]
     assert entry.iid == iid and entry.open_panel.label == "Corruption"
     # A copied/stale link cannot disclose another player's progression.
-    response = SimpleNamespace(edit_message=AsyncMock(), send_message=AsyncMock())
-    other = SimpleNamespace(user=SimpleNamespace(id=66), response=response)
+    response = SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock())
+    other = SimpleNamespace(user=SimpleNamespace(id=66), response=response,
+                            edit_original_response=AsyncMock())
     await entry.open_panel.callback(other)
-    response.edit_message.assert_not_awaited()
+    other.edit_original_response.assert_not_awaited()
     response.send_message.assert_awaited_once()
-    owner = SimpleNamespace(user=user, response=response)
+    response.defer.assert_not_awaited()
+    owner = SimpleNamespace(user=user, response=response, edit_original_response=AsyncMock(),
+                            followup=SimpleNamespace(send=AsyncMock()))
     await entry.open_panel.callback(owner)
-    menu = response.edit_message.await_args.kwargs["view"]
+    menu = owner.edit_original_response.await_args.kwargs["view"]
     assert menu.iid == iid
     assert menu.feed.label == "Corruption Upgrade" and not menu.feed.disabled
     assert menu.boost.label == "Corruption Boost Upgrade" and menu.boost.disabled
     p["active_bey_instance"] = next(x["instance_id"] for x in p["bey_instances"]
                                     if x["instance_id"] != iid)
-    assert not await menu.interaction_check(owner)
-    response.edit_message.reset_mock()
+    # Each button validates the current copy AFTER acknowledging Discord.
+    await menu.feed.callback(owner)
+    assert "Equip the fused Bey" in owner.followup.send.await_args.args[0]
+    owner.edit_original_response.reset_mock()
     await entry.open_panel.callback(owner)
-    response.edit_message.assert_not_awaited()
+    owner.edit_original_response.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -1000,3 +1005,120 @@ async def test_rejection_dm_retry_and_closed_dms_do_not_change_rewards(monkeypat
         assert dm.await_count == 3
     finally:
         store.close()
+
+
+def test_turbo_sacrifice_cost_clone_priority_and_replay():
+    from utils import fallen_empire as E
+    p, iid = profile_with()
+    state = mature(p, iid, now=0)
+    state.update(form=7, boost=8)
+    ts = P.FUSION_SECONDS + 1
+    p[E.KEY] = {"clones": 50}
+    before = copy.deepcopy(p)
+    with pytest.raises(P.CorruptionError, match="Unlock CS"):
+        P.ascend_turbo(p, iid, now=ts)
+    assert p == before
+    state.update(cs=True)
+    p[E.KEY]["clones"] = 48
+    p["inventory"] += ["Azeroth Veyrath"] * 1
+    BC.reconcile(p)
+    before = copy.deepcopy(p)
+    with pytest.raises(P.CorruptionError, match="Need 50"):
+        P.ascend_turbo(p, iid, now=ts)
+    assert p == before
+    p["inventory"] += ["Azeroth Veyrath"] * 2
+    BC.reconcile(p)
+    assert P.azeroth_sacrifice_quote(p, iid, turbo=True)["use_originals"] == 2
+    before = copy.deepcopy(p)
+    with pytest.raises(P.CorruptionError, match="balance changed"):
+        P.ascend_turbo(p, iid, now=ts, expected_clones=49)
+    assert p == before
+    assert P.ascend_turbo(p, iid, now=ts, expected_clones=48)
+    assert P.form(state) == P.CS_TURBO
+    assert P.boost_level(state) == 8 and E.clones(p) == 0
+    assert p["inventory"].count("Azeroth Veyrath") == 1
+    assert p["active_bey_instance"] == iid
+    before = copy.deepcopy(p)
+    with pytest.raises(P.CorruptionError, match="already unlocked"):
+        P.ascend_turbo(p, iid, now=ts)
+    assert p == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turbo,mult,turns", [(False,3,30),(True,2,40)])
+async def test_earned_cs_paid_stamina_costs_and_expiry(monkeypatch, turbo, mult, turns):
+    from tools.sim_battle_ticks import build_pvp_session
+    p, iid = profile_with()
+    st = mature(p, iid, now=time.time()-P.FUSION_SECONDS-1)
+    st.update(form=7, cs=True, cs_turbo=turbo, boost=10)
+    monkeypatch.setattr(C, "has_corruption_access", lambda _: False)
+    s, _, _, _ = build_pvp_session("Ace Dragon", "Void Longinus")
+    a, b = "1001", "1002"
+    s.blades[a]["component_snapshot"] = {"instance_id": iid}
+    s._prefetch[a] = {"profile": p}
+    C.init_session(s)
+    sm = s.stamina_manager
+    moves = ("attack", "defense", "charge", "special", "stamina")
+    normal = {m: sm.cost_for(a, m) for m in moves}
+    enemy = {m: sm.cost_for(b, m) for m in moves}
+    C.state_for(s, a)["unlocked"] = True
+    assert C.activate_stage1(s, a)[0]
+    assert C.state_for(s, a)["corruption_turns_remaining"] == turns
+    for m in moves:
+        cost = round(normal[m] * mult, 2)
+        assert sm.cost_for(a, m) == pytest.approx(cost)
+        assert sm.cost_for(b, m) == enemy[m]
+        sm.stamina[a] = max(0, cost-.01)
+        if cost:
+            assert not sm.can_afford(a, m)
+        sm.stamina[a] = 30
+        sm.deduct_cost(a, m)
+        assert sm.stamina[a] == pytest.approx(30-cost)
+    assert C.activate_stage2(s, a)[0]
+    assert sm.cost_for(a, "special") == pytest.approx(normal["special"]*mult)
+    for _ in range(turns-1):
+        C.end_of_turn(s, a)
+    assert C.is_corrupted(s, a)
+    C.end_of_turn(s, a)
+    assert not C.is_corrupted(s, a)
+    assert {m: sm.cost_for(a, m) for m in moves} == normal
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turbo,cost", [(False,5),(True,50)])
+async def test_ascension_button_defers_before_profile_lookup_and_confirms_once(monkeypatch, turbo, cost):
+    from cogs.story import corruption_panel as panel
+    from utils import fallen_empire as E
+    p, iid = profile_with()
+    st = mature(p, iid, now=time.time()-P.FUSION_SECONDS-1)
+    st.update(form=7, cs=turbo, exclusive_wins=list(P.exclusive_roster()))
+    p[E.KEY] = {"clones": cost}
+    user = SimpleNamespace(id=55)
+    cog = SimpleNamespace(bot=SimpleNamespace(get_cog=lambda _: None), _active=set())
+    view = panel.CorruptionPanel(cog, user, p)
+    assert view.turbo.disabled is not turbo and view.ascend.disabled is turbo
+    ix = SimpleNamespace(user=user, response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()),
+                         followup=SimpleNamespace(send=AsyncMock()))
+    async def slow_profile(uid):
+        ix.response.defer.assert_awaited_once()
+        assert uid == user.id
+        return p
+    monkeypatch.setattr(panel, "get_user", slow_profile)
+    assert await view.interaction_check(ix)
+    await (view.turbo if turbo else view.ascend).callback(ix)
+    ix.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+    assert str(cost) in ix.followup.send.await_args.args[0]
+    confirmation = ix.followup.send.await_args.kwargs["view"]
+    assert E.clones(p) == cost
+    confirm_ix = SimpleNamespace(user=user, response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()),
+                                 followup=SimpleNamespace(send=AsyncMock()))
+    async def mutate(uid, fn):
+        confirm_ix.response.defer.assert_awaited_once()
+        return fn(p)
+    monkeypatch.setattr(panel, "mutate_user", mutate)
+    await confirmation.confirm.callback(confirm_ix)
+    assert E.clones(p) == 0 and P.form(st) == (P.CS_TURBO if turbo else P.CS)
+    assert "Corruption upgraded" in confirm_ix.followup.send.await_args.args[0]
+    await confirmation.confirm.callback(confirm_ix)
+    confirm_ix.response.send_message.assert_awaited_once()
+    assert E.clones(p) == 0

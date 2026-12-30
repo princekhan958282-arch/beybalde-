@@ -32,7 +32,7 @@ BASE_BEY_ID = "BB083"
 BASE_BEY_NAME = "Storm Spriggan"
 
 HIT_UNLOCK_THRESHOLD = 1
-STAGE1_TURNS = 20
+STAGE1_TURNS = progress.CS.turns
 STAGE2_TURNS = 10
 
 STAGE1_STAT_MULT = 2.0      # +100% base stats
@@ -180,6 +180,9 @@ def state_for(session: Any, key: str) -> Optional[dict]:
 def init_session(session: Any) -> None:
     """Initialize corruption tracking for eligible granted Storm Spriggan players."""
     session.corruption_states = {}
+    manager = getattr(session, "stamina_manager", None)
+    if manager is not None:
+        manager.corruption_states = session.corruption_states
     from .fallen_empire_rules import corruption_blocked
     if corruption_blocked(session):
         # Prime Whisper also has a separate once-per-battle Corruption rule
@@ -218,6 +221,7 @@ def init_session(session: Any) -> None:
             "form_turns": config.turns if config else (None if plus else 1),
             "stat_mult": config.stat_mult if config else (CS_PLUS_STAT_MULT if plus else STAGE1_STAT_MULT),
             "move_mult": config.move_mult if config else CORRUPTED_MOVE_MULT,
+            "stamina_cost_mult": config.stamina_cost_mult if config else 1.0,
             "boost_level": progress.boost_level(earned) if config else progress.BOOST_MAX,
             "boost_mult": (1 + progress.BOOST_STEP * progress.boost_level(earned)) if config else STAGE2_STAT_MULT,
             "hits_count": 0,
@@ -461,7 +465,9 @@ def activate_stage1(session: Any, key: str, *, newly_awakened: bool = False) -> 
         # Preserve authored names/abilities for Bey-specific runtime routing;
         # the panel uses corrupted move labels and the normal damage hooks.
         message = (f"🌑 **{name}** awakened for {st['form_turns']} turns! "
-                   f"+{round((st['stat_mult'] - 1) * 100)}% combat stats (excluding HP) · {st['move_mult']:g}× move power")
+                   f"+{round((st['stat_mult'] - 1) * 100)}% combat stats (excluding HP) · {st['move_mult']:g}× move power"
+                   + (f" · {st['stamina_cost_mult']:g}× stamina cost"
+                      if st.get('stamina_cost_mult', 1) > 1 else ""))
         return True, message, _anime_embed(f"🌑 {name} awakened", message)
 
     plus = st.get("cs_plus", False)

@@ -292,6 +292,14 @@ class StaminaManager:
         dranzer = getattr(self, 'dranzer_runtime', None)
         if dranzer:
             cost = dranzer.cost(key, move, cost)
+        # Only active earned CS/Turbo forms carry a stamina surcharge.
+        # Read the live battle state so expiry/forfeit cannot leave it behind;
+        # cost_for, can_afford, and deduct_cost all share this calculation.
+        state = getattr(self, "corruption_states", {}).get(key) or {}
+        mult = float(state.get("stamina_cost_mult", 1)) if state.get("is_corrupted") else 1.0
+        if cost > 0 and mult > 1 and move != MOVE_STAMINA:
+            cost = round(cost * mult, 2)
+            note += f" *({mult:g}× Corruption stamina cost)*"
         return cost, note
 
     def cost_for(self, key: str, move: str) -> float:
