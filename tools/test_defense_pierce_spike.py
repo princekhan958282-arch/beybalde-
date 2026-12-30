@@ -32,7 +32,8 @@ class PierceSpike(unittest.IsolatedAsyncioTestCase):
                     s.moves = {knight: 'defense', opponent: 'attack'}
                     with patch('random.random', return_value=.99):
                         await s._BattleSession__resolve_round_body()
-                self.assertEqual(s.status.get_duration('ignore_defense_turns', knight), 1)
+                self.assertEqual(s.ability.counters[(knight, 'wing_dive_ready')], 1)
+                self.assertEqual(s.status.get_duration('ignore_defense_turns', knight), 0)
                 self.assertEqual(s.status.get_buff_bonus(knight, 'attack'), 35)
                 s.moves = {knight: 'attack', opponent: 'charge'}
                 with patch('random.random', return_value=.99):
@@ -42,6 +43,7 @@ class PierceSpike(unittest.IsolatedAsyncioTestCase):
                 self.assertLess(damage, 500)
                 self.assertGreater(s.hp[opponent], 9000)
                 self.assertEqual(s.status.get_duration('ignore_defense_turns', knight), 0)
+                self.assertEqual(s.ability.counters[(knight, 'wing_dive_ready')], 0)
 
     async def test_full_pierce_preserves_favorable_ratio_and_removes_defensive_advantage(self):
         from tools.test_october_bey_roster import build, P, E

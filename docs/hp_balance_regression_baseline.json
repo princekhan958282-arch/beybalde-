@@ -82,8 +82,8 @@
     },
     "BB040": {
       "name": "Dynamite Kerbeus",
-      "previous_sha256": "17866f026c415899cc3888ea248ad4a6b9bf451151a4d21de627b3c5a16e186d",
-      "sha256": "1601b074bea9d196a52384b4b7c71df728fc6804dff32fbf773950c089948509"
+      "previous_sha256": "cf8c1bd6fa78ba7742398c2b3c267a3165259b7aa5c7ecb8cf103027f384bba1",
+      "sha256": "95700eaef0003d5a3baf0025387b92d1537fc13ac9f79c33ee93fda519762411"
     },
     "BB119": {
       "name": "Noctilune",
@@ -327,8 +327,8 @@
     },
     "BB037": {
       "name": "Wind Knight",
-      "previous_sha256": "6e4dfa15ae528250dd33dbbd2700314f335370865e42ea1b7f84c3c47b1efc7a",
-      "sha256": "c96565309278ea5d2cbc86027f814f23204b000d6d8ef1d0651711a37a542ffb"
+      "previous_sha256": "424323b4b378892f082b6a75ad9bd6f3fe88a03c4792c30b5a7983ef8ac7db82",
+      "sha256": "98ffc1c40056d5323920e6ac600e434f0eca57f9abe5543762f5a06e82ca9f45"
     },
     "BB097": {
       "name": "Cho-Z Achilles",
