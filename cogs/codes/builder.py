@@ -43,6 +43,7 @@ class _AddModal(discord.ui.Modal):
         rewards, err = R.parse_rewards(
             f"{self.kind}:{value}",
             max_rarity=getattr(self.view_ref, "max_rarity", None),
+            allow_corruption=getattr(self.view_ref, "can_issue_corruption", False),
         )
         if err:
             return await interaction.response.send_message(f"❌ {err}", ephemeral=True)
@@ -215,13 +216,47 @@ class RewardKindSelect(discord.ui.Select):
         await interaction.response.send_modal(modal)
 
 
+class _BeyCorruptionSelect(discord.ui.Select):
+    """Form choice belongs to the particular reward just added to the builder."""
+    def __init__(self, view, reward):
+        from utils import corruption_awards as CA
+        self.view_ref = view
+        self.reward = reward
+        chosen = reward.get("corruption") or CA.NORMAL
+        super().__init__(placeholder="Corruption form for last Bey (optional)", row=2,
+                         options=[discord.SelectOption(label=label, value=key, default=key == chosen)
+                                  for key, label in CA.choices()])
+
+    async def callback(self, interaction):
+        if not await self.view_ref.guard(interaction):
+            return
+        if not self.view_ref.can_issue_corruption:
+            return await interaction.response.send_message("Corruption rewards are available only through /admin.", ephemeral=True)
+        latest = next((r for r in reversed(self.view_ref.rewards) if r.get("kind") == "blade"), None)
+        if latest is not self.reward:
+            return await interaction.response.send_message("That reward selection changed. Pick its form again.", ephemeral=True)
+        from utils import corruption_awards as CA
+        from utils.character_registry import REGISTRY
+        try:
+            form = CA.validate(REGISTRY.find_bey(latest["value"]), self.values[0])
+        except ValueError as exc:
+            return await interaction.response.send_message(f"❌ {exc}", ephemeral=True)
+        if form:
+            latest["corruption"] = form
+        else:
+            latest.pop("corruption", None)
+        self.view_ref.note_line = f"✅ Set **{latest['value']}** gift to **{CA.label(form) or 'Normal'}**."
+        await self.view_ref.refresh(interaction)
+
+
 class CodeBuilderView(discord.ui.View):
     def __init__(self, bot, invoker_id: int, *,
-                 max_rarity: Optional[str] = None) -> None:
+                 max_rarity: Optional[str] = None, scope: str = "admin") -> None:
         super().__init__(timeout=600)
         self.bot = bot
         self.invoker_id = int(invoker_id)
         self.max_rarity = max_rarity
+        self.scope = scope
         self.rewards: list[dict] = []
         self.uses = 0
         self.days = 0
@@ -229,11 +264,18 @@ class CodeBuilderView(discord.ui.View):
         self.note_line = ""
         self.rebuild()
 
+    @property
+    def can_issue_corruption(self) -> bool:
+        from types import SimpleNamespace
+        from cogs.admin import actions as A
+        return (self.scope == "admin" and not self.max_rarity
+                and A.is_owner(SimpleNamespace(id=self.invoker_id)))
+
     async def guard(self, interaction: discord.Interaction) -> bool:
         from cogs.admin import actions as A
         allowed = (
             A.is_staff(interaction.user)
-            if self.max_rarity
+            if self.scope == "staff" or self.max_rarity
             else A.is_admin(interaction.user)
         )
         if interaction.user.id != self.invoker_id or not allowed:
@@ -247,6 +289,9 @@ class CodeBuilderView(discord.ui.View):
         self.add_item(RewardKindSelect(self))
         for item in (self.bey_level, self.details, self.clear_rewards, self.create_code_btn):
             self.add_item(item)
+        blade = next((r for r in reversed(self.rewards) if r.get("kind") == "blade"), None)
+        if self.can_issue_corruption and blade is not None:
+            self.add_item(_BeyCorruptionSelect(self, blade))
 
     def embed(self) -> discord.Embed:
         e = discord.Embed(title="🎟️  Build a gift code", colour=0x9B59B6)
@@ -318,8 +363,12 @@ class CodeBuilderView(discord.ui.View):
             self.note_line = "❌ Add at least one reward first."
             return await self.refresh(interaction)
 
-        key, entry = R.create_code(self.rewards, self.uses, self.days, self.note,
-                                   self.invoker_id)
+        try:
+            key, entry = R.create_code(self.rewards, self.uses, self.days, self.note,
+                                       self.invoker_id, allow_corruption=self.can_issue_corruption)
+        except ValueError as exc:
+            self.note_line = f"❌ {exc}"
+            return await self.refresh(interaction)
         e = discord.Embed(
             title="🎟️  Code created", colour=0x2ECC71,
             description=f"## `{R._pretty(key)}`\n\n{R.describe(entry['rewards'])}")

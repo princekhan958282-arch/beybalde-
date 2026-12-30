@@ -97,7 +97,9 @@ class _StaffPanelSpec(K.PanelSpec):
         ctx = A.ActionCtx(bot=panel.bot, guild=panel.guild, invoker=panel.invoker,
                           invoker_id=getattr(panel.invoker, "id", 0), target=panel.target,
                           target_id=panel.target_id, amount=panel.amount, text=panel.text,
-                          channel=panel.channel, guild_choice=panel.guild_choice)
+                          channel=panel.channel, guild_choice=panel.guild_choice,
+                          corruption_form=(getattr(panel, "corruption_form", None)
+                                           if self.scope == "admin" and action.key == "givebey" else None))
         result = await A.run(action.key, ctx, scope=self.scope)
         log.info("[%s] %s ran %s → %s", self.scope, getattr(panel.invoker, "id", "?"), action.key,
                  "ok" if result.ok else "refused")
@@ -133,9 +135,79 @@ def _as_panel_action(a: A.Action) -> K.PanelAction:
                          draft=(A.update_note if a.key == "announce_update" else None))
 
 
+class _CorruptionGrantSelect(discord.ui.Select):
+    def __init__(self, panel):
+        from utils import corruption_awards as CA
+        chosen = panel.corruption_form or CA.NORMAL
+        super().__init__(placeholder="Corruption form (optional)", row=4,
+                         options=[discord.SelectOption(label=label, value=key, default=key == chosen)
+                                  for key, label in CA.choices()])
+        self.panel = panel
+
+    @K.guard
+    async def callback(self, interaction):
+        from utils import corruption_awards as CA
+        if (interaction.user.id != self.panel.invoker.id or not A.is_owner(interaction.user)
+                or self.panel.action_key != "givebey"):
+            return await interaction.response.send_message("Not authorized for this grant.", ephemeral=True)
+        self.panel.corruption_form = CA.selection(self.values[0])
+        await self.panel.refresh(interaction)
+
+
+class _AdminGiveBeyModal(K.InputModal):
+    def __init__(self, panel, action):
+        super().__init__(panel, action)
+        self.chosen = panel.corruption_form
+        self.target_id = panel.target_id
+        from utils import corruption_awards as CA
+        self.title = f"Give Beyblade ({CA.label(self.chosen) or 'Normal'})"
+
+    @K.guard
+    async def on_submit(self, interaction):
+        if (interaction.user.id != self.panel.invoker.id or not A.is_owner(interaction.user)
+                or self.panel.action_key != "givebey"
+                or self.panel.target_id != self.target_id
+                or self.panel.corruption_form != self.chosen):
+            return await interaction.response.send_message("Grant selection changed. Reopen the action.", ephemeral=True)
+        await super().on_submit(interaction)
+
+
+class _AdminGiveBeyRun(K.RunButton):
+    @K.guard
+    async def callback(self, interaction):
+        panel = self.panel
+        action = panel.selected()
+        if (interaction.user.id != panel.invoker.id or not A.is_owner(interaction.user)
+                or action is None or action.key != "givebey"):
+            return await interaction.response.send_message("Not authorized for this grant.", ephemeral=True)
+        if panel.target_id is None:
+            return await interaction.response.send_message("Pick a recipient first.", ephemeral=True)
+        await interaction.response.send_modal(_AdminGiveBeyModal(panel, action))
+
+
 class AdminPanel(K.PanelView):
     def __init__(self, bot, invoker, guild, channel):
+        self.corruption_form = None
         super().__init__(AdminSpec(), bot, invoker, guild, channel)
+
+    def build(self):
+        if self.action_key != "givebey":
+            self.corruption_form = None
+        super().build()
+        if self.action_key == "givebey" and A.is_owner(self.invoker):
+            for child in list(self.children):
+                if isinstance(child, (K.RunButton, K.CloseButton)):
+                    self.remove_item(child)
+            self.add_item(_AdminGiveBeyRun(self))
+            self.add_item(K.CloseButton(self))
+            self.add_item(_CorruptionGrantSelect(self))
+
+    def embed(self):
+        e = super().embed()
+        if self.action_key == "givebey" and A.is_owner(self.invoker):
+            from utils import corruption_awards as CA
+            e.add_field(name="Corruption form", value=CA.label(self.corruption_form) or "Normal", inline=False)
+        return e
 
 
 class StaffPanel(K.PanelView):
