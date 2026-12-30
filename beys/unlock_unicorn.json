@@ -17,10 +17,10 @@
   "ability": {
     "name": "Unicorn Reversal",
     "trigger": "on_defense_win",
-    "description": "Every Defense win grants 1 Horn Charge (max 2). At 2 charges, the next hit Unicorn takes is softened by 25%, 35% of that hit is reflected back, and Unicorn restores 2 Stability. The Horn Charges are then consumed.",
+    "description": "Every Defense win banks 1 Horn Charge at round end (max 2). With 2 charges, the next incoming hit in a later round is softened by 25%, reflects 35% of that hit, and restores 2 Stability; consumes both charges. Choosing a charged Alicorn Launch uses them for its Special instead.",
     "rules": [
       {
-        "when": "on_defense_win",
+        "when": "on_round_end",
         "do": [
           {
             "op": "gain_counter",
@@ -31,7 +31,17 @@
             "emoji": "🦄"
           }
         ],
-        "_name": "Unicorn Reversal — Charge"
+        "_name": "Unicorn Reversal — Charge",
+        "if": [
+          {
+            "cond": "move_is",
+            "value": "defense"
+          },
+          {
+            "cond": "matchup_is",
+            "value": "win"
+          }
+        ]
       },
       {
         "when": "on_take_damage",
@@ -72,10 +82,10 @@
     {
       "name": "Unicorn Reversal",
       "trigger": "on_defense_win",
-      "description": "Every Defense win grants 1 Horn Charge (max 2). At 2 charges, the next hit Unicorn takes is softened by 25%, 35% of that hit is reflected back, and Unicorn restores 2 Stability. The Horn Charges are then consumed.",
+      "description": "Every Defense win banks 1 Horn Charge at round end (max 2). With 2 charges, the next incoming hit in a later round is softened by 25%, reflects 35% of that hit, and restores 2 Stability; consumes both charges. Choosing a charged Alicorn Launch uses them for its Special instead.",
       "rules": [
         {
-          "when": "on_defense_win",
+          "when": "on_round_end",
           "do": [
             {
               "op": "gain_counter",
@@ -86,7 +96,17 @@
               "emoji": "🦄"
             }
           ],
-          "_name": "Unicorn Reversal — Charge"
+          "_name": "Unicorn Reversal — Charge",
+          "if": [
+            {
+              "cond": "move_is",
+              "value": "defense"
+            },
+            {
+              "cond": "matchup_is",
+              "value": "win"
+            }
+          ]
         },
         {
           "when": "on_take_damage",
@@ -126,7 +146,7 @@
     {
       "name": "Alicorn Launch",
       "trigger": "on_special",
-      "description": "A grounding horn-first launch that restores 3 Stability. If Unicorn fires it while holding 2 Horn Charges, the strike adds 50% of its Defense as bonus damage and grants 20% damage reduction for 1 turn, consuming the charges.",
+      "description": "Restores 3 Stability. If Unicorn chooses Special with 2 Horn Charges, reserve and consume those charges at the start of the round; adds 50% of its Defense as bonus damage and reduces incoming damage by 20% for that round.",
       "rules": [
         {
           "when": "on_special",
@@ -139,12 +159,42 @@
           "_name": "Alicorn Launch — Stabilise"
         },
         {
-          "when": "on_special",
+          "when": "on_round_start",
           "if": [
+            {
+              "cond": "my_move_is",
+              "value": "special"
+            },
             {
               "cond": "counter_at_least",
               "name": "horn_charge",
               "value": 2
+            }
+          ],
+          "do": [
+            {
+              "op": "reset_counter",
+              "name": "horn_charge"
+            },
+            {
+              "op": "reduce_damage_pct_turns",
+              "value": 20,
+              "turns": 1
+            },
+            {
+              "op": "start_cooldown",
+              "name": "alicorn_release_ready",
+              "turns": 1
+            }
+          ],
+          "_name": "Alicorn Launch — Horn Release"
+        },
+        {
+          "when": "on_special",
+          "if": [
+            {
+              "cond": "on_cooldown",
+              "name": "alicorn_release_ready"
             }
           ],
           "do": [
@@ -154,13 +204,9 @@
               "scale": 0.5
             },
             {
-              "op": "reduce_damage_pct_turns",
-              "value": 20,
-              "turns": 1
-            },
-            {
-              "op": "reset_counter",
-              "name": "horn_charge"
+              "op": "start_cooldown",
+              "name": "alicorn_release_ready",
+              "turns": 0
             }
           ],
           "_name": "Alicorn Launch — Horn Release"

@@ -1833,6 +1833,13 @@ class BattleSession:
                     self.bot.dispatch("beycord_stamina_move", int(key))
                 except Exception:
                     pass
+        # Resource rewards authored for round end become spendable only
+        # after both sides' moves and hits have resolved.
+        for key, other, blade, move, matchup in (
+            (k1, k2, b1, m1, matchup_p1), (k2, k1, b2, m2, matchup_p2)
+        ):
+            self.ability._fire('on_round_end', key, other, blade, move,
+                               matchup, 0, 0, round_log)
         tactical.round_end(k1, k2, m1, m2, matchup_p1, round_log)
         tactical.round_end(k2, k1, m2, m1, matchup_p2, round_log)
 
