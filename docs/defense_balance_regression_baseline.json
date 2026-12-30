@@ -41,6 +41,12 @@
       "previous_sha256": "e5b13e23428cb321c160d30cfd28509a75bea61a8006ea2ecbcc2d16ff18ff1c",
       "sha256": "5390364e785a7dc1a2054dd07255b695c579518f6d6d402f89f4fb04bd9e58e7",
       "reason": "Scale Chain Blade guard by maximum HP, cap accumulated shields, and reflect 5% additional landed HP damage."
+    },
+    "BB030": {
+      "name": "Jet Wyvern",
+      "previous_sha256": "715b1f7d6669a9ca2b4d6e01cc00cca365196239a53aeabe89b087550a705ed9",
+      "sha256": "5d86b496b0037ccf69f9dc5e1b378bf246998b437c79d27f67cca8eaefa762f0",
+      "reason": "Restore authored per-landed-hit Afterburn chance/cap and bank pierce for next normal Attack; retain original stats and legacy co-op metadata. Add user-requested Supersonic Barrier: 20% damage reduction, 24% actual HP damage reflection."
     }
   }
 }
