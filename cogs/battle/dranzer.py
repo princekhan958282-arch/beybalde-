@@ -290,7 +290,8 @@ class DranzerRuntime:
         sm.stamina[key] = recover_resource(sm.stamina[key], sm.cap_for(key), amount)
 
     def burn(self, key, other):
-        if self.s.status.is_invulnerable(other): return
+        from .unknown_org import active as divine_immune
+        if divine_immune(self.s, other) or self.s.status.is_invulnerable(other): return
         burns = self.states[key].setdefault('burns', [])
         live = [e for e in burns if e['target'] == other and e['until'] >= self.s.round]
         entry = {'target': other, 'until': self.s.round + 1}

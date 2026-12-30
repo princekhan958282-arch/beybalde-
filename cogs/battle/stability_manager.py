@@ -288,7 +288,8 @@ class StabilityManager:
 
     def check_ring_out(self, key: str) -> bool:
         """Return True if this Bey's stability has reached zero (ring-out)."""
-        return self.stability.get(key, 1) <= 0
+        from .unknown_org import is_blade
+        return not is_blade(getattr(self, "_blades", {}).get(key)) and self.stability.get(key, 1) <= 0
 
     def pct(self, key: str) -> float:
         """Stability as a fraction of this blade's own bar.
@@ -299,6 +300,9 @@ class StabilityManager:
         comparable. AbilityEngine._stability_pct now delegates here so the
         engine's conditions and the damage gradient read one definition.
         """
+        from .unknown_org import is_blade
+        if is_blade(getattr(self, "_blades", {}).get(key)):
+            return 1.0
         try:
             mx = self.max.get(key) or STABILITY_DEFAULT
             return self.stability.get(key, 0) / mx
@@ -384,6 +388,9 @@ class StabilityManager:
         stability deltas are reduced by that percentage (only when the
         effects gate is active for this matchup).
         """
+        from .unknown_org import is_blade
+        if is_blade(getattr(self, "_blades", {}).get(key)):
+            return []
         # Check burst resistance on negative deltas only
         original_delta = delta
         tactical = getattr(self, 'tactical_runtime', None)

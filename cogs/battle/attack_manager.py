@@ -161,7 +161,9 @@ class AttackManager:
     def _apply_def_ignore_to_ostats(
         self, okey: str, ostats: dict, def_ignore: float, *, attacker_key=None
     ) -> dict:
-        from . import azeroth
+        from . import azeroth, unknown_org
+        if unknown_org.active(self.session, okey):
+            return ostats
         genuine_set = (attacker_key is not None and azeroth.is_veyrath_bey(self.session, attacker_key))
         if self._negates_crit(okey):
             return (azeroth.pierce_stats(ostats, azeroth.defense_pierce(self.session, attacker_key, okey))
@@ -270,7 +272,9 @@ class AttackManager:
         if not hasattr(self, 'pending_nth_hits'):
             self.pending_nth_hits = {}
         self.pending_nth_hits.pop(mkey, None)
-        from . import requiem
+        from . import requiem, unknown_org
+        if mmove == unknown_org.FROZEN and getattr(self.session, "_org_compressed", False):
+            return 0, 0, "mirror", []
         whip_strike = requiem.button_attack(self.session, mkey, mmove)
 
         # ── Non-combat moves: no damage, but abilities STILL run ─────────────
@@ -784,7 +788,7 @@ class AttackManager:
         self.committed_hits = {k: direct.pop(k, 0) for k in (k1, k2)}
         self.committed_counters = {k1: 0, k2: 0}
         from . import wolborg
-        if m1 not in (MOVE_STAMINA, MOVE_CHARGE) or whip1:
+        if m1 not in (MOVE_STAMINA, MOVE_CHARGE, "time_frozen") or whip1:
             dmg_p1, true_part = self._incoming_attack_parts(k1, k2, m1, dmg_p1, logs)
             raw_p1 = dmg_p1
             dmg_p1, _ctr, _avl = AVC.absorb_incoming(self.session, k2, k1, dmg_p1,
@@ -824,7 +828,7 @@ class AttackManager:
                 wolborg.true_frost_reflect(self.session, k2, k1, raw_p1, logs)
                 if m2 == MOVE_DEFENSE or matchup_p1 == "lose":
                     wolborg.add_stack(self.session, k2, logs, reason="block/deflect")
-        if m2 not in (MOVE_STAMINA, MOVE_CHARGE) or whip2:
+        if m2 not in (MOVE_STAMINA, MOVE_CHARGE, "time_frozen") or whip2:
             dmg_p2, true_part = self._incoming_attack_parts(k2, k1, m2, dmg_p2, logs)
             raw_p2 = dmg_p2
             dmg_p2, _ctr, _avl = AVC.absorb_incoming(self.session, k1, k2, dmg_p2,

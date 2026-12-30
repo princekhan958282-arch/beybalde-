@@ -516,3 +516,9 @@ class UnknownOpponent(LeagueOpponent):
         elif move not in legal:
             move = next(m for m in reversed(_FALLBACK_ORDER) if m in legal)
         return guard_ringout(session, self.key, okey, move, legal, values)
+
+
+class UnknownOrgOpponent(LeagueOpponent):
+    """The shadow's authored attacks; Judgements are a separate encounter event."""
+    async def choose(self, session):
+        return "attack" if session.stamina_manager.can_afford(self.key, "attack") else "stamina"

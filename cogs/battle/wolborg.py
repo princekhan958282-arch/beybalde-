@@ -220,6 +220,9 @@ def awaken(session, key: str, logs: Optional[list[str]] = None) -> tuple[bool, s
 
 
 def apply_chilled(session, target_key: str, *, awakened: bool = False, logs: Optional[list[str]] = None) -> None:
+    from .unknown_org import active as divine_immune
+    if divine_immune(session, target_key):
+        return
     st = get_state(session, target_key)
     new_mod = CHILLED_AWAKENED_ATK_MOD if awakened else CHILLED_BASE_ATK_MOD
     st["chilled_turns"] = CHILLED_TURNS
@@ -236,6 +239,9 @@ def apply_chilled(session, target_key: str, *, awakened: bool = False, logs: Opt
 
 
 def apply_frozen_lock(session, target_key: str, logs: Optional[list[str]] = None) -> None:
+    from .unknown_org import active as divine_immune
+    if divine_immune(session, target_key):
+        return
     st = get_state(session, target_key)
     st["frozen_lock_turns"] = FROZEN_LOCK_TURNS
     if logs is not None:
@@ -324,8 +330,9 @@ def apply_left_spin_steal(session, k1: str, k2: str, logs: list[str]) -> None:
     sm = getattr(session, "stamina_manager", None)
     if sm is None:
         return
+    from .unknown_org import active as divine_immune
     for wkey, okey in ((k1, k2), (k2, k1)):
-        if not owned(session, wkey):
+        if divine_immune(session, okey) or not owned(session, wkey):
             continue
         if not _is_left_spin((session.blades or {}).get(okey)):
             continue

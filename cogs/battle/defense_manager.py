@@ -109,6 +109,9 @@ class DefenseManager:
         already running (so stacking doesn't reset a longer existing grind).
         Returns log lines.
         """
+        from .unknown_org import active as divine_immune
+        if divine_immune(self.session, stamina_user_key):
+            return []
         from .purification import reduce_debuff
         turns = int(reduce_debuff(self.session, stamina_user_key, self.calc_grind_duration(def_stat)))
         self.grind_turns[stamina_user_key] = max(
@@ -145,6 +148,9 @@ class DefenseManager:
         Calling code should replace its local ``ostats`` with the returned dict.
         """
         logs   = []
+        from .unknown_org import active as divine_immune
+        if divine_immune(self.session, okey):
+            return dict(ostats), logs
         ab_eng = self.session.ability
 
         # 1. Full pierce removes defensive advantage, not the denominator.

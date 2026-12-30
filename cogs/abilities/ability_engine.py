@@ -499,6 +499,10 @@ class AbilityEngine:
         which is exactly how one debuff path ends up honouring a ward the
         other two ignore.
         """
+        from cogs.battle.unknown_org import active as divine_immune
+        if divine_immune(self.session, key):
+            logs.append("🌑 **Divine Immunity** — effect rejected!")
+            return True
         if purification.active(self.session, key):
             return False  # Domain replaces Horn immunity with half-strength debuffs.
         if self.debuff_immune.get(key):
@@ -1817,6 +1821,9 @@ class AbilityEngine:
 
             # ── resources ────────────────────────────────────────────────────
             elif kind == "drain_stamina":
+                from cogs.battle.unknown_org import active as divine_immune
+                if divine_immune(self.session, okey):
+                    continue
                 try:
                     sm   = self.session.stamina_manager
                     # Target's stamina-drain resistance softens the steal.
@@ -2282,6 +2289,9 @@ class AbilityEngine:
             elif kind == "queue_chain":
                 self.session.chain_handler.queue(key, op.get("steps", []))
             elif kind == "disable_ability_2":
+                from cogs.battle.unknown_org import active as divine_immune
+                if divine_immune(self.session, okey):
+                    continue
                 self.ability_2_disabled[okey] = True
                 logs.append(f"🚫 **{ab_name}** — enemy's 2nd ability disabled!")
             elif kind == "log":

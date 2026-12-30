@@ -79,7 +79,10 @@ class AttritionSystem:
                 "bleeds every round and each Bey leans into its nature."
             )
 
+        from .unknown_org import active as divine_immune
         for key, blade in blades.items():
+            if divine_immune(self.session, key):
+                continue
             if self.session.hp.get(key, 0) <= 0:
                 continue
             name = (blade or {}).get("name", "Unknown")
