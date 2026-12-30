@@ -362,6 +362,20 @@ class RecoveryUITests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(0 < cost < 500_000 for cost in PACK_PRICE.values()))
         self.assertEqual(int(PACK_PRICE['mlbb'] * DUPE_REFUND_RATE['MLBB']), 90_000)
 
+    async def test_season1_pack_open_without_story_clear(self):
+        from cogs.avatar.avatar_shop import AvatarShop, PACK_PRICE
+        from cogs.story import story_data as SD
+        await DB.mutate_user(101, lambda p: p.update(coins=PACK_PRICE['season1']))
+        self.assertFalse(SD.season_complete(await DB.get_user(101), 1))
+        shop = AvatarShop(SimpleNamespace())
+        ctx = SimpleNamespace(author=SimpleNamespace(id=101), message=SimpleNamespace(id=124),
+                              channel=SimpleNamespace(id=456), send=AsyncMock())
+        with patch('cogs.avatar.avatar_rewards.present', AsyncMock()):
+            await shop.buy_pack.callback(shop, ctx, 'season1')
+        p = await DB.get_user(101)
+        self.assertEqual(p['coins'], 0)
+        self.assertEqual(len(p['avatar_rewards']), 1)
+
     async def test_pack_purchase_retry_and_keep_do_not_refund(self):
         from cogs.avatar.avatar_shop import AvatarShop, PACK_PRICE
         await DB.mutate_user(101,lambda p:p.update(coins=1000000))

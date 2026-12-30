@@ -546,11 +546,13 @@ async def suite() -> None:
     check("...and is released if the grant raises",
           "release_claim" in aw)
 
-    # ── 10. the Season 1 gate ────────────────────────────────────────────────
-    print("\n── 10. the shop stays shut until Season 1 is done ──────────────")
+    # ── 10. Season 1 purchase availability ──────────────────────────────
+    print("\n── 10. the banner is open without story progression ─────────────")
     empty: dict = {}
-    check("a fresh player cannot buy the Season 1 pack",
+    check("a fresh player has not completed Season 1",
           not SD.season_complete(empty))
+    check("the Season 1 pack has no story purchase gate",
+          "season1" not in SHOP.PACK_REQUIRES)
     full = {}
     for n in range(1, 9):
         SD.record_clear(full, SD.NORMAL, n)
@@ -560,26 +562,6 @@ async def suite() -> None:
           and not SD.chapter_complete(full, SD.XENDER)
           and not SD.season_complete(full),
           SD.season_progress(full))
-    check("...and the lock text says how far along they are",
-          "1/2" in SHOP.PACK_REQUIRES["season1"][1](full),
-          SHOP.PACK_REQUIRES["season1"][1](full))
-    check("no other pack is gated", set(SHOP.PACK_REQUIRES) == {"season1"})
-    buy_src = H.inspect.getsource(SHOP.AvatarShop.buy_pack.callback)
-    check("the gate is checked before any coins move",
-          buy_src.index("PACK_REQUIRES") < buy_src.index("_deduct_coins"),
-          (buy_src.index("PACK_REQUIRES"), buy_src.index("_deduct_coins")))
-    check("...and before the balance check, so a locked pack never says "
-          "'not enough coins'",
-          buy_src.index("PACK_REQUIRES") < buy_src.index("coins < price"))
-    # and it opens on its own when the Dojo lands
-    _real_cc = SD.chapter_complete
-    SD.chapter_complete = lambda p, k: True
-    try:
-        check("with the Dojo shipped and cleared, Season 1 completes and the "
-              "pack unlocks", SD.season_complete(full)
-              and SHOP.PACK_REQUIRES["season1"][0](full))
-    finally:
-        SD.chapter_complete = _real_cc
 
     # ── 11. the ordinary avatar commands reach them ──────────────────────────
     print("\n── 11. the cards behave like every other card ──────────────────")

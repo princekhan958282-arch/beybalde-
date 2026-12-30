@@ -270,27 +270,9 @@ PACK_PULLS: dict[str, int] = {
     "bit_beast": 1,
 }
 
-# What a pack needs before it can be bought at all, checked BEFORE any coins
-# move. `None` — every pack that existed before Season 1 — is always open.
-# Each entry is `(predicate(profile) -> bool, reason_if_locked(profile) -> str)`.
-
-
-def _season1_open(profile: dict) -> bool:
-    from cogs.story import story_data as SD
-    return SD.season_complete(profile, 1)
-
-
-def _season1_reason(profile: dict) -> str:
-    from cogs.story import story_data as SD
-    done, total = SD.season_progress(profile, 1)
-    return (f"🔒 Finish **Beyblade Burst Season 1** first — "
-            f"**{done}/{total}** chapters cleared. "
-            f"(`;story` → 🏫 Beyblade Burst School)")
-
-
-PACK_REQUIRES: dict[str, tuple] = {
-    "season1": (_season1_open, _season1_reason),
-}
+# Optional purchase requirements. All current banners are available to every
+# player; Original Generation retains its separate purchase cooldown.
+PACK_REQUIRES: dict[str, tuple] = {}
 
 
 def _pull_from_pool(
