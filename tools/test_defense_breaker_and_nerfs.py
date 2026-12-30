@@ -241,5 +241,193 @@ class TestDefenseBreakerAndNerfs(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(s.atk_vs_def_streak.get((k_atk, k_def)), 0)
 
 
+
+class TestCyclicDefenseKits(unittest.IsolatedAsyncioTestCase):
+    """Run the corrected Legendary defenders through actual rounds and gates."""
+
+    async def build(self, name, *, level=100, legacy=False, opponent="Victory Valkyrie"):
+        from tools.sim_battle_ticks import STORE
+        from utils import database as DB
+        blade = copy.deepcopy(get_beyblade(name))
+        if legacy:
+            blade["abilities"][0].pop("rules", None)
+            blade["ability"] = copy.deepcopy(blade["abilities"][0])
+        enemy = copy.deepcopy(get_beyblade(opponent))
+        enemy["abilities"], enemy["ability"] = [], {}
+        for key, card in (("5011", blade), ("5012", enemy)):
+            profile = DB._default_profile(key)
+            profile.update(inventory=[card["name"]], active_beyblade=card["name"])
+            STORE.put_one(key, profile)
+        s = await BattleSession.create(
+            None, FakeChannel(), FakePlayer(5011, "Defender"), FakePlayer(5012, "Attacker"),
+            blade, enemy, payout=False, avatars_enabled=False, bey_level=level)
+        s.type_gimmicks.rng = lambda: .99
+        for key in ("5011", "5012"):
+            s.stability_manager.max[key] = 500
+        s.hp["5011"] -= 300  # leave room for actual healing
+        return s
+
+    def desc(self, s):
+        return "\n".join(item["embed"].description or "" for item in s.channel.sent
+                         if item.get("embed") is not None)
+
+    async def play(self, s, dmove=MOVE_DEFENSE, emove=MOVE_ATTACK):
+        d, e = "5011", "5012"
+        # Replenish test gauges only, so repeated rounds isolate the kit rather
+        # than a premature stamina/ring-out. The actual combat stats remain
+        # level-normalized and the ordinary move resolver does all damage.
+        for key in (d,e):
+            s.stamina_manager.stamina[key] = s.stamina_manager.cap_for(key)
+            s.stability_manager.stability[key] = s.stability_manager.max[key]
+            s.stamina_manager.gauge[key] = 150
+        s.moves = {d:dmove, e:emove}
+        s.channel.sent.clear()
+        with patch("random.random", return_value=.99), \
+                patch.object(s.ability, "_heal", wraps=s.ability._heal) as heal, \
+                patch.object(s.status, "add_shield", wraps=s.status.add_shield) as shield:
+            await s._resolve_round()
+        self.assertFalse(s.finished, self.desc(s))
+        return heal.call_args_list, shield.call_args_list, self.desc(s)
+
+    async def test_legacy_dynamite_reproduces_permanent_growth(self):
+        # Removing only explicitly corrected rules reproduces the exact
+        # unchanged legacy metadata converter, not a made-up baseline.
+        s = await self.build("Dynamite Kerbeus", legacy=True)
+        for _ in range(3):
+            await self.play(s)
+        self.assertGreaterEqual(s.status.get_buff_bonus("5011", "attack"), 60)
+        self.assertTrue(any(b["rounds_left"] > 90 for b in s.status.active_buffs["5011"]))
+
+    async def test_dynamite_real_cycle_and_scaling(self):
+        import math
+        d, name = "5011", "triple_head_cycle"
+        for lv in (1, 50, 100):
+            with self.subTest(level=lv):
+                s = await self.build("Dynamite Kerbeus", level=lv)
+                mx=s.max_hp_per_player[d]
+                h, shield, log=await self.play(s)
+                self.assertEqual(s.ability.counters[(d,name)],1)
+                self.assertEqual([call.args[1] for call in h if call.args[0]==d], [math.ceil(mx*.03)])
+                self.assertFalse(shield)
+                self.assertNotIn("TRUE damage!", log)
+                self.assertEqual(s.status.get_buff_bonus(d,"attack"),0)
+
+                # A Defense mirror and unrelated move must not advance the head.
+                await self.play(s,MOVE_DEFENSE,MOVE_DEFENSE)
+                await self.play(s,MOVE_CHARGE,MOVE_STAMINA)
+                self.assertEqual(s.ability.counters[(d,name)],1)
+                h, shield, log=await self.play(s)
+                self.assertEqual(s.ability.counters[(d,name)],2)
+                self.assertFalse(h)
+                self.assertEqual([call.args[1] for call in shield if call.args[0]==d], [math.ceil(mx*.04)])
+                self.assertNotIn("TRUE damage!", log)
+                self.assertEqual(s.status.get_buff_bonus(d,"attack"),0)
+
+                h, shield, log=await self.play(s)
+                self.assertEqual(s.ability.counters[(d,name)],0)
+                self.assertFalse(h)
+                self.assertFalse(shield)
+                self.assertIn("30 TRUE damage!",log)
+                self.assertIn("TRIPLE FURY",log)
+                for stat in ("attack","defense","stamina"):
+                    self.assertEqual(s.status.get_buff_bonus(d,stat),20)
+                entries=[b for b in s.status.active_buffs[d] if b["source"].startswith("triple_fury:")]
+                self.assertEqual(len(entries),3)
+                self.assertEqual({b["rounds_left"] for b in entries},{3})
+                # Buffs age at the next round boundary; both following full
+                # rounds see +20 and the third sees none.
+                for rounds in (2,1):
+                    await self.play(s,MOVE_CHARGE,MOVE_CHARGE)
+                    self.assertEqual(s.status.get_buff_bonus(d,"attack"),20)
+                    self.assertEqual({b["rounds_left"] for b in s.status.active_buffs[d]
+                                      if b["source"].startswith("triple_fury:")},{rounds})
+                await self.play(s,MOVE_CHARGE,MOVE_CHARGE)
+                self.assertEqual(s.status.get_buff_bonus(d,"attack"),0)
+
+    async def test_dynamite_cooldown_refresh_cap_and_copy(self):
+        import math
+        from cogs.story.unknown import original_bey
+        d,e,name="5011","5012","triple_head_cycle"
+        s=await self.build("Dynamite Kerbeus")
+        b=s.blades[d]
+        # The first actual Defense win arms the 1-round dispatch cooldown.
+        # Repeating the same callback cannot advance another head or heal twice.
+        await self.play(s)
+        s.ability._fire("on_defense_win",d,e,b,"defense","win",0,0,[])
+        s.ability._fire("on_defense_win",d,e,b,"defense","win",0,0,[])
+        self.assertEqual(s.ability.counters[(d,name)],2)
+        # The new round can run once, but its duplicate cannot run again.
+        s.ability.tick_extras()
+        s.ability.counters[(d,name)]=1
+        cap=math.floor(s.max_hp_per_player[d]*.08)
+        s.status.shield_hp[d]=cap-1
+        s.ability._fire("on_defense_win",d,e,b,"defense","win",0,0,[])
+        self.assertEqual(s.status.get_shield(d),cap)
+        s.ability.tick_extras()
+        s.ability._fire("on_defense_win",d,e,b,"defense","win",0,0,[])
+        s.status.add_buff(d,"attack",11,99,source="unrelated")
+        s.ability.tick_extras()
+        s.ability.counters[(d,name)]=2  # force an overlapping third head
+        s.ability._fire("on_defense_win",d,e,b,"defense","win",0,0,[])
+        self.assertEqual(s.status.get_buff_bonus(d,"attack"),31)
+        self.assertEqual(s.status.get_buff_bonus(d,"defense"),20)
+        self.assertEqual(len([x for x in s.status.active_buffs[d]
+                              if x["source"].startswith("triple_fury:")]),3)
+        fresh=await self.build("Dynamite Kerbeus")
+        self.assertEqual(fresh.ability.counters.get((d,name),0),0)
+        self.assertEqual(fresh.status.get_buff_bonus(d,"attack"),0)
+        copied,_=original_bey(1,b)
+        self.assertEqual(copied["abilities"][0]["rules"],b["abilities"][0]["rules"])
+
+    async def test_wind_guard_and_one_use_bank(self):
+        d,e="5011","5012"
+        s=await self.build("Wind Knight",opponent="Draciel G")
+        b=s.blades[d]
+        s.moves={d:"defense",e:"attack"}
+        dmg,_=s.ability._fire_defensive(d,e,b,"attack","lose",100,0,[])
+        self.assertEqual(dmg,67)  # 25 flat, then 10% of the remaining 75 (ceil)
+        s.moves={d:"charge",e:"attack"}
+        dmg,_=s.ability._fire_defensive(d,e,b,"attack","win",100,0,[])
+        self.assertEqual(dmg,75)
+        for count in (1,2,0):
+            await self.play(s)
+            self.assertEqual(s.ability.counters[("5011","wing_guard_streak")],count)
+        self.assertEqual(s.ability.counters[(d,"wing_dive_ready")],1)
+        self.assertEqual(s.status.get_buff_bonus(d,"attack"),35)
+        # Special must not steal a banked normal Attack pierce.
+        await self.play(s,"special",MOVE_STAMINA)
+        self.assertEqual(s.ability.counters[(d,"wing_dive_ready")],1)
+        self.assertEqual(s.status.get_buff_bonus(d,"attack"),35)
+        await self.play(s,MOVE_CHARGE,MOVE_CHARGE)
+        self.assertEqual(s.ability.counters[(d,"wing_dive_ready")],1)
+        self.assertEqual(s.status.get_buff_bonus(d,"attack"),35)
+        manager=s.defense_manager
+        original=manager.preprocess_defender_stats
+        observations=[]
+        def inspect(*args,**kwargs):
+            result=original(*args,**kwargs)
+            if args[0]==d:
+                observations.append(result[0].get("_ignore_defense",False))
+            return result
+        with patch.object(manager,"preprocess_defender_stats",side_effect=inspect):
+            await self.play(s,MOVE_ATTACK,MOVE_DEFENSE)
+            self.assertEqual(s.ability.counters[(d,"wing_dive_ready")],0)
+            self.assertEqual(s.status.get_buff_bonus(d,"attack"),0)
+            await self.play(s,MOVE_ATTACK,MOVE_CHARGE)
+        self.assertEqual(observations,[True,False])
+
+    def test_legacy_coop_approximation_is_unchanged(self):
+        from cogs.battle.boss.blade_abilities import kit_for
+        for name in ("Dynamite Kerbeus","Wind Knight"):
+            b=copy.deepcopy(get_beyblade(name))
+            old=copy.deepcopy(b)
+            old["abilities"][0].pop("rules",None)
+            old["ability"]=copy.deepcopy(old["abilities"][0])
+            before,after=kit_for(old),kit_for(b)
+            for attr in ("stat_mult","low_hp_mult","reduction","dmg_amp","reflect",
+                         "heal_pct","true_damage","flat_damage","flat_reduction"):
+                self.assertEqual(getattr(before,attr),getattr(after,attr), (name,attr))
+
+
 if __name__ == "__main__":
     unittest.main()

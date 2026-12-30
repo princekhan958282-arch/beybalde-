@@ -345,6 +345,11 @@ class BladeKit:
         """Read the rules/do/op DSL. Returns True if anything applied."""
         touched = False
         for rule in ability.get("rules") or []:
+            # Stateful normal-battle kits may preserve a separate legacy
+            # approximation. Do not flatten their per-round/counter-gated
+            # buffs and true damage into permanent co-op boss modifiers.
+            if rule.get("legacy_boss_omit"):
+                continue
             if any(isinstance(c, dict) and c.get("cond") == "mode_is" for c in (rule.get("if") or [])):
                 continue
             when = str(rule.get("when") or "").lower()

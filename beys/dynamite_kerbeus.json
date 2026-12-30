@@ -17,7 +17,7 @@
   "ability": {
     "name": "Triple Head Retaliation",
     "trigger": "on_defense_win",
-    "description": "Each successful defense triggers one of Kerbeus's three heads (cycles through): Head 1 heals 25 HP; Head 2 grants a 30 HP shield; Head 3 deals 30 true damage to the attacker. After all three heads activate, Kerbeus enters TRIPLE FURY for 2 turns — all stats +20.",
+    "description": "Each successful Defense advances one of three heads (once per round): Head 1 heals 3% of maximum HP; Head 2 grants a shield worth 4% of maximum HP (total shields capped at 8%); Head 3 deals 30 true damage. After Head 3, enter TRIPLE FURY: +20 ATK, DEF and STA for the next 2 full rounds, then restart the cycle. Fury refreshes but never stacks.",
     "head_1_heal": 25,
     "head_2_shield": 30,
     "head_3_true_dmg": 30,
@@ -32,6 +32,168 @@
         "duration": 2,
         "once": false,
         "_note": "Triple Fury: +20 all stats for 2 turns after 3 heads activated"
+      }
+    ],
+    "rules": [
+      {
+        "when": "on_defense_win",
+        "cooldown": 1,
+        "legacy_boss_omit": true,
+        "do": [
+          {
+            "op": "gain_counter",
+            "name": "triple_head_cycle",
+            "amount": 1,
+            "max": 3,
+            "label": "Head",
+            "emoji": "🐕"
+          },
+          {
+            "op": "heal_pct",
+            "value": 3,
+            "_if": [
+              {
+                "cond": "counter_at_least",
+                "name": "triple_head_cycle",
+                "value": 1
+              },
+              {
+                "cond": "counter_below",
+                "name": "triple_head_cycle",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "op": "log",
+            "text": "🐕 **Head 1** — the guardian recovers!",
+            "_if": [
+              {
+                "cond": "counter_at_least",
+                "name": "triple_head_cycle",
+                "value": 1
+              },
+              {
+                "cond": "counter_below",
+                "name": "triple_head_cycle",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "op": "shield_pct",
+            "value": 4,
+            "of": "max_hp",
+            "cap_max_hp_pct": 8,
+            "_if": [
+              {
+                "cond": "counter_at_least",
+                "name": "triple_head_cycle",
+                "value": 2
+              },
+              {
+                "cond": "counter_below",
+                "name": "triple_head_cycle",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "op": "log",
+            "text": "🐕 **Head 2** — the guardian braces!",
+            "_if": [
+              {
+                "cond": "counter_at_least",
+                "name": "triple_head_cycle",
+                "value": 2
+              },
+              {
+                "cond": "counter_below",
+                "name": "triple_head_cycle",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "op": "true_damage",
+            "value": 30,
+            "_if": [
+              {
+                "cond": "counter_at_least",
+                "name": "triple_head_cycle",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "op": "buff",
+            "stat": "attack",
+            "amount": 20,
+            "turns": 2,
+            "starts_next_round": true,
+            "refresh_source": "triple_fury:attack",
+            "_if": [
+              {
+                "cond": "counter_at_least",
+                "name": "triple_head_cycle",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "op": "buff",
+            "stat": "defense",
+            "amount": 20,
+            "turns": 2,
+            "starts_next_round": true,
+            "refresh_source": "triple_fury:defense",
+            "_if": [
+              {
+                "cond": "counter_at_least",
+                "name": "triple_head_cycle",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "op": "buff",
+            "stat": "stamina",
+            "amount": 20,
+            "turns": 2,
+            "starts_next_round": true,
+            "refresh_source": "triple_fury:stamina",
+            "_if": [
+              {
+                "cond": "counter_at_least",
+                "name": "triple_head_cycle",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "op": "log",
+            "text": "🔱 **TRIPLE FURY!** — Head 3 retaliates; the cycle restarts.",
+            "_if": [
+              {
+                "cond": "counter_at_least",
+                "name": "triple_head_cycle",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "op": "reset_counter",
+            "name": "triple_head_cycle",
+            "_if": [
+              {
+                "cond": "counter_at_least",
+                "name": "triple_head_cycle",
+                "value": 3
+              }
+            ]
+          }
+        ],
+        "_name": "Triple Head Retaliation"
       }
     ]
   },
@@ -51,7 +213,7 @@
     {
       "name": "Triple Head Retaliation",
       "trigger": "on_defense_win",
-      "description": "Each successful defense triggers one of Kerbeus's three heads (cycles through): Head 1 heals 25 HP; Head 2 grants a 30 HP shield; Head 3 deals 30 true damage to the attacker. After all three heads activate, Kerbeus enters TRIPLE FURY for 2 turns — all stats +20.",
+      "description": "Each successful Defense advances one of three heads (once per round): Head 1 heals 3% of maximum HP; Head 2 grants a shield worth 4% of maximum HP (total shields capped at 8%); Head 3 deals 30 true damage. After Head 3, enter TRIPLE FURY: +20 ATK, DEF and STA for the next 2 full rounds, then restart the cycle. Fury refreshes but never stacks.",
       "head_1_heal": 25,
       "head_2_shield": 30,
       "head_3_true_dmg": 30,
@@ -66,6 +228,168 @@
           "duration": 2,
           "once": false,
           "_note": "Triple Fury: +20 all stats for 2 turns after 3 heads activated"
+        }
+      ],
+      "rules": [
+        {
+          "when": "on_defense_win",
+          "cooldown": 1,
+          "legacy_boss_omit": true,
+          "do": [
+            {
+              "op": "gain_counter",
+              "name": "triple_head_cycle",
+              "amount": 1,
+              "max": 3,
+              "label": "Head",
+              "emoji": "🐕"
+            },
+            {
+              "op": "heal_pct",
+              "value": 3,
+              "_if": [
+                {
+                  "cond": "counter_at_least",
+                  "name": "triple_head_cycle",
+                  "value": 1
+                },
+                {
+                  "cond": "counter_below",
+                  "name": "triple_head_cycle",
+                  "value": 2
+                }
+              ]
+            },
+            {
+              "op": "log",
+              "text": "🐕 **Head 1** — the guardian recovers!",
+              "_if": [
+                {
+                  "cond": "counter_at_least",
+                  "name": "triple_head_cycle",
+                  "value": 1
+                },
+                {
+                  "cond": "counter_below",
+                  "name": "triple_head_cycle",
+                  "value": 2
+                }
+              ]
+            },
+            {
+              "op": "shield_pct",
+              "value": 4,
+              "of": "max_hp",
+              "cap_max_hp_pct": 8,
+              "_if": [
+                {
+                  "cond": "counter_at_least",
+                  "name": "triple_head_cycle",
+                  "value": 2
+                },
+                {
+                  "cond": "counter_below",
+                  "name": "triple_head_cycle",
+                  "value": 3
+                }
+              ]
+            },
+            {
+              "op": "log",
+              "text": "🐕 **Head 2** — the guardian braces!",
+              "_if": [
+                {
+                  "cond": "counter_at_least",
+                  "name": "triple_head_cycle",
+                  "value": 2
+                },
+                {
+                  "cond": "counter_below",
+                  "name": "triple_head_cycle",
+                  "value": 3
+                }
+              ]
+            },
+            {
+              "op": "true_damage",
+              "value": 30,
+              "_if": [
+                {
+                  "cond": "counter_at_least",
+                  "name": "triple_head_cycle",
+                  "value": 3
+                }
+              ]
+            },
+            {
+              "op": "buff",
+              "stat": "attack",
+              "amount": 20,
+              "turns": 2,
+              "starts_next_round": true,
+              "refresh_source": "triple_fury:attack",
+              "_if": [
+                {
+                  "cond": "counter_at_least",
+                  "name": "triple_head_cycle",
+                  "value": 3
+                }
+              ]
+            },
+            {
+              "op": "buff",
+              "stat": "defense",
+              "amount": 20,
+              "turns": 2,
+              "starts_next_round": true,
+              "refresh_source": "triple_fury:defense",
+              "_if": [
+                {
+                  "cond": "counter_at_least",
+                  "name": "triple_head_cycle",
+                  "value": 3
+                }
+              ]
+            },
+            {
+              "op": "buff",
+              "stat": "stamina",
+              "amount": 20,
+              "turns": 2,
+              "starts_next_round": true,
+              "refresh_source": "triple_fury:stamina",
+              "_if": [
+                {
+                  "cond": "counter_at_least",
+                  "name": "triple_head_cycle",
+                  "value": 3
+                }
+              ]
+            },
+            {
+              "op": "log",
+              "text": "🔱 **TRIPLE FURY!** — Head 3 retaliates; the cycle restarts.",
+              "_if": [
+                {
+                  "cond": "counter_at_least",
+                  "name": "triple_head_cycle",
+                  "value": 3
+                }
+              ]
+            },
+            {
+              "op": "reset_counter",
+              "name": "triple_head_cycle",
+              "_if": [
+                {
+                  "cond": "counter_at_least",
+                  "name": "triple_head_cycle",
+                  "value": 3
+                }
+              ]
+            }
+          ],
+          "_name": "Triple Head Retaliation"
         }
       ]
     }

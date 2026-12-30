@@ -17,6 +17,18 @@
       "migration_sha256": "3a837a40d36340d11c682d556b1307d2bd362b151adedd60f34e241fa31f6313",
       "sha256": "6e149777e2934f9800a516ffe9654319ee582117a16c860588c5d78cff4a3293",
       "reason": "Authorized Requiem Whip three-turn ATK conversion with Attack strikes on Defense/Stamina while preserving guard and recovery, plus Zone two-turn absorption; base stats, component totals, identity and ownership preserved."
+    },
+    "BB040": {
+      "name": "Dynamite Kerbeus",
+      "migration_sha256": "17866f026c415899cc3888ea248ad4a6b9bf451151a4d21de627b3c5a16e186d",
+      "sha256": "cf8c1bd6fa78ba7742398c2b3c267a3165259b7aa5c7ecb8cf103027f384bba1",
+      "reason": "Authorized correction of cyclic Triple Head Retaliation and low-tier scaling: 3% heal, 4% bounded shield, 30 true damage; +20 ATK/DEF/STA for two full rounds after third head."
+    },
+    "BB037": {
+      "name": "Wind Knight",
+      "migration_sha256": "6e4dfa15ae528250dd33dbbd2700314f335370865e42ea1b7f84c3c47b1efc7a",
+      "sha256": "424323b4b378892f082b6a75ad9bd6f3fe88a03c4792c30b5a7983ef8ac7db82",
+      "reason": "Authorized Wing Guard defense-role balance: conditional 10% mitigation, two-full-round refreshable Wing Dive and one banked pierce for the next normal Attack."
     }
   }
 }
