@@ -47,6 +47,7 @@ class Form:
     stat_mult: float
     move_mult: float
     turns: int
+    stamina_cost_mult: float = 1.0
 
 
 FORMS = (
@@ -58,7 +59,10 @@ FORMS = (
     Form("EC", 500, 2, 1.80, 3.5, 8),
     Form("MC", 600, 1, 1.90, 3.75, 9),
 )
-CS = Form("CS", 0, 1, 2.0, 4.0, 20)
+CS = Form("CS", 0, 1, 2.0, 4.0, 30, 3.0)
+CS_TURBO = Form("CS Turbo", 0, 1, 2.0, 4.0, 40, 2.0)
+CS_SACRIFICE = 5
+TURBO_SACRIFICE = 50
 BOOST_UNLOCK = 5
 BOOST_MAX = 10
 BOOST_TURNS = 10
@@ -121,7 +125,9 @@ def ready(state, now=None):
 
 def form(state):
     level = int(state.get("form", 1))
-    return CS if state.get("cs") and level == len(FORMS) else FORMS[level - 1]
+    if state.get("cs") and level == len(FORMS):
+        return CS_TURBO if state.get("cs_turbo") else CS
+    return FORMS[level - 1]
 
 
 def boost_level(state):
@@ -324,12 +330,27 @@ def missing_exclusives(state):
             if bid not in (state.get("exclusive_wins") or [])}
 
 
-def azeroth_sacrifice_quote(profile, iid):
+def azeroth_sacrifice_quote(profile, iid, *, turbo=False):
     from .fallen_empire import clones
     available_clones = clones(profile)
     originals = copies_available(profile, AZEROTH_ID, (iid,))
+    cost = TURBO_SACRIFICE if turbo else CS_SACRIFICE
     return {"clones": available_clones, "originals": originals, "total": available_clones + originals,
-            "use_clones": min(5, available_clones), "use_originals": max(0, 5 - available_clones)}
+            "use_clones": min(cost, available_clones), "use_originals": max(0, cost - available_clones)}
+
+
+def _sacrifice_azeroth(profile, iid, *, turbo=False, expected_clones=None):
+    from .fallen_empire import consume_clones
+    cost = TURBO_SACRIFICE if turbo else CS_SACRIFICE
+    quote = azeroth_sacrifice_quote(profile, iid, turbo=turbo)
+    if quote["total"] < cost:
+        raise CorruptionError(f"Need {cost} Azeroth sacrifices, have {quote['total']} eligible originals and clones.")
+    if expected_clones is not None and quote["use_clones"] != expected_clones:
+        raise CorruptionError("Your Azeroth sacrifice balance changed. Reopen the confirmation.")
+    if quote["use_originals"]:
+        _consume(profile, AZEROTH_ID, quote["use_originals"], (iid,))
+    consume_clones(profile, quote["use_clones"])
+    profile[REVISION] = int(profile.get(REVISION, 0)) + 1
 
 
 def ascension(profile, iid, *, now=None, expected_clones=None):
@@ -340,17 +361,20 @@ def ascension(profile, iid, *, now=None, expected_clones=None):
         raise CorruptionError("Reach MC first.")
     if missing_exclusives(st):
         raise CorruptionError("Defeat every Exclusive Bey first.")
-    from .fallen_empire import consume_clones
-    quote = azeroth_sacrifice_quote(profile, iid)
-    if quote["total"] < 5:
-        raise CorruptionError(f"Need 5 Azeroth sacrifices, have {quote['total']} eligible originals and clones.")
-    if expected_clones is not None and quote["use_clones"] != expected_clones:
-        raise CorruptionError("Your Azeroth sacrifice balance changed. Reopen the confirmation.")
-    if quote["use_originals"]:
-        _consume(profile, AZEROTH_ID, quote["use_originals"], (iid,))
-    consume_clones(profile, quote["use_clones"])
-    profile[REVISION] = int(profile.get(REVISION, 0)) + 1
+    _sacrifice_azeroth(profile, iid, expected_clones=expected_clones)
     st["cs"] = True
+    return True
+
+
+def ascend_turbo(profile, iid, *, now=None, expected_clones=None):
+    """Upgrade the same physical CS Bey; consume 50 units only once."""
+    st = _require_ready(profile, iid, now)
+    if not st.get("cs") or int(st["form"]) != len(FORMS):
+        raise CorruptionError("Unlock CS first.")
+    if st.get("cs_turbo"):
+        raise CorruptionError("CS Turbo is already unlocked.")
+    _sacrifice_azeroth(profile, iid, turbo=True, expected_clones=expected_clones)
+    st["cs_turbo"] = True
     return True
 
 
