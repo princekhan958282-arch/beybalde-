@@ -71,10 +71,23 @@ class BlockedHits(unittest.TestCase):
         self.assertEqual(s.ability.post_rebirth_reflect.get(P, 0), 0)
         self.assertFalse(any('every hit' in line for line in logs))
         self.assertEqual(s.status.get_buff_bonus(P, 'attack'), 0)
+        # Duplicate dispatch in this round must not deal more recoil or
+        # advance Wing Guard. Simulate real round boundaries between wins.
+        s.ability._fire('on_defense_win', P, E, blade, 'defense', 'win', 0, 0, [])
+        self.assertEqual(before - s.hp[E], 20)
+        self.assertEqual(s.ability.counters[(P, 'wing_guard_streak')], 1)
         for _ in range(2):
+            s.ability.tick_extras()
+            s.round += 1
             s.ability._fire('on_defense_win', P, E, blade, 'defense', 'win', 0, 0, [])
             s.chain_handler.resolve(P, blade, E, 0)
+        self.assertEqual(before - s.hp[E], 60)
         self.assertEqual(s.status.get_buff_bonus(P, 'attack'), 35)
+        self.assertEqual(s.ability.counters[(P, 'wing_dive_ready')], 1)
+        self.assertEqual(s.status.get_duration('ignore_defense_turns', P), 0)
+        s.moves = {P: 'attack', E: 'defense'}
+        s.ability._fire('on_round_start', P, E, blade, 'attack', 'mirror', 0, 0, [])
+        self.assertEqual(s.ability.counters[(P, 'wing_dive_ready')], 0)
         self.assertEqual(s.status.get_duration('ignore_defense_turns', P), 1)
         self.assertEqual(s.ability.post_rebirth_reflect.get(P, 0), 0)
 
