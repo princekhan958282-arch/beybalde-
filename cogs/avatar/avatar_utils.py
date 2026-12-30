@@ -47,7 +47,7 @@ RARITY_EMOJI: dict[str, str] = {
 
 RARITY_ORDER: list[str] = [
     # `Blader` sits between Legendary and Mythic on purpose. It is a closed
-    # tier like MLBB, but it is a 250,000-coin story reward, not a 15,000,000
+    # tier like MLBB, but it is a 150,000-coin story reward, not a 450,000
     # banner, and the eight cards are pitched around Legendary. Ranking them
     # above Ultimate because they happen to be newer would missort every
     # collection.

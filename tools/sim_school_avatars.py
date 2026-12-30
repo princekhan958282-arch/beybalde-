@@ -600,7 +600,7 @@ async def suite() -> None:
           and "Blader" in SHOP.DUPE_REFUND_RATE)
     check("a duplicate refunds like any other pull",
           int(SHOP.PACK_PRICE["season1"]
-              * SHOP.DUPE_REFUND_RATE["Blader"]) == 50_000)
+              * SHOP.DUPE_REFUND_RATE["Blader"]) == 30_000)
 
     # ── 12. nothing else moved ───────────────────────────────────────────────
     print("\n── 12. the other 37 cards are untouched ────────────────────────")
@@ -612,9 +612,9 @@ async def suite() -> None:
           not any(sk.get("rules") for a in raw["avatars"]
                   if a.get("rarity") != "Blader" and not a.get("active_battle_skills")
                   for sk in (a.get("skills") or [])))
-    check("the existing packs' prices and pools are unchanged",
-          SHOP.PACK_PRICE["legendary"] == 500_000
-          and SHOP.PACK_PRICE["mlbb"] == 15_000_000
+    check("the existing packs match updated prices and unchanged MLBB pool",
+          SHOP.PACK_PRICE["legendary"] == 300_000
+          and SHOP.PACK_PRICE["mlbb"] == 450_000
           and SHOP.PACK_POOL["mlbb"] == ["MLBB"])
 
 
