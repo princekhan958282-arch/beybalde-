@@ -210,7 +210,10 @@ def grant_reward(profile):
     from utils.bey_components import reconcile
     if profile.get(COMPLETED):
         return claim_pending(profile)
+    from utils.corruption_progress import REVISION
     profile[COMPLETED] = {"claimed": False}
+    # Protect even a full-bag completion against a previously fetched save.
+    profile[REVISION] = int(profile.get(REVISION, 0)) + 1
     return claim_pending(profile)
 
 
@@ -223,4 +226,6 @@ def claim_pending(profile):
     profile.setdefault("inventory", []).append(REWARD)
     reconcile(profile)
     record["claimed"] = True
+    from utils.corruption_progress import REVISION
+    profile[REVISION] = int(profile.get(REVISION, 0)) + 1
     return True

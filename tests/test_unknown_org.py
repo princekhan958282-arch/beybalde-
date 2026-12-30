@@ -239,3 +239,25 @@ async def test_due_judgement_real_scheduler(answer,correct,lost):
     with patch.object(O.JudgementView,"wait",side_effect=AssertionError("duplicate")):
         await O.before_panel(s,s._BattleSession__resolve_round_body)
     assert s.hp[a]==before-lost
+
+
+@pytest.mark.asyncio
+async def test_completed_reward_survives_stale_profile_save(monkeypatch,tmp_path):
+    from utils import database as DB
+    from utils.userstore import UserStore
+    store=UserStore(str(tmp_path/"stale.db"));store.ensure_ready()
+    monkeypatch.setattr(DB,"USER_STORE",store)
+    try:
+        p=DB._default_profile("42");p["inventory"]=["Ace Dragon"];p["active_beyblade"]="Ace Dragon"
+        store.put_one("42",p)
+        old=await DB.get_user(42)
+        assert await DB.mutate_user(42,O.grant_reward)
+        with pytest.raises(ValueError,match="Stale Corruption inventory"):
+            await DB.update_user(42,old)
+        fresh=await DB.get_user(42)
+        assert fresh[O.COMPLETED]["claimed"] and fresh["inventory"].count(O.REWARD)==1
+        fresh.pop(O.COMPLETED)
+        await DB.update_user(42,fresh)
+        assert (await DB.get_user(42))[O.COMPLETED]["claimed"]
+    finally:
+        store.close()

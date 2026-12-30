@@ -20,7 +20,7 @@ RISK_SECONDS = 15 * 60
 CS_PLUS_KEY = "storm_spriggan_cs_plus"
 REJECTION_NOTICES = "corruption_rejection_notices"
 FUSION_NOTICE_STATUS = "fusion_notice_status"
-PERSISTENT_FIELDS = (KEY, ESSENCE_KEY, REVISION, RISK_KEY, CS_PLUS_KEY, REJECTION_NOTICES, "corruption_win_receipts", "corruption_opponents")
+PERSISTENT_FIELDS = (KEY, ESSENCE_KEY, REVISION, RISK_KEY, CS_PLUS_KEY, REJECTION_NOTICES, "corruption_win_receipts", "corruption_opponents", "unknown_org_completed")
 AZEROTH_ID = "BB041"
 
 # Use canonical registry names, not user-visible aliases or equipped labels.
