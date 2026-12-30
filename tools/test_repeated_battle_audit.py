@@ -84,6 +84,85 @@ async def round_trace(s, actor, target, move, reply, *, roll=.99):
 
 
 class RepeatedBattleAudit(unittest.IsolatedAsyncioTestCase):
+    async def test_wyvern_wall_and_afterburn_actual_hits(self):
+        # Same level, opponent and action for the real ability-enabled and
+        # ability-free stock profiles. No stat, type or damage formula edits.
+        for reverse in (False, True):
+            wild = copy.deepcopy(H.get_beyblade("Wild Wyvern"))
+            wild["abilities"], wild["ability"] = [], {}
+            s,a,e = await session("Wild Wyvern", reverse=reverse)
+            c,b,f = await session(wild, reverse=reverse)
+            x = await round_trace(s,a,e,"charge","attack")
+            y = await round_trace(c,b,f,"charge","attack")
+            base = y['hp_before'][b]-y['hp_after'][b]
+            actual = x['hp_before'][a]-x['hp_after'][a]
+            self.assertEqual(actual,base-math.floor(base*.14))
+            self.assertEqual(x['hp_before'][e]-x['hp_after'][e],math.ceil(actual*.20))
+            for roll, expected in ((.99,0),(0,4.5)):
+                with self.subTest(reverse=reverse,roll=roll):
+                    jet = copy.deepcopy(H.get_beyblade("Jet Wyvern"))
+                    jet["abilities"], jet["ability"] = [], {}
+                    s,a,e = await session("Jet Wyvern", reverse=reverse)
+                    c,b,f = await session(jet, reverse=reverse)
+                    x = await round_trace(s,a,e,"special","charge",roll=roll)
+                    y = await round_trace(c,b,f,"special","charge",roll=roll)
+                    self.assertAlmostEqual(y['resources_after']['stamina'][f]-x['resources_after']['stamina'][e],expected)
+                    self.assertEqual(s.ability.counters.get((a,'afterburn'),0),int(expected/1.5))
+                    self.assertEqual(s.ability.counters.get((a,'jet_pierce_ready'),0),1)
+                    self.assertEqual(s.status.get_duration('ignore_defense_turns',a),0)
+                    await round_trace(s,a,e,'charge','charge')
+                    self.assertEqual(s.ability.counters.get((a,'jet_pierce_ready'),0),1)
+                    # The actual next normal Attack spends the charge once;
+                    # neither a non-Attack turn nor the next Special can.
+                    await round_trace(s,a,e,'special','charge',roll=.99)
+                    self.assertEqual(s.ability.counters.get((a,'afterburn'),0),0)
+                    self.assertEqual(s.ability.counters.get((a,'jet_pierce_ready'),0),1)
+                    x = await round_trace(s,a,e,'attack','charge')
+                    self.assertEqual(s.ability.counters.get((a,'jet_pierce_ready'),0),0)
+                    self.assertIn('Defense Pierce granted',x['logs'])
+                    self.assertEqual(s.status.get_duration('ignore_defense_turns',a),0)
+                    y = await round_trace(s,a,e,'attack','charge')
+                    self.assertNotIn('Defense Pierce granted',y['logs'])
+
+    async def test_jet_pierce_uses_attack_not_special_and_preserves_legacy_boss(self):
+        from cogs.battle.boss.blade_abilities import BladeKit
+        jet = copy.deepcopy(H.get_beyblade("Jet Wyvern"))
+        old = copy.deepcopy(jet)
+        for ab in [old['ability'], *old['abilities']]:
+            ab.pop('rules',None)
+        self.assertEqual({k:v for k,v in vars(BladeKit(jet)).items() if k!='blade'},
+                         {k:v for k,v in vars(BladeKit(old)).items() if k!='blade'})
+        ctrl = copy.deepcopy(jet)
+        ctrl['abilities'], ctrl['ability'] = [], {}
+        for reverse in (False, True):
+            s,a,e = await session(jet,'Variant Lucifer',reverse=reverse)
+            c,b,f = await session(ctrl,'Variant Lucifer',reverse=reverse)
+            # Both Specials use ordinary mitigation; next normal Attack
+            # alone with the banked pierce is stronger than the control.
+            x = await round_trace(s,a,e,'special','charge',roll=.99)
+            y = await round_trace(c,b,f,'special','charge',roll=.99)
+            self.assertEqual(x['damage'][a],y['damage'][b])
+            await round_trace(s,a,e,'charge','charge')
+            await round_trace(c,b,f,'charge','charge')
+            x = await round_trace(s,a,e,'attack','charge')
+            y = await round_trace(c,b,f,'attack','charge')
+            self.assertGreater(x['damage'][a],y['damage'][b])
+            x = await round_trace(s,a,e,'attack','charge')
+            y = await round_trace(c,b,f,'attack','charge')
+            self.assertEqual(x['damage'][a],y['damage'][b])
+
+    async def test_jet_afterburn_blocked_special_does_not_drain(self):
+        for blocked in ('shield','dodge'):
+            s,a,e = await session('Jet Wyvern')
+            if blocked == 'shield':
+                s.status.add_shield(e, 100000)
+            else:
+                s.avatar_bonuses[e] = replace(NULL_BONUSES,dodge_chance=1)
+            trace = await round_trace(s,a,e,'special','charge',roll=0)
+            self.assertEqual(trace['damage'][a],0)
+            self.assertEqual(s.ability.counters.get((a,'afterburn'),0),0)
+            self.assertNotIn('drained 1.5 stamina',trace['logs'])
+
     async def test_janus_amplified_partial_pierce_does_not_zero_defense(self):
         import itertools
         for reverse, level, avatar, parts in itertools.product((False, True), (1, 100), (False, True), (False, True)):
