@@ -89,3 +89,48 @@ def reduce_block(session, defender, damage, logs):
     if cut:
         logs.append(f"🛡️ **{name}** — absorbed {cut} incoming damage!")
     return damage - cut
+
+# Authored Special evasion is a move effect, not a transferable passive.
+_AUTHORED_EVASION_IDS = frozenset({"BB067", "BB073"})
+
+
+def activate_evasion(session, key, blade, special, logs):
+    """Increase the existing contact evasion roll for following full rounds."""
+    if (blade.get("id") not in _AUTHORED_EVASION_IDS or blade.get("custom")
+            or blade.get("story_unknown") or blade.get("boss_source")):
+        return
+    try:
+        pct = float(special.get("evasion_buff_pct", 0) or 0)
+        turns = int(special.get("evasion_buff_turns", 0) or 0)
+    except (TypeError, ValueError, OverflowError):
+        return
+    if not (0 < pct <= .30 and 0 < turns <= 2):
+        return
+    now = int(session.round)
+    windows = getattr(session, "_special_evasion", None)
+    if windows is None:
+        windows = session._special_evasion = {}
+    previous = windows.get(key)
+    start, end = now + 1, now + turns
+    if previous is not None and previous[1] >= now:
+        start = min(start, previous[0])
+        end = max(end, previous[1])
+    name = special.get("name", "Special evasion")
+    windows[key] = (start, end, pct, name)
+    logs.append(f"💨 **{name}** — +{pct*100:g} percentage points evasion "
+                f"for the next {turns} round(s)!")
+
+
+def evasion_bonus(session, key):
+    """Return the single non-stacking move buff; expire on the next contact."""
+    windows = getattr(session, "_special_evasion", {})
+    active = windows.get(key)
+    if not active:
+        return 0.0, None
+    start, end, pct, name = active
+    now = int(session.round)
+    if now > end:
+        windows.pop(key, None)
+    elif now >= start:
+        return pct, name
+    return 0.0, None

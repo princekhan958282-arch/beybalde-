@@ -469,6 +469,55 @@ class RepeatedBattleAudit(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(trace['hp_before'][source] - trace['hp_after'][source], expected)
             self.assertEqual(trace['logs'].count('actual HP damage'), 2)
 
+    async def test_authored_special_evasion_full_rounds_both_slots(self):
+        for name, pct, duration, roll, chance in (
+            ('Thermal Pisces', .30, 2, .40, 50),
+            ('Hazard Cognite', .20, 1, .27, 35),
+        ):
+            for level in (1, 50, 100):
+                for reverse in (False, True):
+                    with self.subTest(name=name, level=level, reverse=reverse):
+                        s, a, e = await session(name, level=level, reverse=reverse)
+                        # Original roll above the passive chance; casting itself
+                        # must not favor whichever player acts first.
+                        first = await round_trace(s,a,e,'special','attack',roll=roll)
+                        self.assertGreater(first['damage'][e],0)
+                        self.assertEqual(s._special_evasion[a][:3],(2,1+duration,pct))
+                        for _ in range(duration):
+                            trace = await round_trace(s,a,e,'charge','attack',roll=roll)
+                            self.assertEqual(trace['damage'][e],0)
+                            self.assertIn(f'{chance}% chance',trace['logs'])
+                        expired = await round_trace(s,a,e,'charge','attack',roll=roll)
+                        self.assertGreater(expired['damage'][e],0)
+                        self.assertNotIn(a,s._special_evasion)
+
+    async def test_authored_special_evasion_refresh_and_multihit(self):
+        from cogs.battle import special_guard
+        for reverse in (False,True):
+            s,a,e = await session('Thermal Pisces', reverse=reverse)
+            await round_trace(s,a,e,'special','attack',roll=.40)
+            await round_trace(s,a,e,'special','attack',roll=.40)
+            self.assertEqual(s._special_evasion[a][:3],(2,4,.30))
+            s.status.add_shield(a,60)
+            s.stamina_manager.gauge[e] = 150
+            trace = await round_trace(s,a,e,'charge','special',roll=.40)
+            self.assertEqual(trace['damage'][e],0)
+            self.assertEqual(s.status.get_shield(a),60)
+            self.assertIn('50% chance)  ×16',trace['logs'])
+            # The chance is 50%, not guaranteed or stacked to 80%.
+            trace = await round_trace(s,a,e,'charge','attack',roll=.60)
+            self.assertGreater(trace['damage'][e],0)
+            self.assertEqual(special_guard.evasion_bonus(s,e),(0.0,None))
+            fresh,fa,fe = await session('Thermal Pisces')
+            self.assertEqual(special_guard.evasion_bonus(fresh,fa),(0.0,None))
+            blade = s.blades[a]
+            for candidate in (
+                {**blade,'custom':True}, {**blade,'story_unknown':True},
+                {**blade,'boss_source':'copy'}, {**blade,'id':'custom_test'}
+            ):
+                special_guard.activate_evasion(fresh,fa,candidate,blade['special_move'],[])
+                self.assertFalse(getattr(fresh,'_special_evasion',{}))
+
     async def test_dodge_does_not_award_damage_taken_gauge(self):
         for reverse in (False, True):
             for move in ('attack', 'special'):

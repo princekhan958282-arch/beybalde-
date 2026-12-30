@@ -533,15 +533,30 @@ class DamageFilter:
         """
         logs: list[str] = []
 
-        # Collect evasion chances from defender's abilities
+        # The authored Special adds percentage points to one contact roll,
+        # not a second independent roll or a permanent passive mutation.
+        from . import special_guard
+        bonus, special_name = special_guard.evasion_bonus(self.session, other_key)
         for ab in self.session.ability._get_abilities(other_blade, other_key):
             evasion_chance = ab.get("evasion_chance", 0)
-            if evasion_chance > 0 and random.random() < evasion_chance:
+            if evasion_chance <= 0:
+                continue
+            name = ab.get("name", "Evasion")
+            display_pct = int(evasion_chance * 100)
+            if bonus:
+                evasion_chance = min(1.0, evasion_chance + bonus)
+                name = f"{name} + {special_name}"
+                display_pct = round(evasion_chance * 100)
+                bonus = 0.0
+            if random.random() < evasion_chance:
                 logs.append(
                     f"  💨 **EVADED** — {other_blade['name']} vanished into thin air! "
-                    f"({ab.get('name', 'Evasion')} — {int(evasion_chance * 100)}% chance)"
+                    f"({name} — {display_pct}% chance)"
                 )
                 return True, logs
+        if bonus and random.random() < bonus:
+            logs.append(f"  💨 **EVADED** — {special_name} ({bonus*100:g}% chance)!")
+            return True, logs
 
         return False, logs
 

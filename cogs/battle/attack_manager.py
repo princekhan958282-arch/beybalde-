@@ -1463,6 +1463,7 @@ class AttackManager:
         requiem.cast(self.session, mkey, mblade, logs)
         unknown_rules.special_cast(self.session, mkey, okey, logs)
         special_guard.activate_block(self.session, mkey, mblade, _sm_block, logs)
+        special_guard.activate_evasion(self.session, mkey, mblade, _sm_block, logs)
 
         return total_dmg, logs
 
