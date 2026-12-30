@@ -86,7 +86,7 @@ TRIGGERS = frozenset({
     "on_low_stability",  # stability's sibling of on_low_hp — the bar had no
                          # threshold hook at all, so nothing could react to
                          # wobbling, only to the ring-out that ends the fight
-    "turn_start", "turn_end",
+    "turn_start", "turn_end", "on_round_end",  # after both actions resolve
     "setup",
     # ── Button-rework hooks ──────────────────────────────────────────────
     # The move x result matrix technically spells on_charge_win/_loss, but
@@ -717,8 +717,9 @@ class AbilityEngine:
             # whether the debuff was cleansed, resisted, or simply expired.
             stat = cond.get("stat", "attack")
             return self.st.get_buff_bonus(okey, stat) < 0
-        if c == "not_on_cooldown":
-            return self.cooldowns.get((key, cond.get("name", "")), 0) <= 0
+        if c in ("not_on_cooldown", "on_cooldown"):
+            active = self.cooldowns.get((key, cond.get("name", "")), 0) > 0
+            return active if c == "on_cooldown" else not active
         if c in ("stamina_below_pct", "stamina_above_pct",
                  "enemy_stamina_below_pct", "enemy_stamina_above_pct"):
             try:

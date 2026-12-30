@@ -47,6 +47,12 @@
       "previous_sha256": "715b1f7d6669a9ca2b4d6e01cc00cca365196239a53aeabe89b087550a705ed9",
       "sha256": "5d86b496b0037ccf69f9dc5e1b378bf246998b437c79d27f67cca8eaefa762f0",
       "reason": "Restore authored per-landed-hit Afterburn chance/cap and bank pierce for next normal Attack; retain original stats and legacy co-op metadata. Add user-requested Supersonic Barrier: 20% damage reduction, 24% actual HP damage reflection."
+    },
+    "BB131": {
+      "name": "Unlock Unicorn",
+      "previous_sha256": "4eeebdc0c8fa49ed9351420b2ac946fa8aceaf59886539752b57ab80f203d580",
+      "sha256": "a2d54e84075f2be9d304f72a8d685077564139f2ca2efd3ddf767e355fdb552c",
+      "reason": "Bank Horn Charge after both moves; reserve fully charged Special at round start regardless of player order."
     }
   }
 }

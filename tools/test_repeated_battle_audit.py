@@ -469,6 +469,54 @@ class RepeatedBattleAudit(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(trace['hp_before'][source] - trace['hp_after'][source], expected)
             self.assertEqual(trace['logs'].count('actual HP damage'), 2)
 
+    async def test_unicorn_horn_charge_bank_and_special_priority_both_slots(self):
+        for level in (1,50,100):
+            results = []
+            for reverse in (False,True):
+                with self.subTest(level=level, reverse=reverse):
+                    s,a,e = await session('Unlock Unicorn',level=level,reverse=reverse)
+                    traces = []
+                    for charge in (1,2):
+                        r = await round_trace(s,a,e,'defense','attack')
+                        self.assertEqual(s.ability.counters.get((a,'horn_charge')),charge)
+                        self.assertNotIn('Unicorn Reversal — Counter',r['logs'])
+                        traces.append(r['damage'][e])
+                    self.assertEqual(*traces)
+                    r = await round_trace(s,a,e,'special','attack')
+                    self.assertEqual(s.ability.counters.get((a,'horn_charge')),0)
+                    self.assertIn('Horn Release** — +',r['logs'])
+                    self.assertIn('20% less damage',r['logs'])
+                    self.assertNotIn('Unicorn Reversal — Counter',r['logs'])
+                    self.assertEqual(s.ability.cooldowns.get((a,'alicorn_release_ready'),0),0)
+                    self.assertNotIn(a,s.ability.resist_windows)
+                    results.append((r['damage'][a],r['damage'][e]))
+                    # No second charged payoff without earning it.
+                    r = await round_trace(s,a,e,'special','charge')
+                    self.assertNotIn('Horn Release** — +',r['logs'])
+            self.assertEqual(*results)
+
+    async def test_unicorn_counter_alternative_and_disabled_release(self):
+        for reverse in (False,True):
+            for move in ('charge','special'):
+                s,a,e = await session('Unlock Unicorn',reverse=reverse)
+                for _ in range(2):
+                    await round_trace(s,a,e,'defense','attack')
+                if move == 'special':
+                    s.ability.ability_2_disabled[a] = True
+                # The counter remains available when the charged Special
+                # is not selected or its second ability is disabled.
+                r = await round_trace(s,a,e,move,'attack')
+                self.assertIn('damage reduced by 25%',r['logs'])
+                self.assertIn('reflected',r['logs'])
+                self.assertNotIn('Horn Release** — +',r['logs'])
+                self.assertEqual(s.ability.counters.get((a,'horn_charge')),0)
+            s,a,e = await session('Unlock Unicorn',reverse=reverse)
+            await round_trace(s,a,e,'defense','stamina')
+            self.assertEqual(s.ability.counters.get((a,'horn_charge'),0),0)
+            s.status.silenced_turns[a] = 3
+            await round_trace(s,a,e,'defense','attack')
+            self.assertEqual(s.ability.counters.get((a,'horn_charge'),0),0)
+
     async def test_authored_special_evasion_full_rounds_both_slots(self):
         for name, pct, duration, roll, chance in (
             ('Thermal Pisces', .30, 2, .40, 50),
