@@ -248,3 +248,127 @@ class BulkSaleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({e["instance_id"] for e in sold}, ids)
         self.assertEqual({e["instance_id"] for e in (await DB.get_user(self.me.id))["bey_instances"]},
                          {self.ids[0],self.ids[1],self.ids[3]})
+
+    def duplicate_context(self):
+        self.me.mention = '<@810>'
+        return SimpleNamespace(author=self.me, send=AsyncMock(return_value=SimpleNamespace(edit=AsyncMock())))
+
+    async def test_duplicatesell_obeys_bulk_protection_and_never_falls_back_to_common(self):
+        from cogs.spawn.spawn import SpawnCog
+        from utils.corruption_progress import CS_PLUS_KEY
+        self.seed(['Dranzer', 'Void Longinus', 'Void Longinus', 'Janus Bahamut', 'Janus Bahamut',
+                   'Obsolete unpriced Bey', 'Obsolete unpriced Bey', 'Storm Spriggan', 'Storm Spriggan',
+                   'Victory Valkyrie', 'Victory Valkyrie'])
+        await DB.mutate_user(self.me.id, lambda p: p.update({CS_PLUS_KEY: True}))
+        ctx = self.duplicate_context()
+        async def confirm(view):
+            view.confirmed = True
+        with patch.object(discord.ui.View, 'wait', confirm):
+            await SpawnCog.duplicate_sell.callback(SpawnCog(None), ctx)
+        fresh = await DB.get_user(self.me.id)
+        for name in ('Void Longinus', 'Janus Bahamut', 'Obsolete unpriced Bey', 'Storm Spriggan'):
+            self.assertEqual(fresh['inventory'].count(name), 2, name)
+        self.assertEqual(fresh['inventory'].count('Victory Valkyrie'), 1)
+        self.assertEqual(fresh['coins'], 100 + BEY_QUICKSELL_VALUE[DB.get_beyblade('Victory Valkyrie')['rarity']])
+        desc = ctx.send.call_args_list[0].kwargs['embed'].description
+        self.assertIn('Victory Valkyrie', desc)
+        for name in ('Void Longinus', 'Janus Bahamut', 'Storm Spriggan', 'Obsolete unpriced Bey'):
+            self.assertNotIn(name, desc)
+
+    async def test_caught_duplicate_protected_legacy_storm_spriggan_is_not_offered(self):
+        from cogs.spawn.spawn import SpawnCog
+        from utils.corruption_progress import CS_PLUS_KEY
+        self.seed(['Dranzer', 'Storm Spriggan', 'Storm Spriggan'])
+        await DB.mutate_user(self.me.id, lambda p: p.update({CS_PLUS_KEY: True}))
+        ctx = self.duplicate_context()
+        blade = DB.get_beyblade('Storm Spriggan')
+        async def confirm(view):
+            view.sell_duplicate = True
+        with patch.object(discord.ui.View, 'wait', confirm):
+            await SpawnCog(None)._prompt_spawn_duplicate_sale(ctx, self.me, blade, blade['rarity'], self.ids[2])
+        fresh = await DB.get_user(self.me.id)
+        self.assertEqual(fresh['inventory'].count('Storm Spriggan'), 2)
+        self.assertEqual(fresh['coins'], 100)
+        self.assertFalse(any('view' in c.kwargs for c in ctx.send.call_args_list))
+
+    async def test_duplicate_confirmation_skips_changed_current_payout(self):
+        from cogs.spawn.spawn import SpawnCog
+        self.seed(['Dranzer', 'Victory Valkyrie', 'Victory Valkyrie'])
+        ctx = self.duplicate_context()
+        rarity = DB.get_beyblade('Victory Valkyrie')['rarity']
+        old = BEY_QUICKSELL_VALUE[rarity]
+        change = patch.dict(BEY_QUICKSELL_VALUE, {rarity: old + 1})
+        async def confirm(view):
+            change.start()
+            view.confirmed = True
+        try:
+            with patch.object(discord.ui.View, 'wait', confirm):
+                await SpawnCog.duplicate_sell.callback(SpawnCog(None), ctx)
+        finally:
+            change.stop()
+        fresh = await DB.get_user(self.me.id)
+        self.assertEqual(fresh['inventory'].count('Victory Valkyrie'), 2)
+        self.assertEqual(fresh['coins'], 100)
+
+    async def test_duplicate_quote_rechecks_legacy_access_gained_during_confirmation(self):
+        from cogs.spawn.spawn import SpawnCog
+        from utils.corruption_progress import CS_PLUS_KEY
+        self.seed(['Dranzer', 'Storm Spriggan', 'Storm Spriggan'])
+        ctx = self.duplicate_context()
+        async def confirm(view):
+            await DB.mutate_user(self.me.id, lambda p: p.update({CS_PLUS_KEY: True}))
+            view.confirmed = True
+        with patch.object(discord.ui.View, 'wait', confirm):
+            await SpawnCog.duplicate_sell.callback(SpawnCog(None), ctx)
+        fresh = await DB.get_user(self.me.id)
+        self.assertEqual(fresh['inventory'].count('Storm Spriggan'), 2)
+        self.assertEqual(fresh['coins'], 100)
+
+    async def test_spawn_sale_keeps_old_and_newer_copies_and_uses_exact_price(self):
+        from cogs.spawn.spawn import SpawnCog
+        self.seed(['Dranzer', 'Victory Valkyrie', 'Victory Valkyrie'])
+        ctx = self.duplicate_context()
+        blade = DB.get_beyblade('Victory Valkyrie')
+        caught = self.ids[2]
+        newer = DB.add_beyblade_instance_to_inventory(self.me.id, blade['name'])
+        async def confirm(view):
+            view.sell_duplicate = True
+        with patch.object(discord.ui.View, 'wait', confirm):
+            await SpawnCog(None)._prompt_spawn_duplicate_sale(ctx, self.me, blade, blade['rarity'], caught)
+        fresh = await DB.get_user(self.me.id)
+        self.assertEqual({e['instance_id'] for e in fresh['bey_instances']}, {self.ids[0], self.ids[1], newer})
+        self.assertEqual(fresh['coins'], 100 + BEY_QUICKSELL_VALUE[blade['rarity']])
+
+    async def test_booster_duplicate_prompt_uses_same_protected_species_policy(self):
+        from cogs.economy import shop
+        self.seed(['Dranzer', 'Void Longinus', 'Void Longinus', 'Victory Valkyrie', 'Victory Valkyrie'])
+        ctx = self.duplicate_context()
+        duplicates = {name: DB.get_beyblade(name) for name in ('Void Longinus', 'Victory Valkyrie')}
+        extras = {self.ids[2]: 'Void Longinus', self.ids[4]: 'Victory Valkyrie'}
+        async def confirm(view):
+            view.sell_duplicates = True
+        with patch.object(discord.ui.View, 'wait', confirm):
+            await shop.BoosterCog(None)._handle_duplicate_sale_prompt(ctx, duplicates, {name: 1 for name in duplicates}, extras)
+        self.assertNotIn('Void Longinus', ctx.send.call_args_list[0].args[0])
+        fresh = await DB.get_user(self.me.id)
+        self.assertEqual({e['instance_id'] for e in fresh['bey_instances']}, set(self.ids) - {self.ids[4]})
+        self.assertEqual(fresh['coins'], 100 + BEY_QUICKSELL_VALUE[duplicates['Victory Valkyrie']['rarity']])
+
+    async def test_manual_duplicatesell_preserves_favorite_fusion_and_deck_ids(self):
+        from cogs.spawn.spawn import SpawnCog
+        from utils.corruption_progress import begin_fusion, bey_id
+        from utils.bey_deck import set_deck_slot
+        self.seed(['Dranzer', 'Draciel F', 'Draciel F', 'Dranzer', 'Dranzer', 'Dranzer'])
+        def protected(p):
+            set_deck_slot(p, 1, instance_id=self.ids[1])
+            begin_fusion(p, self.ids[3], bey_id(DB.get_beyblade('Dranzer')), now=0)
+            F.set_favorite(p, self.ids[4], True)
+        await DB.mutate_user(self.me.id, protected)
+        ctx = self.duplicate_context()
+        async def confirm(view):
+            view.confirmed = True
+        with patch.object(discord.ui.View, 'wait', confirm):
+            await SpawnCog.duplicate_sell.callback(SpawnCog(None), ctx)
+        fresh = await DB.get_user(self.me.id)
+        self.assertEqual({e['instance_id'] for e in fresh['bey_instances']}, {self.ids[0], self.ids[1], self.ids[3], self.ids[4]})
+        self.assertEqual(fresh['coins'], 100 + BEY_QUICKSELL_VALUE[DB.get_beyblade('Dranzer')['rarity']] + BEY_QUICKSELL_VALUE[DB.get_beyblade('Draciel F')['rarity']])

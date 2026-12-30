@@ -951,8 +951,14 @@ class SpawnCog(commands.Cog):
         Prompt user if they want to auto-sell a duplicate Beyblade they caught from a spawn.
         Uses quicksell values for payouts.
         """
+        from utils.bey_bulk_sale import duplicate_sale_prices, settle_duplicate_sale
         bey_name = spawned_bey["name"]
-        refund = BEY_QUICKSELL_VALUE.get(rarity, BEY_QUICKSELL_VALUE["Common"])
+        prices_by_id = duplicate_sale_prices(await get_user(user.id), user.id, [caught_id])
+        if caught_id not in prices_by_id:
+            # The catch is already granted. Protected or unpriced copies stay
+            # in inventory without an automatic sale prompt.
+            return
+        refund = prices_by_id[caught_id]
         r_emoji = RARITY_EMOJIS.get(rarity, "⚪")
 
         # Confirmation view for auto-sale
@@ -990,9 +996,8 @@ class SpawnCog(commands.Cog):
         await prompt_msg.edit(view=None)
 
         if view.sell_duplicate:
-            from utils.bey_favorites import settle_auto_sale
             sold, earned, balance = await mutate_user(
-                user.id, lambda p: settle_auto_sale(p, {caught_id: refund}))
+                user.id, lambda p: settle_duplicate_sale(p, user.id, prices_by_id))
             if not sold:
                 return await channel.send("⭐ That copy is protected or no longer available. Nothing was sold.")
 
@@ -1030,41 +1035,31 @@ class SpawnCog(commands.Cog):
         if not inventory:
             return await ctx.send("❌ Your inventory is empty!")
 
-        from utils.bey_favorites import duplicate_candidates, settle_auto_sale
+        from utils.bey_favorites import duplicate_candidates
+        from utils.bey_bulk_sale import duplicate_sale_prices, settle_duplicate_sale
+        from utils.character_registry import REGISTRY
         candidates = duplicate_candidates(user_profile)
-        if not candidates:
+        prices_by_id = duplicate_sale_prices(
+            user_profile, ctx.author.id, [e["instance_id"] for e in candidates])
+        if not prices_by_id:
             return await ctx.send("✅ No eligible duplicates. ⭐ Favorites and equipped or protected Beys are kept.")
 
         duplicates: dict[str, list[dict]] = {}
         for entry in candidates:
+            if entry["instance_id"] not in prices_by_id:
+                continue
             duplicates.setdefault(entry["name"].casefold().strip(), []).append(entry)
 
-        # ── Load bey data for rarity lookup ──────────────────────────────────
-        try:
-            all_beys = load_beyblades()
-        except Exception as e:
-            log.error(f"[duplicatesell] load_beyblades() failed: {e}")
-            all_beys = {}
-
-        # Build a name→rarity lookup (case-insensitive)
-        rarity_lookup: dict[str, str] = {
-            v["name"].lower(): v.get("rarity", "Common")
-            for v in all_beys.values()
-        }
-
-        # ── Calculate what will be sold ───────────────────────────────────────
-        # For each duplicate group: keep 1, sell the rest
-        to_sell: list[tuple[str, str, int, int, int]] = []  # (display_name, rarity, extras, sell_value, earned)
+        # The registry supplied the eligible quote; no Common fallback for a
+        # protected, unknown, or unpriced species.
+        to_sell: list[tuple[str, str, int, int, int]] = []
         total_coins = 0
-        prices_by_id = {}
-
-        for key, copies in duplicates.items():
+        for copies in duplicates.values():
             display_name = copies[0]["name"]
-            rarity       = rarity_lookup.get(key, "Common")
-            sell_value   = BEY_QUICKSELL_VALUE.get(rarity, BEY_QUICKSELL_VALUE["Common"])
-            extras       = len(copies)
-            prices_by_id.update({e["instance_id"]: sell_value for e in copies})
-            earned       = sell_value * extras
+            rarity = REGISTRY.find_bey(display_name)["rarity"]
+            sell_value = prices_by_id[copies[0]["instance_id"]]
+            extras = len(copies)
+            earned = sell_value * extras
             total_coins += earned
             to_sell.append((display_name, rarity, extras, sell_value, earned))
 
@@ -1125,7 +1120,7 @@ class SpawnCog(commands.Cog):
         # Sell only the previewed copies, rechecking newly starred or equipped
         # items under the same transaction as the coin payout.
         sold, earned, balance = await mutate_user(
-            ctx.author.id, lambda p: settle_auto_sale(p, prices_by_id))
+            ctx.author.id, lambda p: settle_duplicate_sale(p, ctx.author.id, prices_by_id))
         if not sold:
             return await ctx.send("No eligible previewed duplicates remain. Nothing was sold.")
         sold_count = len(sold)

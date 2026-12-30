@@ -1352,25 +1352,28 @@ class BoosterCog(commands.Cog, name="Booster"):
         """
         Prompt user to auto-sell duplicate Beys from booster packs.
         Re-fetches the profile to avoid stomping the pack-open save.
-        Removes exactly `extra_counts[name]` copies of each duplicate.
+        Offers only still-eligible physical copies from the pack extras.
         """
-        all_beys = load_beyblades()
+        from utils.bey_bulk_sale import duplicate_sale_prices, settle_duplicate_sale
+        from utils.character_registry import REGISTRY
+        prices_by_id = duplicate_sale_prices(await get_user(ctx.author.id), ctx.author.id, extra_ids)
         total_refund = 0
         dup_list = []
-        prices_by_id = {}
 
-        for bey_name, bey_data in duplicates.items():
-            bey_lookup = all_beys.get(bey_name, bey_data)
-            rarity = bey_lookup.get("rarity", "Common")
-            extras = extra_counts.get(bey_name, 1)
-
-            # Use quicksell value for this rarity, multiplied by number of extra copies
-            refund = BEY_QUICKSELL_VALUE.get(rarity, BEY_QUICKSELL_VALUE["Common"]) * extras
+        for bey_name in duplicates:
+            eligible = [iid for iid, name in extra_ids.items()
+                        if name == bey_name and iid in prices_by_id]
+            if not eligible:
+                continue
+            rarity = REGISTRY.find_bey(bey_name)["rarity"]
+            extras = len(eligible)
+            refund = sum(prices_by_id[iid] for iid in eligible)
             total_refund += refund
-            prices_by_id.update({iid: BEY_QUICKSELL_VALUE.get(rarity, BEY_QUICKSELL_VALUE["Common"])
-                                 for iid, name in extra_ids.items() if name == bey_name})
             r_emoji = RARITY_EMOJIS.get(rarity, "⚪")
             dup_list.append(f"{r_emoji} **{bey_name}** ×{extras} ({rarity}) → {refund:,} coins")
+
+        if not prices_by_id:
+            return
 
         dup_text = "\n".join(dup_list)
 
@@ -1410,9 +1413,8 @@ class BoosterCog(commands.Cog, name="Booster"):
         await prompt_msg.edit(view=None)
 
         if view.sell_duplicates:
-            from utils.bey_favorites import settle_auto_sale
             sold, earned, balance = await mutate_user(
-                ctx.author.id, lambda p: settle_auto_sale(p, prices_by_id))
+                ctx.author.id, lambda p: settle_duplicate_sale(p, ctx.author.id, prices_by_id))
             if not sold:
                 return await ctx.send("⭐ All previewed copies are protected or unavailable. Nothing was sold.")
             from collections import Counter
