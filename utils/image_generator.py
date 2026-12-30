@@ -338,6 +338,7 @@ _CHIP_COLORS = {
     "SPC":     (96, 165, 250),
     "MODE":    (250, 204, 21),
     "STACK":   (251, 146, 60),
+    "STAGE":   (168, 85, 247),
 }
 
 
@@ -456,11 +457,18 @@ def _player_panel(img, draw, side: str, data: dict):
     y += 66
 
     # stability bar (thin, steel)
-    sv, svm = float(data.get("stability", 0)), max(1, float(data.get("stability_max", 100)))
-    spct = sv / svm
-    scol = (148, 163, 184) if spct > 0.25 else HP_LOW
+    if data.get("infinite_stability"):
+        # A divine stability pool is not a numeric infinity: the battle
+        # engine keeps finite bookkeeping values and blocks ring-outs.
+        spct = 1.0
+        scol = (168, 85, 247)
+        stxt = "STABILITY INFINITE"
+    else:
+        sv, svm = float(data.get("stability", 0)), max(1, float(data.get("stability_max", 100)))
+        spct = sv / svm
+        scol = (148, 163, 184) if spct > 0.25 else HP_LOW
+        stxt = f"STABILITY {int(sv)}/{int(svm)}"
     _rounded_bar(draw, x, y, panel_w, 24, spct, scol, "", _font(14))
-    stxt = f"STABILITY {int(sv)}/{int(svm)}"
     sx = x if not right else x + panel_w - _text_w(draw, stxt, gl)
     _draw_text(draw, (sx, y + 26), stxt, gl, SUBTEXT)
     y += 66

@@ -8,7 +8,7 @@ from cogs.battle import unknown_org as O
 from cogs.story import unknown_org as S
 from cogs.battle.purification import effective_stats
 from utils import corruption_progress as P, bey_components as BC
-from tools.sim_battle_ticks import FakeChannel, FakePlayer, BattleSession, get_beyblade
+from tools.sim_battle_ticks import FakeChannel, FakePlayer, BattleSession, get_beyblade, REAL_BATTLE_CARD_FILE
 
 
 async def make_battle():
@@ -25,6 +25,47 @@ async def make_battle():
     s.stamina_manager.stamina[a] = s.stamina_manager.max_stamina[a] = 100
     s.stability_manager.stability[a] = s.stability_manager.max[a] = 1000
     return s,a,b
+
+
+@pytest.mark.asyncio
+async def test_normal_graphical_card_at_every_org_stage(monkeypatch):
+    from PIL import Image
+    from cogs.admin import actions
+    from utils import image_generator as renderer
+
+    s,a,b = await make_battle()
+    monkeypatch.setattr(BattleSession, "_battle_card_file", REAL_BATTLE_CARD_FILE)
+    monkeypatch.setattr(actions, "battle_ui_mode", lambda: "image")
+    monkeypatch.setattr(renderer, "CARD_ENABLED", True)
+    labels = []
+    draw_text = renderer._draw_text
+
+    def record_text(draw, xy, txt, font, fill):
+        labels.append(txt)
+        return draw_text(draw, xy, txt, font, fill)
+
+    monkeypatch.setattr(renderer, "_draw_text", record_text)
+    s.stability_manager.stability[a] = 30
+    for i, power in enumerate(O.POWERS):
+        s._org_stage = i
+        O.apply_stage(s, b)
+        labels.clear()
+        card = await s._battle_card_file()
+        assert card is not None and card.filename == "battle.jpg"
+        try:
+            with Image.open(card.fp) as img:
+                assert img.format == "JPEG"
+                assert img.size == (renderer.W, renderer.H)
+                img.load()
+            assert "STABILITY INFINITE" in labels
+            assert f"STAGE {i + 1}/4 | {power:.0%} POWER" in labels
+            assert f"STABILITY 30/{s._stability_max(a)}" in labels
+        finally:
+            card.close()
+
+    monkeypatch.setattr(actions, "battle_ui_mode", lambda: "classic")
+    assert await s._battle_card_file() is None
+    assert any("∞" in field.value for field in s._status_embed().fields)
 
 
 @pytest.mark.asyncio
@@ -141,19 +182,26 @@ async def test_judgement_owner_locked():
     assert view.answer==5
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("outcome",["win","loss","trial_loss","abort"])
+@pytest.mark.parametrize("outcome",["win","loss","revelation_timeout","abort","upload_failure"])
 async def test_live_story_entry_settles_exact_copy(monkeypatch,tmp_path,outcome):
     from cogs.story.story_cog import StoryCog, ChapterPickView
     from utils import database as DB
     from utils.userstore import UserStore
     store=UserStore(str(tmp_path/"org.db"));store.ensure_ready()
     monkeypatch.setattr(DB,"USER_STORE",store)
-    monkeypatch.setattr(BattleSession,"_battle_card_file",AsyncMock(return_value=None))
+    from cogs.admin import actions
+    from utils import image_generator as renderer
+    monkeypatch.setattr(actions,"battle_ui_mode",lambda: "image")
+    monkeypatch.setattr(renderer,"CARD_ENABLED",True)
+    monkeypatch.setattr(BattleSession,"_battle_card_file",REAL_BATTLE_CARD_FILE)
     monkeypatch.setattr(O,"before_panel",AsyncMock())
-    monkeypatch.setattr(S,"revelation",AsyncMock(return_value=True))
+    monkeypatch.setattr(S,"revelation",AsyncMock(return_value=outcome!="revelation_timeout"))
     class Channel:
-        def __init__(self):self.sent=[]
+        def __init__(self):self.sent=[];self.failed_upload=False
         async def send(self,*a,**k):
+            if outcome=="upload_failure" and k.get("file") and not self.failed_upload:
+                self.failed_upload=True
+                raise RuntimeError("test image upload failure")
             self.sent.append((a,k))
             return SimpleNamespace(edit=AsyncMock(),delete=AsyncMock())
     p=DB._default_profile("55")
@@ -168,44 +216,45 @@ async def test_live_story_entry_settles_exact_copy(monkeypatch,tmp_path,outcome)
     cog=StoryCog(bot)
     interaction=SimpleNamespace(user=player,channel=channel,response=SimpleNamespace(defer=AsyncMock()),followup=SimpleNamespace(send=AsyncMock()))
     task=asyncio.create_task(S.run_org(cog,interaction))
-    seen=[]
     try:
-        for idx in range(1 if outcome=="trial_loss" else 4):
+        if outcome=="revelation_timeout":
+            await asyncio.wait_for(task,8)
+            assert not battle.active_battles
+            assert not any(k.get("view") or k.get("file") for _,k in channel.sent)
+        else:
             for _ in range(500):
                 s=battle.active_battles.get(55)
-                if s and s not in seen and s.panel_msg is not None:break
-                if task.done():pytest.fail(f"Story ended before stage {idx}: {channel.sent}")
+                if s and s.panel_msg is not None:break
+                if task.done():pytest.fail(f"Story ended before starting Unknown Org: {channel.sent}")
                 await asyncio.sleep(.01)
             else:pytest.fail("Story failed to start")
-            seen.append(s)
             a,b="55","9017"
             assert type(s) is BattleSession
             assert s.blades[a]["component_snapshot"]["instance_id"]==iid
-            if idx<3:
-                assert s.npc_controller.difficulty=="nightmare" and s.npc_controller.iq==5
-                s.stability_manager.stability[a if outcome=="trial_loss" else b]=0
+            # The very first session is Unknown Org, never a trial opponent.
+            assert O.active(s,b) and O.stage(s)==0
+            panels=[k for _,k in channel.sent if k.get("view")]
+            assert len(panels)==1
+            if outcome=="upload_failure":
+                assert channel.failed_upload and not panels[0].get("file")
+                assert any("∞" in field.value for field in panels[0]["embed"].fields)
+            else:
+                assert panels[0].get("file").filename=="battle.jpg"
+            if outcome in ("abort","upload_failure"):
+                s.finished=True;s.technical_abort=True;s.corruption_forfeit=True
+                s.winner_id=None;s._done_event.set();s.corruption_settled.set()
+            elif outcome=="loss":
+                s.stability_manager.stability[a]=0
                 s.moves={a:"defense",b:"attack"}
                 await s._resolve_round()
-                assert s.finished
             else:
-                assert O.active(s,b) and O.stage(s)==0
-                if outcome=="abort":
-                    s.finished=True;s.technical_abort=True;s.corruption_forfeit=True
-                    s.winner_id=None;s._done_event.set();s.corruption_settled.set()
-                elif outcome=="loss":
-                    s.stability_manager.stability[a]=0
-                    s.moves={a:"defense",b:"attack"}
+                for i in range(4):
+                    assert O.stage(s)==i
+                    s.hp[b]=1;s.moves={a:"attack",b:"charge"}
                     await s._resolve_round()
-                else:
-                    # Natural attack resolves each of the four lives in the same
-                    # session; only shorten HP bars for stress-free regression.
-                    for i in range(4):
-                        assert O.stage(s)==i
-                        s.hp[b]=1;s.moves={a:"attack",b:"charge"}
-                        await s._resolve_round()
-                        if i<3:assert not s.finished
-                    assert s.finished and s.winner_id==55
-        await asyncio.wait_for(task,8)
+                    if i<3:assert not s.finished
+                assert s.finished and s.winner_id==55
+            await asyncio.wait_for(task,8)
         p=await DB.get_user(55)
         assert P.instance(p,other)
         assert not P.risk_instance(p)
