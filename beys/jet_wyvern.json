@@ -219,6 +219,26 @@
           ]
         }
       ]
+    },
+    {
+      "name": "Supersonic Barrier",
+      "trigger": "on_take_damage",
+      "description": "Passive: reduces incoming damage by 20% and reflects 24% of the actual HP damage taken back to the attacker.",
+      "rules": [
+        {
+          "when": "on_take_damage",
+          "do": [
+            {
+              "op": "reduce_damage_pct",
+              "value": 20
+            },
+            {
+              "op": "reflect_pct",
+              "value": 24
+            }
+          ]
+        }
+      ]
     }
   ],
   "spin_direction": "Right",

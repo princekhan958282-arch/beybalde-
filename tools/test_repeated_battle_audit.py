@@ -128,7 +128,7 @@ class RepeatedBattleAudit(unittest.IsolatedAsyncioTestCase):
         from cogs.battle.boss.blade_abilities import BladeKit
         jet = copy.deepcopy(H.get_beyblade("Jet Wyvern"))
         old = copy.deepcopy(jet)
-        for ab in [old['ability'], *old['abilities']]:
+        for ab in [old['ability'], old['abilities'][0]]:
             ab.pop('rules',None)
         self.assertEqual({k:v for k,v in vars(BladeKit(jet)).items() if k!='blade'},
                          {k:v for k,v in vars(BladeKit(old)).items() if k!='blade'})
@@ -150,6 +150,50 @@ class RepeatedBattleAudit(unittest.IsolatedAsyncioTestCase):
             x = await round_trace(s,a,e,'attack','charge')
             y = await round_trace(c,b,f,'attack','charge')
             self.assertEqual(x['damage'][a],y['damage'][b])
+
+    async def test_jet_supersonic_barrier_is_second_ability_and_reflects_actual_hp(self):
+        jet = copy.deepcopy(H.get_beyblade('Jet Wyvern'))
+        self.assertEqual([ab['name'] for ab in jet['abilities']], ['Afterburn Blitz','Supersonic Barrier'])
+        ctrl = copy.deepcopy(jet)
+        ctrl['abilities'] = ctrl['abilities'][:1]
+        for level in (1,50,100):
+            for reverse in (False,True):
+                for move in ('attack','special'):
+                    with self.subTest(level=level,reverse=reverse,move=move):
+                        s,a,e=await session(jet, level=level,reverse=reverse)
+                        c,b,f=await session(ctrl,level=level,reverse=reverse)
+                        x=await round_trace(s,e,a,move,'charge')
+                        y=await round_trace(c,f,b,move,'charge')
+                        base=y['hp_before'][b]-y['hp_after'][b]
+                        actual=x['hp_before'][a]-x['hp_after'][a]
+                        # Normal Defense-type mitigation and final integer HP
+                        # rounding can differ by 1–2 points versus scaling an
+                        # already-rounded control hit. The log must confirm the
+                        # actual 20% operation on each hit.
+                        self.assertLessEqual(abs(actual-base*.80),2)
+                        self.assertIn('damage reduced by 20%',x['logs'])
+                        # Victory Valkyrie's 16 equal Special hits individually
+                        # round reflected damage up, as the existing engine does.
+                        hits=16 if move=='special' else 1
+                        self.assertEqual(x['hp_before'][e]-x['hp_after'][e],hits*math.ceil(actual/hits*.24))
+        for mode in ('disabled','shield','dodge'):
+            s,a,e=await session(jet)
+            c,b,f=await session(ctrl)
+            roll=.99
+            if mode=='disabled':
+                s.ability.ability_2_disabled[a]=True
+            elif mode=='shield':
+                s.status.add_shield(a,100000)
+            else:
+                s.avatar_bonuses[a]=replace(NULL_BONUSES,dodge_chance=1)
+                roll=0
+            x=await round_trace(s,e,a,'attack','charge',roll=roll)
+            self.assertEqual(x['hp_before'][e]-x['hp_after'][e],0)
+            if mode=='disabled':
+                y=await round_trace(c,f,b,'attack','charge')
+                self.assertEqual(x['hp_before'][a]-x['hp_after'][a],y['hp_before'][b]-y['hp_after'][b])
+            else:
+                self.assertEqual(x['hp_before'][a]-x['hp_after'][a],0)
 
     async def test_jet_afterburn_blocked_special_does_not_drain(self):
         for blocked in ('shield','dodge'):
