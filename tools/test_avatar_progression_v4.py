@@ -353,8 +353,17 @@ class RecoveryUITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(AC.spare_copies(p,AID),0)
         self.assertEqual(p['coins'],0)
 
+    async def test_pack_price_schedule(self):
+        from cogs.avatar.avatar_shop import PACK_PRICE, ORIGINAL_PACK_FIRST_PRICE, DUPE_REFUND_RATE
+        self.assertEqual(PACK_PRICE, {'common':50_000, 'rare':100_000, 'epic':175_000,
+                                      'legendary':300_000, 'mlbb':450_000, 'season1':150_000,
+                                      'original':100_000, 'bit_beast':225_000})
+        self.assertEqual(ORIGINAL_PACK_FIRST_PRICE, 50_000)
+        self.assertTrue(all(0 < cost < 500_000 for cost in PACK_PRICE.values()))
+        self.assertEqual(int(PACK_PRICE['mlbb'] * DUPE_REFUND_RATE['MLBB']), 90_000)
+
     async def test_pack_purchase_retry_and_keep_do_not_refund(self):
-        from cogs.avatar.avatar_shop import AvatarShop
+        from cogs.avatar.avatar_shop import AvatarShop, PACK_PRICE
         await DB.mutate_user(101,lambda p:p.update(coins=1000000))
         shop=AvatarShop(SimpleNamespace())
         ctx=SimpleNamespace(author=SimpleNamespace(id=101),message=SimpleNamespace(id=123),
@@ -363,11 +372,11 @@ class RecoveryUITests(unittest.IsolatedAsyncioTestCase):
             await shop.buy_pack.callback(shop,ctx,'common')
             await shop.buy_pack.callback(shop,ctx,'common')
         p=await DB.get_user(101)
-        self.assertEqual(p['coins'],925000)
+        self.assertEqual(p['coins'],1_000_000 - PACK_PRICE['common'])
         self.assertEqual(len(p['avatar_rewards']),1)
         reward=next(iter(p['avatar_rewards'].values()))
         await DB.mutate_user(101,lambda p:decide(p,reward['id'],'keep'))
-        self.assertEqual((await DB.get_user(101))['coins'],925000)
+        self.assertEqual((await DB.get_user(101))['coins'],1_000_000 - PACK_PRICE['common'])
 
     async def test_all_15_star_details_and_pending_controls(self):
         p=await DB.get_user(101)
