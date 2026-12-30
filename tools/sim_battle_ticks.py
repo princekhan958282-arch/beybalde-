@@ -140,6 +140,7 @@ async def _no_card(self):
     return None
 
 
+REAL_BATTLE_CARD_FILE = BattleSession._battle_card_file
 BattleSession._battle_card_file = _no_card
 
 

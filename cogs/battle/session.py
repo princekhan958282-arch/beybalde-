@@ -2120,8 +2120,6 @@ class BattleSession:
         always fall back to the classic text embed and never break.
         """
         from . import unknown_org
-        if unknown_org.boss_key(self) is not None:
-            return None  # Text embed explicitly shows infinite stability.
         try:
             from utils.image_generator import render_battle_card, CARD_ENABLED
             from cogs.admin.actions import battle_ui_mode
@@ -2133,6 +2131,9 @@ class BattleSession:
 
             def chips(k: str) -> list[str]:
                 out: list[str] = []
+                if unknown_org.active(self, k):
+                    stage = unknown_org.stage(self)
+                    out.append(f"STAGE {stage + 1}/4 | {unknown_org.POWERS[stage]:.0%} POWER")
                 def safe(fn):
                     try: fn()
                     except Exception: pass
@@ -2193,6 +2194,7 @@ class BattleSession:
                     "gauge_max": SPECIAL_GAUGE_MAX,
                     "stability": getattr(self.stability_manager, "stability", {}).get(k, 0),
                     "stability_max": self._stability_max(k),
+                    "infinite_stability": unknown_org.active(self, k),
                     "statuses": chips(k),
                 }
 
@@ -2499,11 +2501,21 @@ class BattleSession:
             start_embed.set_image(url="attachment://battle.jpg")
         else:
             start_embed = self._status_embed("⚔️ Round 1 — Choose your move!")
-        self.panel_msg = await self.channel.send(
-            embed=start_embed,
-            file=card,
-            view=first_view,
-        )
+        try:
+            self.panel_msg = await self.channel.send(
+                embed=start_embed,
+                file=card,
+                view=first_view,
+            )
+        except Exception:
+            from . import unknown_org
+            if not card or unknown_org.boss_key(self) is None:
+                raise
+            log.warning("Unknown Org initial battle card upload failed; posting text controls", exc_info=True)
+            self.panel_msg = await self.channel.send(
+                embed=self._status_embed("⚔️ Round 1 — Choose your move!"),
+                view=first_view,
+            )
 
         # Block until _end_battle() sets the event
         await self._done_event.wait()

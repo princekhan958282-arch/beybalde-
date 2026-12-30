@@ -31,6 +31,8 @@ def _round_tail():
                    str(source), "exec")
     scope = {
         "asyncio": asyncio,
+        "org_key": None,  # ordinary PvP result has not been sent yet
+        "b1": {}, "b2": {},
         "discord": types.SimpleNamespace(
             Embed=lambda **kw: types.SimpleNamespace(
                 set_image=lambda **image_kw: None, **kw),
@@ -53,6 +55,7 @@ class _Session:
         self.fail_result = False
         self.card = object()
         self.channel = self
+        self._round_corruption_embeds = []
 
     async def _battle_card_file(self):
         self.card_started.set()
@@ -68,6 +71,9 @@ class _Session:
 
     def _status_embed(self):
         return "fallback"
+
+    async def _send_battle_notice(self, *, embed):
+        return await self.send(embed=embed)
 
     async def send(self, *, embed, file=None, view=None):
         if embed == "result":

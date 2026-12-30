@@ -10,13 +10,13 @@ import discord
 from cogs.battle import unknown_org as O
 from utils import corruption_progress as P
 from utils.database import get_user, mutate_user
-from .unknown import TRIALS, _reserve, _release, _session, _clean_win, _keep_risk_lease, settle_unknown_defeat
+from .unknown import _reserve, _release, _session, _clean_win, _keep_risk_lease, settle_unknown_defeat
 
 log = logging.getLogger(__name__)
-INTRO = "Congratulations, mortal. You have conquered my trials. Now… it is time to face me."
+INTRO = "Congratulations, mortal. You have reached my abyss. Now… it is time to face me."
 IDENTITY = ("The one who reduced the Western Empire to ruins.\n"
             "The god who ended Azeroth's legend.\n\n"
-            "As the final Abyssal Trial concludes, an ancient presence awakens.\n\n"
+            "As you enter the abyss, an ancient presence awakens.\n\n"
             "**UNKNOWN — THE GOD BEYOND THE ABYSS**\n\n" + INTRO)
 KNIGHT = (
     "Azeroth… the mortal who dared to challenge me. The knight who believed even gods could be brought to their knees.\n\n"
@@ -112,8 +112,6 @@ def settle_org(profile, iid, bid, token):
 
 async def run_org(cog, interaction):
     from cogs.story.story_cog import player_blade
-    from cogs.story.story_match import build_opponent_blade
-    from cogs.avatar import avatar_skills
     await interaction.response.defer(ephemeral=True)
     player = interaction.user
     uid, key = int(player.id), str(player.id)
@@ -142,20 +140,6 @@ async def run_org(cog, interaction):
             return await interaction.followup.send(str(exc), ephemeral=True)
         lease = asyncio.create_task(_keep_risk_lease(uid, token))
         await interaction.followup.send("The Trial of the Abyss begins.", ephemeral=True)
-        for title, opponent_name, difficulty, avatar_id, bit_beast_id in TRIALS:
-            opponent, gain = build_opponent_blade(opponent_name)
-            if title == "Trial of Will":
-                from utils.mastery_special import for_abyssal_trial
-                opponent = for_abyssal_trial(opponent)
-            await channel.send(embed=discord.Embed(title=title,
-                description=f"Face **{opponent_name}**.", colour=0x452758))
-            session = await _session(cog.bot, channel, player, blade, profile, opponent, gain,
-                name=opponent_name, difficulty=difficulty, avatars=True,
-                avatar_id=avatar_id, bit_beast_id=bit_beast_id)
-            if not _clean_win(session, uid) or (title == "Trial of Endurance" and
-                    session.stability_manager.stability[key] <= 0):
-                return await channel.send("The trial has ended. Begin again to challenge Unknown Org.")
-            await avatar_skills.end_match_for(uid)
         if not await revelation(channel, player):
             return await channel.send("The revelation expired. Your Bey survives.")
         final = await _session(cog.bot, channel, player, blade, profile, O.blade(), 0,
@@ -194,9 +178,9 @@ class UnknownOrgView(discord.ui.View):
 
     def embed(self):
         return discord.Embed(title="🌑 Unknown's Return", colour=0x452758,
-            description="Complete Power → Endurance → Will, then face Unknown Org.\n\n"
+            description="Face Unknown Org directly, after his story revelation.\n\n"
             "⚠️ **Risk:** losing or forfeiting against Unknown Org destroys your exact equipped Bey, "
-            "including Corruption on that copy. Trial defeats, technical cancellations and draws are safe.\n"
+            "including Corruption on that copy. Technical cancellations and draws are safe.\n"
             "Unknown Org has four lives, infinite stability, Time Pause every three rounds, and a "
             "random one-in-twelve Judgement every two rounds (wrong answer: 1,200 true damage).\n"
             "Victory rewards Galactic Astral once. This story no longer grants Corruption.")
