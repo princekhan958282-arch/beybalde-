@@ -1630,6 +1630,8 @@ class BattleSession:
                 self.ability.burst.committed(_key, round_log)
 
         # ── Death check after DoT ─────────────────────────────────────────────
+        if org_key is not None and unknown_org.restore_life(self, round_log):
+            org_stamina_before = sm.stamina[org_key]
         if self.hp[k1] <= 0 or self.hp[k2] <= 0:
             for c_embed in self._round_corruption_embeds:
                 await self._send_battle_notice(embed=c_embed)

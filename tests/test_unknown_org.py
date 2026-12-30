@@ -261,3 +261,18 @@ async def test_completed_reward_survives_stale_profile_save(monkeypatch,tmp_path
         assert (await DB.get_user(42))[O.COMPLETED]["claimed"]
     finally:
         store.close()
+
+
+@pytest.mark.asyncio
+async def test_pre_round_damage_cannot_skip_other_lives():
+    s,a,b=await make_battle()
+    s.hp[b]=1
+    real=s.ability.apply_dot_tick_extras
+    def dot(key,blade):
+        if key==a:
+            s.hp[b]=0  # model a true-damage turn-start ability
+        return real(key,blade)
+    s.moves={a:"defense",b:"charge"}
+    with patch.object(s.ability,"apply_dot_tick_extras",side_effect=dot), patch.object(O,"before_panel",AsyncMock()):
+        await s._resolve_round()
+    assert O.stage(s)==1 and not s.finished and s.hp[b]>0

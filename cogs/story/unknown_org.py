@@ -162,6 +162,9 @@ async def run_org(cog, interaction):
                                name="Unknown Org", difficulty="grandmaster")
         if not _clean_win(final, uid):
             return await settle_unknown_defeat(channel, uid, iid, bid, final, token)
+        if O.stage(final) != len(O.POWERS)-1:
+            # A premature technical finish cannot generate the final reward.
+            return await channel.send("Unknown Org's fourth life was not defeated. Your Bey survives.")
         granted = await mutate_user(uid, lambda p: settle_org(p, iid, bid, token))
         reward = ("🎁 **Galactic Astral** has been added to your inventory."
                   if granted else "🎁 **Galactic Astral** is saved for you. Free an inventory slot and open `;story` to claim it.")
