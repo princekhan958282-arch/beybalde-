@@ -27,8 +27,8 @@
     "BB046": {
       "name": "Variant Lucifer",
       "previous_sha256": "c451af906c22038d28c2b276a9d3e5c34c7e5de2dbeecc7105b120380c966567",
-      "sha256": "ca6c97f1f5f3d3a29770aee3f55708e285f0033724c51e7f1ba179ff1dadda60",
-      "reason": "Restore the authored 40% one-round Vexing Wall; retain existing passive."
+      "sha256": "d0e5156dca4d1f07f590860eb61afa1529576476cdc5cc2eb8d92cce00ee16a0",
+      "reason": "Restore the authored 40% one-round Vexing Wall and separate independent 20 flat damage reduction from 20% nullification."
     },
     "BB061": {
       "name": "Epic Evipero",

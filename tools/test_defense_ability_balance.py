@@ -19,10 +19,12 @@ BLOCKS = (
 
 
 class DefenseBalanceTests(unittest.IsolatedAsyncioTestCase):
-    async def build(self, name, *, no_block=False, reverse=False, enemy_special=None, level=100):
+    async def build(self, name, *, no_block=False, reverse=False, enemy_special=None, level=100, no_passive=False):
         blade = copy.deepcopy(get_beyblade(name))
         if no_block:
             blade['special_move'].pop('block_pct', None)
+        if no_passive:
+            blade['ability'], blade['abilities'] = {}, []
         enemy = copy.deepcopy(get_beyblade('Victory Valkyrie'))
         enemy['abilities'], enemy['ability'] = [], {}
         if enemy_special is not None:
@@ -38,7 +40,7 @@ class DefenseBalanceTests(unittest.IsolatedAsyncioTestCase):
         s.type_gimmicks.rng = lambda: .99
         return s, defender, attacker
 
-    async def play(self, s, defender, attacker, defend_move, attack_move):
+    async def play(self, s, defender, attacker, defend_move, attack_move, roll=.99):
         # Real attacks/specials and round boundaries; replenish only these
         # resource gauges in the test fixture to observe further full rounds.
         for key in (defender, attacker):
@@ -47,7 +49,7 @@ class DefenseBalanceTests(unittest.IsolatedAsyncioTestCase):
             s.stamina_manager.gauge[key] = 150
         s.moves = {defender: defend_move, attacker: attack_move}
         before = dict(s.hp)
-        with patch.object(random, 'random', return_value=.99):
+        with patch.object(random, 'random', return_value=roll):
             await s._resolve_round()
         self.assertFalse(s.finished, s.channel.text())
         return tuple(before[key] - s.hp[key] for key in (defender, attacker))
@@ -140,6 +142,34 @@ class DefenseBalanceTests(unittest.IsolatedAsyncioTestCase):
         for candidate in (unknown,custom,other,{**blade,'boss_source':'some copy'}):
             special_guard.activate_block(fresh,fd,candidate,blade['special_move'],[])
             self.assertFalse(getattr(fresh,'_special_blocks',{}))
+
+    async def test_lucifer_barrier_blades_reduction_is_not_chance_gated(self):
+        from cogs.battle.boss.blade_abilities import BladeKit
+        raw=copy.deepcopy(get_beyblade('Variant Lucifer'))
+        old=copy.deepcopy(raw)
+        for ability in [old['ability'],old['abilities'][0]]:
+            ability.pop('rules',None)
+        # Preserve the old co-op approximation, not a second flat reduction.
+        self.assertEqual({k:v for k,v in vars(BladeKit(raw)).items() if k!='blade'},
+                         {k:v for k,v in vars(BladeKit(old)).items() if k!='blade'})
+        for level in (1,50,100):
+            for reverse in (False,True):
+                with self.subTest(level=level, reverse=reverse):
+                    s,d,a=await self.build('Variant Lucifer',level=level,reverse=reverse)
+                    c,_,_=await self.build('Variant Lucifer',level=level,reverse=reverse,no_passive=True)
+                    actual=await self.play(s,d,a,'charge','attack',roll=.99)
+                    old_damage=await self.play(c,d,a,'charge','attack',roll=.99)
+                    self.assertLess(actual[0],old_damage[0])
+                    self.assertIn('damage reduced by 20',s.channel.text())
+                    n,_,_=await self.build('Variant Lucifer',level=level,reverse=reverse)
+                    self.assertEqual((await self.play(n,d,a,'charge','attack',roll=.10))[0],0)
+        # Silence must still suppress the passive. The Special's own block
+        # window remains unchanged and is tested separately above.
+        s,d,a=await self.build('Variant Lucifer')
+        c,_,_=await self.build('Variant Lucifer',no_passive=True)
+        s.status.silenced_turns[d]=3
+        self.assertEqual(await self.play(s,d,a,'charge','attack'),
+                         await self.play(c,d,a,'charge','attack'))
 
     async def test_legacy_percentages_are_real_percentage_points(self):
         for name,pct in (('Acid Anubion',18),('Baldur Bumper',20)):
