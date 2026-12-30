@@ -1,4 +1,5 @@
 """Exact-copy favorites, persistence and real duplicate-sale confirmation paths."""
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +10,7 @@ from cogs.ui.inventory_ui import InventoryView
 from cogs.spawn.spawn import SpawnCog, BEY_QUICKSELL_VALUE
 from cogs.economy import shop
 from utils import database as DB, bey_favorites as F, snapshot as SN
+from utils import inventory as INV
 from utils.bey_components import reconcile, EquipmentError
 from utils.userstore import UserStore
 
@@ -209,3 +211,198 @@ class InventoryFavoriteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len((await DB.get_user(10))["bey_instances"]), 3)
         with self.assertRaises(EquipmentError):
             await DB.mutate_user(10, lambda p: F.set_favorite(p, self.ids[1], True))
+
+
+class AtomicShopRewards(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = UserStore(str(Path(self.temp.name) / 'users.db'))
+        self.store.ensure_ready()
+        self.addCleanup(self.temp.cleanup)
+        self.addCleanup(self.store.close)
+        p = patch.object(DB, 'USER_STORE', self.store)
+        p.start()
+        self.addCleanup(p.stop)
+        self.user = SimpleNamespace(id=591, mention='<@591>', display_name='Tester')
+
+    def seed(self, coins, count=1):
+        p = DB._default_profile(str(self.user.id))
+        p.update(coins=coins, inventory=['Dranzer'] * count,
+                 active_beyblade='Dranzer' if count else None)
+        reconcile(p)
+        self.store.put_one(str(self.user.id), p)
+        return p
+
+    def context(self):
+        return SimpleNamespace(author=self.user, send=AsyncMock(return_value=SimpleNamespace(edit=AsyncMock())))
+
+    def concurrent_reads(self):
+        # Force the old two-step path to observe the SAME profile snapshot.
+        # Atomic commands never call this read helper, so they run normally.
+        read_count = 0
+        both = asyncio.Event()
+        async def get_user(uid):
+            nonlocal read_count
+            p = await DB.get_user(uid)
+            read_count += 1
+            if read_count == 2:
+                both.set()
+            await asyncio.wait_for(both.wait(), timeout=3)
+            return p
+        return patch.object(shop, 'get_user', new=get_user)
+
+    async def test_simultaneous_booster_requests_only_charge_affordable_order(self):
+        seed = self.seed(shop.BOOSTER_PACK_PRICE)
+        cog = shop.BoosterCog(None)
+        a, b = self.context(), self.context()
+        blade = DB.get_beyblade('Victory Valkyrie X')
+        with self.concurrent_reads(), patch.object(shop, '_load_booster_pool', return_value=[blade]), \
+             patch.object(shop, '_weighted_roll', side_effect=lambda *a: [blade] * shop.BOOSTER_PACK_ROLLS), \
+             patch.object(shop, '_roll_hidden', return_value=None):
+            await asyncio.gather(shop.BoosterCog.booster.callback(cog, a, 1),
+                                 shop.BoosterCog.booster.callback(cog, b, 1))
+        fresh = await DB.get_user(self.user.id)
+        self.assertEqual(fresh['coins'], 0)
+        self.assertEqual(len(fresh['inventory']), 2)
+        self.assertEqual(len(fresh['part_instances']), len(seed['part_instances']) + 2)
+        receipts = [c for ctx in [a, b] for c in ctx.send.call_args_list if 'embed' in c.kwargs]
+        failures = [str(c.args[0]) for ctx in [a, b] for c in ctx.send.call_args_list if c.args]
+        self.assertEqual(len(receipts), 1)
+        self.assertTrue(any('short by' in msg for msg in failures))
+
+    async def test_simultaneous_booster_requests_preserve_both_paid_packs(self):
+        seed = self.seed(shop.BOOSTER_PACK_PRICE * 2)
+        cog = shop.BoosterCog(None)
+        a, b = self.context(), self.context()
+        blade = DB.get_beyblade('Victory Valkyrie X')
+        with self.concurrent_reads(), patch.object(shop, '_load_booster_pool', return_value=[blade]), \
+             patch.object(shop, '_weighted_roll', side_effect=lambda *a: [blade] * shop.BOOSTER_PACK_ROLLS), \
+             patch.object(shop, '_roll_hidden', return_value=None):
+            await asyncio.gather(shop.BoosterCog.booster.callback(cog, a, 1),
+                                 shop.BoosterCog.booster.callback(cog, b, 1))
+        fresh = await DB.get_user(self.user.id)
+        self.assertEqual(fresh['coins'], 0)
+        self.assertEqual(fresh['inventory'].count(blade['name']), 2)
+        self.assertEqual(len({e['instance_id'] for e in fresh['bey_instances']}), 3)
+        self.assertEqual(len(fresh['part_instances']), len(seed['part_instances']) + 4)
+
+    async def test_simultaneous_daily_claims_have_one_success_receipt(self):
+        self.seed(100)
+        cog = shop.ShopCog(None)
+        a, b = self.context(), self.context()
+        with self.concurrent_reads(), patch.object(shop.random, 'randint', return_value=3000):
+            await asyncio.gather(shop.ShopCog.daily.callback(cog, a),
+                                 shop.ShopCog.daily.callback(cog, b))
+        fresh = await DB.get_user(self.user.id)
+        self.assertEqual(fresh['coins'], 3100)
+        receipts = [c for ctx in [a, b] for c in ctx.send.call_args_list if 'embed' in c.kwargs]
+        failures = [str(c.args[0]) for ctx in [a, b] for c in ctx.send.call_args_list if c.args]
+        self.assertEqual(len(receipts), 1)
+        self.assertTrue(any('already claimed' in msg for msg in failures))
+
+    async def test_booster_rechecks_last_available_storage_slot(self):
+        self.seed(shop.BOOSTER_PACK_PRICE * 2, count=2)
+        cog = shop.BoosterCog(None)
+        a, b = self.context(), self.context()
+        blade = DB.get_beyblade('Victory Valkyrie X')
+        with self.concurrent_reads(), patch.object(INV, 'BASE_INVENTORY_SLOTS', 2), \
+             patch.object(shop, '_load_booster_pool', return_value=[blade]), \
+             patch.object(shop, '_weighted_roll', side_effect=lambda *a: [blade] * shop.BOOSTER_PACK_ROLLS), \
+             patch.object(shop, '_roll_hidden', return_value=None):
+            await asyncio.gather(shop.BoosterCog.booster.callback(cog, a, 1),
+                                 shop.BoosterCog.booster.callback(cog, b, 1))
+            fresh = await DB.get_user(self.user.id)
+            self.assertEqual(INV.free(fresh), 0)
+        self.assertEqual(len(fresh['inventory']), 3)
+        self.assertEqual(fresh['coins'], shop.BOOSTER_PACK_PRICE)
+        failures = [str(c.args[0]) for ctx in [a, b] for c in ctx.send.call_args_list if c.args]
+        self.assertTrue(any('inventory is **full**' in msg for msg in failures))
+
+    async def test_daily_and_booster_update_same_live_balance(self):
+        self.seed(shop.BOOSTER_PACK_PRICE)
+        a, b = self.context(), self.context()
+        blade = DB.get_beyblade('Victory Valkyrie X')
+        with self.concurrent_reads(), patch.object(shop.random, 'randint', return_value=3000), \
+             patch.object(shop, '_load_booster_pool', return_value=[blade]), \
+             patch.object(shop, '_weighted_roll', side_effect=lambda *a: [blade] * shop.BOOSTER_PACK_ROLLS), \
+             patch.object(shop, '_roll_hidden', return_value=None):
+            await asyncio.gather(shop.ShopCog.daily.callback(shop.ShopCog(None), a),
+                                 shop.BoosterCog.booster.callback(shop.BoosterCog(None), b, 1))
+        fresh = await DB.get_user(self.user.id)
+        self.assertEqual(fresh['coins'], 3000)
+        self.assertIn('last_daily', fresh)
+        self.assertIn(blade['name'], fresh['inventory'])
+
+    async def test_failed_pack_roll_cannot_take_coins_or_partial_grants(self):
+        seed = self.seed(shop.BOOSTER_PACK_PRICE * 2)
+        blade = DB.get_beyblade('Victory Valkyrie X')
+        ctx = self.context()
+        with patch.object(shop, '_load_booster_pool', return_value=[blade]), \
+             patch.object(shop, '_weighted_roll', side_effect=[[blade] * shop.BOOSTER_PACK_ROLLS, RuntimeError('roll failure')]), \
+             patch.object(shop, '_roll_hidden', return_value=None):
+            with self.assertRaisesRegex(RuntimeError, 'roll failure'):
+                await shop.BoosterCog.booster.callback(shop.BoosterCog(None), ctx, 2)
+        fresh = await DB.get_user(self.user.id)
+        self.assertEqual(fresh['coins'], seed['coins'])
+        self.assertEqual(fresh['inventory'], seed['inventory'])
+        self.assertEqual(fresh['bey_instances'], seed['bey_instances'])
+        ctx.send.assert_not_called()
+
+    async def test_quicksell_legacy_dictionary_inventory_uses_exact_copy(self):
+        seed = self.seed(100)
+        def grant(p):
+            p['inventory'].append({'name': 'Victory Valkyrie', 'parts': {}})
+        await DB.mutate_user(self.user.id, grant)
+        async def confirm(view):
+            view.confirmed = True
+        with patch.object(discord.ui.View, 'wait', confirm):
+            await shop.ShopCog.quicksell.callback(shop.ShopCog(None), self.context(), bey_name='Victory Valkyrie')
+        fresh = await DB.get_user(self.user.id)
+        self.assertEqual(fresh['inventory'], ['Dranzer'])
+        self.assertEqual(fresh['bey_instances'], seed['bey_instances'])
+        self.assertEqual(fresh['coins'], 100 + shop.BEY_QUICKSELL_VALUE[DB.get_beyblade('Victory Valkyrie')['rarity']])
+
+
+    async def test_market_listing_legacy_dictionary_copy_keeps_active_copy(self):
+        seed = self.seed(100)
+        await DB.mutate_user(self.user.id, lambda p: p['inventory'].append({'name': 'Dranzer', 'parts': {}}))
+        before = await DB.get_user(self.user.id)
+        cog, ctx = shop.MarketplaceCog(None), self.context()
+        await shop.MarketplaceCog.sellbey.callback(cog, ctx, args='Dranzer 500')
+        fresh = await DB.get_user(self.user.id)
+        self.assertEqual(fresh['bey_instances'], seed['bey_instances'])
+        self.assertEqual(fresh['marketplace_listings'][0]['component_bundle']['bey_instance'], before['bey_instances'][1])
+        self.assertEqual(fresh['coins'], 100)
+        await shop.MarketplaceCog.cancellisting.callback(cog, ctx, bey_name='Dranzer')
+        fresh = await DB.get_user(self.user.id)
+        self.assertEqual(fresh['inventory'], before['inventory'])
+        self.assertEqual(fresh['bey_instances'], before['bey_instances'])
+        self.assertEqual(fresh['marketplace_listings'], [])
+
+    async def test_stale_legacy_save_cannot_erase_booster_or_daily_rewards(self):
+        self.seed(shop.BOOSTER_PACK_PRICE)
+        saved_before = await DB.get_user(self.user.id)
+        blade = DB.get_beyblade('Victory Valkyrie X')
+        with patch.object(shop, '_load_booster_pool', return_value=[blade]), \
+             patch.object(shop, '_weighted_roll', side_effect=lambda *a: [blade] * shop.BOOSTER_PACK_ROLLS), \
+             patch.object(shop, '_roll_hidden', return_value=None):
+            await shop.BoosterCog.booster.callback(shop.BoosterCog(None), self.context(), 1)
+        saved_before['xp'] += 50
+        with self.assertRaisesRegex(ValueError, 'Stale shop rewards'):
+            await DB.update_user(self.user.id, saved_before)
+        after_pack = await DB.get_user(self.user.id)
+        self.assertEqual(after_pack['coins'], 0)
+        self.assertIn(blade['name'], after_pack['inventory'])
+        with patch.object(shop.random, 'randint', return_value=3000):
+            await shop.ShopCog.daily.callback(shop.ShopCog(None), self.context())
+        after_pack['xp'] += 50
+        with self.assertRaisesRegex(ValueError, 'Stale shop rewards'):
+            await DB.update_user(self.user.id, after_pack)
+        fresh = await DB.get_user(self.user.id)
+        self.assertEqual(fresh['coins'], 3000)
+        self.assertIn('last_daily', fresh)
+        self.assertIn(blade['name'], fresh['inventory'])
+        # A freshly fetched legacy snapshot still saves normally.
+        fresh['xp'] += 50
+        await DB.update_user(self.user.id, fresh)
+        self.assertEqual((await DB.get_user(self.user.id))['xp'], fresh['xp'])

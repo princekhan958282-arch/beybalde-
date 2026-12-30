@@ -10,7 +10,7 @@ Commands
   ;buy <part>     — purchase a part by name
   ;sell <part>    — sell a part for 50% back
   ;coins [@user]  — check coin balance
-  ;daily          — claim daily coin reward (24h cooldown)
+  ;daily          — claim daily coin reward (4h cooldown)
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from discord import ui
 
 from utils.database import (
     get_user, update_user, load_beyblades, mutate_user, mutate_users,
+    bump_shop_rewards_revision,
 )
 from utils.availability import obtainable
 from utils.embeds import RARITY_EMOJIS
@@ -446,39 +447,44 @@ class ShopCog(commands.Cog, name="Shop"):
 
     @commands.command(
         name="daily",
-        help="Claim your daily coin reward. Resets every 24 hours.",
+        help=f"Claim your daily coin reward. Resets every {DAILY_COOLDOWN_H} hours.",
         brief="Claim daily coins 🎁",
     )
     async def daily(self, ctx: commands.Context) -> None:
-        profile = await get_user(ctx.author.id)
-        now     = datetime.now(timezone.utc)
-        last_s  = profile.get("last_daily")
+        def claim(profile):
+            now = datetime.now(timezone.utc)
+            last_s = profile.get("last_daily")
+            if last_s:
+                last = datetime.fromisoformat(last_s)
+                # Handle legacy naive timestamps stored without tzinfo.
+                if last.tzinfo is None:
+                    last = last.replace(tzinfo=timezone.utc)
+                diff = now - last
+                if diff < timedelta(hours=DAILY_COOLDOWN_H):
+                    remaining = timedelta(hours=DAILY_COOLDOWN_H) - diff
+                    h, rem = divmod(int(remaining.total_seconds()), 3600)
+                    m = rem // 60
+                    return {"remaining": (h, m)}
 
-        if last_s:
-            last = datetime.fromisoformat(last_s)
-            # Handle legacy naive timestamps stored without tzinfo
-            if last.tzinfo is None:
-                last = last.replace(tzinfo=timezone.utc)
-            diff = now - last
-            if diff < timedelta(hours=DAILY_COOLDOWN_H):
-                remaining = timedelta(hours=DAILY_COOLDOWN_H) - diff
-                h, rem    = divmod(int(remaining.total_seconds()), 3600)
-                m         = rem // 60
-                return await ctx.send(
-                    f"⏰ {ctx.author.mention}, you already claimed today!\n"
-                    f"Come back in **{h}h {m}m**."
-                )
+            reward = random.randint(DAILY_REWARD_MIN, DAILY_REWARD_MAX)
+            profile["coins"] = profile.get("coins", 0) + reward
+            profile["last_daily"] = now.isoformat()
+            bump_shop_rewards_revision(profile)
+            return {"reward": reward, "coins": profile["coins"]}
 
-        reward = random.randint(DAILY_REWARD_MIN, DAILY_REWARD_MAX)
-        profile["coins"]      = profile.get("coins", 0) + reward
-        profile["last_daily"] = now.isoformat()
-        await update_user(ctx.author.id, profile)
+        result = await mutate_user(ctx.author.id, claim)
+        if "remaining" in result:
+            h, m = result["remaining"]
+            return await ctx.send(
+                f"⏰ {ctx.author.mention}, you already claimed your reward!\n"
+                f"Come back in **{h}h {m}m**."
+            )
 
         embed = discord.Embed(
             title="🎁 Daily Reward!",
             description=(
-                f"{ctx.author.mention} collected **{reward:,} coins**!\n"
-                f"💰 Balance: **{profile['coins']:,} coins**"
+                f"{ctx.author.mention} collected **{result['reward']:,} coins**!\n"
+                f"💰 Balance: **{result['coins']:,} coins**"
             ),
             color=discord.Color.green(),
         )
@@ -779,7 +785,8 @@ class ShopCog(commands.Cog, name="Shop"):
     )
     async def quicksell(self, ctx: commands.Context, *, bey_name: str) -> None:
         profile   = await get_user(ctx.author.id)
-        inventory = profile.get("inventory", [])
+        # Reconciliation normalizes both legacy dictionary and string copies.
+        inventory = [e["name"] for e in profile.get("bey_instances", [])]
 
         match = next((b for b in inventory if b.lower() == bey_name.lower()), None)
         if not match:
@@ -1216,68 +1223,74 @@ class BoosterCog(commands.Cog, name="Booster"):
         MAX_PACKS = 50
         amount = max(1, min(amount, MAX_PACKS))
 
-        user  = await get_user(ctx.author.id)
-        coins = user.get("coins", 0)
-
-        # Capacity BEFORE the charge. Every pack yields exactly one bey, and
-        # the coins are deducted below in one go — so buying ten packs with
-        # room for three has to be caught here, not at the append. Trimmed to
-        # what fits rather than refused outright, and said out loud.
-        from utils.inventory import free as _inv_free, full_message
-        room = _inv_free(user)
-        if room <= 0:
-            return await ctx.send(full_message(user, "a booster pack's bey"))
-        if room < amount:
-            await ctx.send(
-                f"🎒 Room for **{room}** more bey(s), not {amount} — buying "
-                f"**{room}** pack(s). `;beyslots` for more space.")
-            amount = room
-
-        total_cost = BOOSTER_PACK_PRICE * amount
-
-        if coins < total_cost:
-            shortage = total_cost - coins
-            affordable = coins // BOOSTER_PACK_PRICE
-            hint = (
-                f" You can afford **{affordable}** pack(s) — try `;booster {affordable}`."
-                if affordable > 0 else ""
-            )
-            await ctx.send(
-                f"❌ You need **{total_cost:,} coins** for {amount} pack(s) "
-                f"({BOOSTER_PACK_PRICE:,} × {amount}). "
-                f"You only have **{coins:,} coins** — short by **{shortage:,}**.{hint}"
-            )
-            return
-
+        requested = amount
         pool = _load_booster_pool()
         if not pool:
             await ctx.send("❌ No booster-exclusive Beys are available right now.")
             return
-
-        # Roll all packs and collect winnings
-        user["coins"] = coins - total_cost
-        user.setdefault("inventory", [])
-
         hidden = _hidden_drop_pool()
 
-        pack_results: list[tuple[list[dict], dict]] = []
-        for _ in range(amount):
-            revealed = _weighted_roll(pool, BOOSTER_PACK_ROLLS)
-            # The hidden roll replaces the winning slot rather than being
-            # appended, so the reveal list and the prize still agree and the
-            # pack looks exactly like any other pack from the outside.
-            rare = _roll_hidden(hidden)
-            if rare is not None:
-                revealed[0] = rare
-                logger.info("Hidden booster drop: %s -> user %s",
-                            rare.get("name"), ctx.author.id)
-            won      = revealed[0]
-            user["inventory"].append(won["name"])
-            pack_results.append((revealed, won))
+        # Recheck the real balance and storage room in the same transaction
+        # that grants every pack. Concurrent commands may never overwrite a
+        # purchase, spend an already-used slot, or show an uncommitted reward.
+        from utils.inventory import free as _inv_free, full_message
+        from utils.bey_components import reconcile
 
-        # Save immediately after opening packs (coins deducted, inventory updated)
-        # _handle_duplicate_sale_prompt will re-fetch and do its own save if needed
-        await update_user(ctx.author.id, user)
+        def purchase(user):
+            coins = user.get("coins", 0)
+            room = _inv_free(user)
+            if room <= 0:
+                raise PurchaseError(full_message(user, "a booster pack's bey"))
+            amount = requested
+            if room < amount:
+                amount = room
+            total_cost = BOOSTER_PACK_PRICE * amount
+            if coins < total_cost:
+                shortage = total_cost - coins
+                affordable = coins // BOOSTER_PACK_PRICE
+                hint = (
+                    f" You can afford **{affordable}** pack(s) — try `;booster {affordable}`."
+                    if affordable > 0 else ""
+                )
+                raise PurchaseError(
+                    f"❌ You need **{total_cost:,} coins** for {amount} pack(s) "
+                    f"({BOOSTER_PACK_PRICE:,} × {amount}). "
+                    f"You only have **{coins:,} coins** — short by **{shortage:,}**.{hint}"
+                )
+
+            user["coins"] = coins - total_cost
+            user.setdefault("inventory", [])
+            pack_results = []
+            for _ in range(amount):
+                revealed = _weighted_roll(pool, BOOSTER_PACK_ROLLS)
+                # Replace the winning slot, retaining the same hidden odds.
+                rare = _roll_hidden(hidden)
+                if rare is not None:
+                    revealed[0] = rare
+                    logger.info("Hidden booster drop: %s -> user %s",
+                                rare.get("name"), ctx.author.id)
+                won = revealed[0]
+                user["inventory"].append(won["name"])
+                pack_results.append((revealed, won))
+
+            # Capture the actual physical copies created by this purchase
+            # under the lock; sale confirmation must not select a later pull.
+            reconcile(user)
+            new_entries = [(e["instance_id"], e["name"])
+                           for e in user["bey_instances"][-len(pack_results):]]
+            bump_shop_rewards_revision(user)
+            return amount, total_cost, user["coins"], pack_results, new_entries
+
+        try:
+            amount, total_cost, remaining_coins, pack_results, new_entries = await mutate_user(
+                ctx.author.id, purchase)
+        except PurchaseError as exc:
+            return await ctx.send(str(exc))
+
+        if amount < requested:
+            await ctx.send(
+                f"🎒 Room for **{amount}** more bey(s), not {requested} — buying "
+                f"**{amount}** pack(s). `;beyslots` for more space.")
 
         # ── Detect duplicates among pack winnings ──
         won_names = [won["name"] for _, won in pack_results]
@@ -1292,13 +1305,11 @@ class BoosterCog(commands.Cog, name="Booster"):
         }
         # extra_counts tracks how many extras (copies beyond 1) to remove if sold
         extra_counts: dict[str, int] = {name: count - 1 for name, count in seen.items() if count > 1}
-        new_entries = user["bey_instances"][-len(pack_results):]
         pack_seen = set()
         extra_ids = {}
-        for entry in new_entries:
-            name = entry["name"]
+        for instance_id, name in new_entries:
             if name in pack_seen and name in extra_counts:
-                extra_ids[entry["instance_id"]] = name
+                extra_ids[instance_id] = name
             pack_seen.add(name)
 
         # Show initial results and ask about duplicates
@@ -1318,7 +1329,7 @@ class BoosterCog(commands.Cog, name="Booster"):
                 ),
                 colour=0xFFD700,
             )
-            embed.set_footer(text=f"Remaining coins: {user['coins']:,}")
+            embed.set_footer(text=f"Remaining coins: {remaining_coins:,}")
             await ctx.send(embed=embed)
         else:
             # Multi-pack case — may have duplicates
@@ -1334,7 +1345,7 @@ class BoosterCog(commands.Cog, name="Booster"):
                 ),
                 colour=0xFFD700,
             )
-            embed.set_footer(text=f"Remaining coins: {user['coins']:,} | All Beys added to inventory")
+            embed.set_footer(text=f"Remaining coins: {remaining_coins:,} | All Beys added to inventory")
             await ctx.send(embed=embed)
 
             # ── Handle duplicates ──
@@ -1492,7 +1503,8 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
             )
 
         profile   = await get_user(ctx.author.id)
-        inventory = profile.get("inventory", [])
+        # Reconciliation normalizes both legacy dictionary and string copies.
+        inventory = [e["name"] for e in profile.get("bey_instances", [])]
 
         # Case-insensitive match
         match = next((b for b in inventory if b.lower() == bey_name_input.lower()), None)
@@ -1522,7 +1534,8 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
 
         from utils.bey_components import detach_bey
         def create_listing(current):
-            cur_count = sum(1 for b in current.get("inventory", []) if str(b).casefold() == match.casefold())
+            cur_count = sum(1 for e in current.get("bey_instances", [])
+                            if e["name"].casefold() == match.casefold())
             slot_num = is_equipped_in_deck(current, name=match)
             if slot_num is not None and cur_count <= 1:
                 raise ValueError(f"Swap or clear the Bey from Deck Slot {slot_num} before listing it.")

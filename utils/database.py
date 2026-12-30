@@ -380,6 +380,14 @@ async def get_user(user_id: int) -> dict:
     return await asyncio.to_thread(_get_user_sync, user_id)
 
 
+SHOP_REWARDS_REVISION = "shop_rewards_revision"
+
+
+def bump_shop_rewards_revision(profile: dict) -> None:
+    """Invalidate detached profile snapshots after atomic shop rewards."""
+    profile[SHOP_REWARDS_REVISION] = int(profile.get(SHOP_REWARDS_REVISION, 0) or 0) + 1
+
+
 def _update_user_sync(user_id: int, profile: dict, touch: bool = True) -> None:
     """Write a single user's profile back to disk (single-row upsert).
 
@@ -396,6 +404,8 @@ def _update_user_sync(user_id: int, profile: dict, touch: bool = True) -> None:
                 from .bey_favorites import SALE_REVISION
                 if int(profile.get(SALE_REVISION, 0) or 0) != int(current.get(SALE_REVISION, 0) or 0):
                     raise ValueError("Stale inventory sale; reload before saving.")
+                if int(profile.get(SHOP_REWARDS_REVISION, 0) or 0) != int(current.get(SHOP_REWARDS_REVISION, 0) or 0):
+                    raise ValueError("Stale shop rewards; reload before saving.")
                 from .corruption_progress import PERSISTENT_FIELDS, REVISION
                 if int(profile.get(REVISION, 0)) != int(current.get(REVISION, 0)):
                     raise ValueError("Stale Corruption inventory; reload before saving.")
