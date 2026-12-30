@@ -16,9 +16,33 @@
   "ability": {
     "name": "Barrier Blades",
     "trigger": "passive",
-    "description": "The 2D Double Chassis features six rubber barrier blades that deploy via centrifugal force during high-speed rotation to nullify incoming attacks.",
+    "description": "Barrier Blades reduce incoming damage by 20 and independently have a 20% chance to negate the hit.",
     "passive_dmg_reduction": 20,
-    "nullify_chance": 0.2
+    "nullify_chance": 0.2,
+    "rules": [
+      {
+        "when": "on_take_damage",
+        "legacy_boss_omit": true,
+        "do": [
+          {
+            "op": "reduce_damage_flat",
+            "value": 20
+          }
+        ],
+        "_name": "Barrier Blades"
+      },
+      {
+        "when": "on_take_damage",
+        "legacy_boss_omit": true,
+        "do": [
+          {
+            "op": "negate_damage"
+          }
+        ],
+        "chance": 0.2,
+        "_name": "Barrier Blades"
+      }
+    ]
   },
   "special_move": {
     "name": "Vexing Wall",
@@ -44,9 +68,33 @@
     {
       "name": "Barrier Blades",
       "trigger": "passive",
-      "description": "The 2D Double Chassis features six rubber barrier blades that deploy via centrifugal force during high-speed rotation to nullify incoming attacks.",
+      "description": "Barrier Blades reduce incoming damage by 20 and independently have a 20% chance to negate the hit.",
       "passive_dmg_reduction": 20,
-      "nullify_chance": 0.2
+      "nullify_chance": 0.2,
+      "rules": [
+        {
+          "when": "on_take_damage",
+          "legacy_boss_omit": true,
+          "do": [
+            {
+              "op": "reduce_damage_flat",
+              "value": 20
+            }
+          ],
+          "_name": "Barrier Blades"
+        },
+        {
+          "when": "on_take_damage",
+          "legacy_boss_omit": true,
+          "do": [
+            {
+              "op": "negate_damage"
+            }
+          ],
+          "chance": 0.2,
+          "_name": "Barrier Blades"
+        }
+      ]
     }
   ],
   "spin_direction": "Left",
