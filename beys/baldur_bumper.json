@@ -16,13 +16,13 @@
   "ability": {
     "name": "Divine Shield",
     "trigger": "passive",
-    "description": "The Baldur layer has a defensive shape with shield-like protrusions that help absorb attacks. The Bite driver uses a hard rubber ball tip, giving strong resistance against knockouts. Excellent stability and defense, but only average stamina.",
+    "description": "Reduces incoming HP damage by 14 and grants 20% knockout damage resistance.",
     "passive_dmg_reduction": 14,
-    "knockout_resistance_pct": 0.2
+    "knockout_resistance_pct": 20
   },
   "special_move": {
     "name": "Light Barrier",
-    "description": "Baldur Bumper Bite creates a defensive wall against incoming attacks.",
+    "description": "Baldur Bumper Bite creates a defensive wall against incoming attacks. After casting, reduce ordinary incoming HP damage by 40% for the next 2 rounds. Recasting refreshes the barrier; true damage bypasses it.",
     "hits": 1,
     "damage_per_hit": 50,
     "total_damage": 50,
@@ -36,9 +36,9 @@
     {
       "name": "Divine Shield",
       "trigger": "passive",
-      "description": "The Baldur layer has a defensive shape with shield-like protrusions that help absorb attacks. The Bite driver uses a hard rubber ball tip, giving strong resistance against knockouts. Excellent stability and defense, but only average stamina.",
+      "description": "Reduces incoming HP damage by 14 and grants 20% knockout damage resistance.",
       "passive_dmg_reduction": 14,
-      "knockout_resistance_pct": 0.2
+      "knockout_resistance_pct": 20
     }
   ],
   "spin_direction": "Right",

@@ -22,7 +22,7 @@
   },
   "special_move": {
     "name": "Vexing Wall",
-    "description": "Variant Lucifer's barrier blades spin into a defensive vortex, deflecting incoming damage and disorienting the opponent.",
+    "description": "Variant Lucifer's barrier blades spin into a defensive vortex, deflecting incoming damage and disorienting the opponent. After casting, reduce ordinary incoming HP damage by 40% for the next 1 round. Recasting refreshes the barrier; true damage bypasses it.",
     "hits": 1,
     "damage_per_hit": 60,
     "total_damage": 60,

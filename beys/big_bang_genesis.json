@@ -16,8 +16,8 @@
   "ability": {
     "name": "Infinite Lock",
     "trigger": "passive",
-    "description": "The Infinite Lock System makes Big Bang Genesis extremely difficult to burst while the Big Bang Armor is attached. Free-spinning defensive parts absorb and redirect attacks.",
-    "burst_resistance_pct": 0.35,
+    "description": "Reduces incoming HP damage by 17.5% and 15 flat damage, and reduces Stability loss by 35% (minimum 1 loss).",
+    "burst_resistance_pct": 35,
     "passive_dmg_reduction": 15
   },
   "special_move": {
@@ -36,8 +36,8 @@
     {
       "name": "Infinite Lock",
       "trigger": "passive",
-      "description": "The Infinite Lock System makes Big Bang Genesis extremely difficult to burst while the Big Bang Armor is attached. Free-spinning defensive parts absorb and redirect attacks.",
-      "burst_resistance_pct": 0.35,
+      "description": "Reduces incoming HP damage by 17.5% and 15 flat damage, and reduces Stability loss by 35% (minimum 1 loss).",
+      "burst_resistance_pct": 35,
       "passive_dmg_reduction": 15
     }
   ],

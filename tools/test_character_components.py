@@ -23,6 +23,7 @@ BASELINE = json.loads((ROOT / 'docs/component_migration_baseline.json').read_tex
 
 BEY_CORRECTIONS = json.loads((ROOT / 'docs/bey_skill_regression_baseline.json').read_text(encoding="utf-8"))['beys']
 HP_CORRECTIONS = json.loads((ROOT / 'docs/hp_balance_regression_baseline.json').read_text(encoding="utf-8"))['beys']
+DEFENSE_CORRECTIONS = json.loads((ROOT / 'docs/defense_balance_regression_baseline.json').read_text(encoding="utf-8"))['beys']
 SKILL_CORRECTIONS = json.loads((ROOT / 'docs/avatar_skill_regression_baseline.json').read_text(encoding="utf-8"))['avatars']
 AVATAR_HP_CORRECTIONS = json.loads((ROOT / 'docs/avatar_hp_regression_baseline.json').read_text(encoding="utf-8"))['avatars']
 DRANZER_ADDITIONS = {f'BB{132+i}': name for i, name in enumerate(
@@ -85,6 +86,11 @@ class MigrationTests(unittest.TestCase):
                     if hp_correction:
                         self.assertEqual(hp_correction['previous_sha256'], expected_hash)
                         expected_hash = hp_correction['sha256']
+                    defense_correction = DEFENSE_CORRECTIONS.get(value['id']) if kind == 'bey' else None
+                    if defense_correction:
+                        self.assertEqual(defense_correction['previous_sha256'], expected_hash)
+                        self.assertEqual(defense_correction['name'], value['name'])
+                        expected_hash = defense_correction['sha256']
                     avatar_hp_correction = AVATAR_HP_CORRECTIONS.get(value['id']) if kind == 'avatar' else None
                     if avatar_hp_correction:
                         self.assertEqual(avatar_hp_correction['previous_sha256'], expected_hash)

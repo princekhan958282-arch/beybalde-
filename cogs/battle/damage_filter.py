@@ -235,6 +235,8 @@ class DamageFilter:
         # actually reaches the Bey.
         if dmg_dealt > 0 and not self.is_true_damage(mover_key, move):
             dmg_dealt = self._step4b_knockout_resist(other_key, other_blade, dmg_dealt, logs)
+            from . import special_guard
+            dmg_dealt = special_guard.reduce_block(self.session, other_key, dmg_dealt, logs)
 
         # ── Step 4c: a wobbling defender takes more ───────────────────────────
         # The stability gradient. Sits with the other per-defender damage

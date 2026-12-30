@@ -17,14 +17,26 @@
   "ability": {
     "name": "Chain Blade",
     "trigger": "on_defend",
-    "description": "Kerbeus braces behind a 12 HP guard every time it is attacked, and the chains snap back for 10 damage at whoever swung.",
+    "description": "On the first enemy Attack or Special attempt each round, gain a guard worth 2.5% of maximum HP, capped at 8% maximum HP in total shields. Reflect 10 damage plus 5% of actual incoming HP damage when hit.",
     "rules": [
       {
         "when": "on_defend",
+        "if": [
+          {
+            "cond": "move_in",
+            "value": [
+              "attack",
+              "special"
+            ]
+          }
+        ],
+        "cooldown": 1,
         "do": [
           {
-            "op": "shield",
-            "value": 12
+            "op": "shield_pct",
+            "value": 2.5,
+            "of": "max_hp",
+            "cap_max_hp_pct": 8
           }
         ],
         "_name": "Chain Blade"
@@ -35,6 +47,10 @@
           {
             "op": "reflect_flat",
             "value": 10
+          },
+          {
+            "op": "reflect_pct",
+            "value": 5
           }
         ],
         "_name": "Chain Blade"
@@ -55,14 +71,26 @@
     {
       "name": "Chain Blade",
       "trigger": "on_defend",
-      "description": "Kerbeus braces behind a 12 HP guard every time it is attacked, and the chains snap back for 10 damage at whoever swung.",
+      "description": "On the first enemy Attack or Special attempt each round, gain a guard worth 2.5% of maximum HP, capped at 8% maximum HP in total shields. Reflect 10 damage plus 5% of actual incoming HP damage when hit.",
       "rules": [
         {
           "when": "on_defend",
+          "if": [
+            {
+              "cond": "move_in",
+              "value": [
+                "attack",
+                "special"
+              ]
+            }
+          ],
+          "cooldown": 1,
           "do": [
             {
-              "op": "shield",
-              "value": 12
+              "op": "shield_pct",
+              "value": 2.5,
+              "of": "max_hp",
+              "cap_max_hp_pct": 8
             }
           ],
           "_name": "Chain Blade"
@@ -73,6 +101,10 @@
             {
               "op": "reflect_flat",
               "value": 10
+            },
+            {
+              "op": "reflect_pct",
+              "value": 5
             }
           ],
           "_name": "Chain Blade"
