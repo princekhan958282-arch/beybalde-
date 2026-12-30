@@ -28,11 +28,11 @@ Pack pools:
   MLBB     → MLBB only
 
 Pack guarantees (slot 1 = EXACT rarity guaranteed, slot 2 = random from pool):
-  Common    — 1 guaranteed Common (exact)               — 75,000 coins
-  Rare      — 1 guaranteed Rare (exact)                 — 150,000 coins
-  Epic      — 1 guaranteed Epic (exact)                 — 275,000 coins
-  Legendary — 1 guaranteed Legendary (exact)            — 500,000 coins
-  MLBB      — both slots guaranteed MLBB                — 15,000,000 coins
+  Common    — 1 guaranteed Common (exact)               — 50,000 coins
+  Rare      — 1 guaranteed Rare (exact)                 — 100,000 coins
+  Epic      — 1 guaranteed Epic (exact)                 — 175,000 coins
+  Legendary — 1 guaranteed Legendary (exact)            — 300,000 coins
+  MLBB      — both slots guaranteed MLBB                — 450,000 coins
 
 Duplicate handling:
   Every pull gets a durable Keep/Sell decision. Keep adds a spare copy when
@@ -103,7 +103,7 @@ PACK_POOL: dict[str, list[str]] = {
     "legendary": ["Common", "Rare", "Epic", "Legendary", "Mythic", "Ultimate",
                   "Exclusive"],
     # The MLBB banner is a CLOSED pool — MLBB and nothing else. Listing only
-    # that rarity is what stops a 15M pack handing back a Common, and equally
+    # that rarity is what stops an MLBB pack handing back a Common, and equally
     # what stops the other four packs ever rolling an MLBB avatar, since every
     # pack filters candidates by this list before weights are applied.
     "mlbb":      ["MLBB"],
@@ -129,14 +129,14 @@ PACK_GUARANTEE: dict[str, Optional[str]] = {
 }
 
 PACK_PRICE: dict[str, int] = {
-    "common":    75_000,
-    "rare":      150_000,
-    "epic":      275_000,
-    "legendary": 500_000,
-    "mlbb":      15_000_000,
-    "season1":   250_000,
+    "common":    50_000,
+    "rare":      100_000,
+    "epic":      175_000,
+    "legendary": 300_000,
+    "mlbb":      450_000,
+    "season1":   150_000,
     "original": 100_000,
-    "bit_beast": 350_000,
+    "bit_beast": 225_000,
 }
 
 PACK_DISPLAY: dict[str, str] = {
@@ -160,7 +160,7 @@ DUPE_REFUND_RATE: dict[str, float] = {
     "Mythic":    0.30,   # 30%
     "Ultimate":  0.40,   # 40%
     "Exclusive": 0.50,   # 50% (shouldn't happen via packs but included for safety)
-    # 20% of 15,000,000 = 3,000,000 exactly.
+    # 20% of 450,000 = 90,000 per duplicate.
     #
     # This was 60%, which was indefensible once you notice the refund is paid
     # PER PULL and the MLBB pack pulls twice: two duplicates returned
@@ -168,10 +168,10 @@ DUPE_REFUND_RATE: dict[str, float] = {
     # player who owned most of them could open packs at a profit — the pack
     # stopped being a purchase and became a coin printer.
     #
-    # At 20% the worst case is 6,000,000 back on 15,000,000 spent, so a bad
+    # At 20% the worst case is 180,000 back on 450,000 spent, so a bad
     # pull still hurts without ever paying.
     "MLBB":      0.20,   # 20%
-    # 20% of 250,000 = 50,000. Eight cards on a closed banner means duplicates
+    # 20% of 150,000 = 30,000. Eight cards on a closed banner means duplicates
     # arrive quickly, and the refund is what stops a late pack feeling wasted.
     "Blader":    0.20,
     "Original Generation": 0.0,
@@ -241,7 +241,7 @@ PACK_RARITY_WEIGHT: dict[str, dict[str, int]] = {
         "Exclusive": 1,     # ~0.1%
     },
     # A closed banner: MLBB is the only rarity in the pool, so both slots can
-    # only ever produce an MLBB avatar. A 15,000,000 pack that could return a
+    # only ever produce an MLBB avatar. An MLBB pack that could return a
     # Common would be indefensible.
     "mlbb": {
         "MLBB": 1000,
@@ -270,27 +270,9 @@ PACK_PULLS: dict[str, int] = {
     "bit_beast": 1,
 }
 
-# What a pack needs before it can be bought at all, checked BEFORE any coins
-# move. `None` — every pack that existed before Season 1 — is always open.
-# Each entry is `(predicate(profile) -> bool, reason_if_locked(profile) -> str)`.
-
-
-def _season1_open(profile: dict) -> bool:
-    from cogs.story import story_data as SD
-    return SD.season_complete(profile, 1)
-
-
-def _season1_reason(profile: dict) -> str:
-    from cogs.story import story_data as SD
-    done, total = SD.season_progress(profile, 1)
-    return (f"🔒 Finish **Beyblade Burst Season 1** first — "
-            f"**{done}/{total}** chapters cleared. "
-            f"(`;story` → 🏫 Beyblade Burst School)")
-
-
-PACK_REQUIRES: dict[str, tuple] = {
-    "season1": (_season1_open, _season1_reason),
-}
+# Optional purchase requirements. All current banners are available to every
+# player; Original Generation retains its separate purchase cooldown.
+PACK_REQUIRES: dict[str, tuple] = {}
 
 
 def _pull_from_pool(
@@ -612,7 +594,7 @@ class AvatarShop(commands.Cog, name="Avatar"):
             rates = [DUPE_REFUND_RATE.get(r, 0.10) for r in pool] or [0.10]
             lo, hi = min(rates), max(rates)
             # The coin value matters far more than the percentage at these
-            # prices — "20%" of a 15,000,000 pack is not a number anyone
+            # prices — "20%" of a pack is not always a number anyone
             # converts in their head while deciding whether to buy.
             if lo == hi:
                 refund = f"{lo:.0%}  ({int(price * lo):,} coins)"

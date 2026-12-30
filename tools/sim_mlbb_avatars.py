@@ -2,7 +2,7 @@
 """
 tools/sim_mlbb_avatars.py — seven new avatars and the MLBB banner.
 
-The check that matters most is containment: MLBB is a CLOSED pool. A 15,000,000
+The check that matters most is containment: MLBB is a CLOSED pool. A 450,000
 pack that could hand back a Common would be indefensible, and equally the four
 existing packs must not start rolling MLBB avatars just because a new rarity
 appeared in the data.
@@ -108,8 +108,8 @@ check("...so rarity_rank does not return -1",
       SHOP.rarity_rank("MLBB"))
 check("MLBB has a duplicate refund rate", SHOP.DUPE_REFUND_RATE.get("MLBB"))
 _mlbb_refund = int(SHOP.PACK_PRICE["mlbb"] * SHOP.DUPE_REFUND_RATE["MLBB"])
-check("a duplicate MLBB pull refunds exactly 3,000,000",
-      _mlbb_refund == 3_000_000, f"{_mlbb_refund:,}")
+check("a duplicate MLBB pull refunds exactly 90,000",
+      _mlbb_refund == 90_000, f"{_mlbb_refund:,}")
 
 # The refund is paid PER PULL and every pack pulls twice, so the real question
 # is whether a pack full of duplicates pays more than it cost. At 60% the MLBB
@@ -144,7 +144,7 @@ check("Argus is MLBB", CARDS["Argus"]["rarity"] == "MLBB",
       CARDS["Argus"]["rarity"])
 check("Dyrroth is MLBB", CARDS["Dyrroth"]["rarity"] == "MLBB",
       CARDS["Dyrroth"]["rarity"])
-# A permanent 15M banner must not print "⏳ Limited-time avatar" on two of its
+# A permanent MLBB banner must not print "⏳ Limited-time avatar" on two of its
 # six cards — that field is what tells a player a card is going away.
 check("no MLBB card claims to be limited",
       not [a["name"] for a in mlbb_cards if a.get("limited")],
@@ -155,8 +155,8 @@ check("Omega Prime and Cobra Titan are what is left in Exclusive",
       sorted(a["name"] for a in avatar_engine.get_all_avatars()
              if a["rarity"] == "Exclusive"))
 
-print("\n── 5. the pack costs 15M and is fully wired ─────────────────────")
-check("price is 15,000,000", SHOP.PACK_PRICE["mlbb"] == 15_000_000,
+print("\n── 5. the pack costs 450k and is fully wired ─────────────────────")
+check("price is 450,000", SHOP.PACK_PRICE["mlbb"] == 450_000,
       SHOP.PACK_PRICE["mlbb"])
 for table, label in ((SHOP.PACK_POOL, "POOL"), (SHOP.PACK_GUARANTEE, "GUARANTEE"),
                      (SHOP.PACK_PRICE, "PRICE"), (SHOP.PACK_DISPLAY, "DISPLAY"),
@@ -331,9 +331,11 @@ check(f"the roster is {len(CARDS)} cards and still holds the pre-MLBB ones",
 for old in ("Argus", "Dyrroth", "Omega Prime"):
     check(f"{old} is still present", old in CARDS)
 check("Argus still has its 3 skills", len(CARDS["Argus"]["skills"]) == 3)
-check("the four original pack prices are unchanged",
+check("the four original pack prices match the updated prices",
       [SHOP.PACK_PRICE[p] for p in ("common", "rare", "epic", "legendary")]
-      == [75_000, 150_000, 275_000, 500_000])
+      == [50_000, 100_000, 175_000, 300_000])
+check("all avatar packs cost less than 500,000",
+      all(0 < price < 500_000 for price in SHOP.PACK_PRICE.values()))
 check("dodge on every new card respects the 5% cap",
       all(CARDS[n]["bonuses"].get("dodge_chance", 0) <= AvatarBonuses.DODGE_CAP
           for n in NEW),
