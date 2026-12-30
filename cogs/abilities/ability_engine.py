@@ -2275,7 +2275,8 @@ class AbilityEngine:
                 )
             elif kind in ("critical_hit", "multi_hit_attack", "unleash_hound"):
                 self.genetic.execute(kind, op, ab_name, key, logs)
-            elif kind in ("reduce_enemy_crit_chance", "reduce_crit_damage_pct"):
+            elif kind in ("reduce_enemy_crit_chance", "reduce_crit_damage_pct",
+                          "attack_defense_pierce_pct"):
                 pass  # Read dynamically via _passive_pct while the rule's conditions hold.
             elif kind == "queue_chain":
                 self.session.chain_handler.queue(key, op.get("steps", []))
@@ -3249,6 +3250,11 @@ class AbilityEngine:
         """
         return max(0.0, min(100.0, self._passive_pct(key, blade,
                                                      "ignore_defense_pct")))
+
+    def attack_defense_pierce_pct(self, key: str, blade: dict) -> float:
+        """Literal DEF-stat penetration on normal Attacks, not Specials."""
+        return max(0.0, min(95.0, self._passive_pct(
+            key, blade, "attack_defense_pierce_pct")))
 
     def counter_damage_pct(self, key: str, blade: dict) -> float:
         """Extra percent this blade adds to a counter it lands."""

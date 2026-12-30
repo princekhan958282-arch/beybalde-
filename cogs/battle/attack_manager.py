@@ -340,8 +340,17 @@ class AttackManager:
         mh_cfg = gen.attack_multi_hit_cfg(mkey, mblade) if (mmove == MOVE_ATTACK and gen is not None) else None
         mh_hits = mh_cfg["hits"] if mh_cfg else 1
 
-        base_ostats = ostats
         from . import azeroth
+        if mmove == MOVE_ATTACK and not imperial_armor(self.session, okey):
+            # Counter-gated ordinary Attack penetration; leave enemy stats
+            # and counter strength intact. Specials follow their own resolver.
+            pierce = self.session.ability.attack_defense_pierce_pct(mkey, mblade)
+            if pierce:
+                before = ostats.get("defense", 50)
+                ostats = azeroth.pierce_stats(ostats, pierce / 100)
+                if ostats.get("defense") != before:
+                    logs.append(f"🗡️ **Defense Pierce** — {pierce:g}% DEF ignored!")
+        base_ostats = ostats
         if mmove == MOVE_ATTACK:
             ostats = azeroth.pierce_stats(ostats, azeroth.defense_pierce(self.session, mkey, okey))
         pre_crit_ostats = ostats

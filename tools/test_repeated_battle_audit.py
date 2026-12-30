@@ -102,6 +102,43 @@ class RepeatedBattleAudit(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(trace['damage'][a], min(trace['hp_before'][e], expected), trace)
                 self.assertEqual(trace['hp_before'][e] - trace['hp_after'][e], trace['damage'][a])
 
+    async def test_victory_valkyrie_energy_and_victory_rush(self):
+        for level in (1, 50, 100):
+            for reverse in (False, True):
+                with self.subTest(level=level, reverse=reverse):
+                    s, a, e = await session('Victory Valkyrie', 'Draciel G',
+                                            level=level, reverse=reverse)
+                    s.hp[e] = s.max_hp_per_player[e] = 100000
+                    base = s.blades[a]['stats']['attack']
+                    per = round(base * .05)
+                    for i in range(1, 5):
+                        trace = await round_trace(s, a, e, 'attack', 'charge')
+                        self.assertEqual(s.ability.counters[a, 'energy'], i)
+                        self.assertEqual(s.status.get_buff_bonus(a, 'attack'), per * i)
+                        self.assertNotIn('20% DEF ignored', trace['logs'])
+                    trace = await round_trace(s, a, e, 'attack', 'charge')
+                    self.assertEqual(s.ability.counters[a, 'energy'], 4)
+                    self.assertEqual(s.status.get_buff_bonus(a, 'attack'), per * 4)
+                    self.assertIn('20% DEF ignored', trace['logs'])
+                    self.assertEqual(s.ability.attack_defense_pierce_pct(a, s.blades[a]), 20)
+                    # Draciel's native defense still applies, so probe the
+                    # same full battle with ability 2 disabled for comparison.
+                    s.ability.ability_2_disabled[a] = True
+                    plain = await round_trace(s, a, e, 'attack', 'charge')
+                    self.assertGreater(trace['damage'][a], plain['damage'][a])
+                    self.assertNotIn('20% DEF ignored', plain['logs'])
+                    self.assertEqual(s.ability.attack_defense_pierce_pct(a, s.blades[a]), 0)
+                    plain_special = await round_trace(s, a, e, 'special', 'charge')
+                    self.assertNotIn('Victory Rush', plain_special['logs'])
+                    s.ability.ability_2_disabled[a] = False
+                    boosted = await round_trace(s, a, e, 'special', 'charge')
+                    self.assertIn('16-hit barrage', boosted['logs'])
+                    self.assertIn('Victory Rush', boosted['logs'])
+                    self.assertGreater(boosted['damage'][a], plain_special['damage'][a])
+                    self.assertNotIn('20% DEF ignored', boosted['logs'])
+                    self.assertAlmostEqual(s.ability.crit_chance_bonus[a], .2)
+                    self.assertEqual(s.ability.counters[a, 'energy'], 4)
+
     async def test_one_special_is_one_master_win(self):
         for reverse in (False, True):
             s, a, e = await session('Master Diabolos', reverse=reverse, level=1)
