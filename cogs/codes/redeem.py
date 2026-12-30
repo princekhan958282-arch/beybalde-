@@ -131,7 +131,8 @@ def _parse_card_reward(value: str, *, kind: str, cards: list[dict],
 
 
 def parse_rewards(spec: str, *,
-                  max_rarity: Optional[str] = None) -> tuple[Optional[list[dict]], Optional[str]]:
+                  max_rarity: Optional[str] = None,
+                  allow_corruption: bool = False) -> tuple[Optional[list[dict]], Optional[str]]:
     """'coins:5000,blade:Dranzer' -> [{'kind':..,'value':..}] or (None, error)."""
     rewards = []
     for part in (spec or "").split(","):
@@ -154,6 +155,16 @@ def parse_rewards(spec: str, *,
                 "value": int(value),
             })
         elif kind in ("blade", "bey", "beyblade"):
+            from utils import corruption_awards as CA
+            corruption = None
+            if "#" in value:
+                if not allow_corruption or max_rarity:
+                    return None, "🔒 Corruption rewards are available only through /admin."
+                value, raw = value.rsplit("#", 1)
+                try:
+                    corruption = CA.selection(raw)
+                except ValueError as exc:
+                    return None, str(exc)
             # Optional starting level: blade:Dranzer@75. Keeping @ out of the
             # Bey name makes old code specs fully backwards compatible.
             blade_value, sep, level_text = value.rpartition("@")
@@ -162,13 +173,19 @@ def parse_rewards(spec: str, *,
                 if not level_text.isdigit() or not 1 <= int(level_text) <= 100:
                     return None, f"`{part}` level must be from 1 to 100."
                 value, level = blade_value.strip(), int(level_text)
-            blade = fuzzy_find_beyblade(value)
+            blade = fuzzy_find_beyblade(value) if value.strip() else None
             if blade is None:
                 return None, f"No Beyblade matching **{value}**."
             cap_err = check_reward_rarity_cap("blade", blade, max_rarity)
             if cap_err:
                 return None, cap_err
-            rewards.append({"kind": "blade", "value": blade["name"], "level": level})
+            reward = {"kind": "blade", "value": blade["name"], "level": level}
+            if corruption:
+                try:
+                    reward["corruption"] = CA.validate(blade, corruption)
+                except ValueError as exc:
+                    return None, str(exc)
+            rewards.append(reward)
         elif kind in ("premium", "pass"):
             key = value.lower()
             if key not in casino_premium.PACKS:
@@ -277,7 +294,9 @@ def describe(rewards: list[dict]) -> str:
             bits.append(f"🎁 {r['value']:,} Mystery Present Box(es)")
         elif r["kind"] == "blade":
             level = max(1, min(100, int(r.get("level", 1) or 1)))
-            bits.append(f"🌀 **{r['value']}** (Lv.{level})")
+            from utils import corruption_awards as CA
+            form = f" · {CA.label(r['corruption'])}" if r.get("corruption") else ""
+            bits.append(f"🌀 **{r['value']}** (Lv.{level}{form})")
         elif r["kind"] == "premium":
             bits.append(f"👑 {casino_premium.PACKS[r['value']]['display']} pass")
         elif r["kind"] == "avatar":
@@ -290,7 +309,8 @@ def describe(rewards: list[dict]) -> str:
     return " · ".join(bits)
 
 
-async def grant(user_id: int, rewards: list[dict], *, source=None, channel_id=None) -> list[str]:
+async def grant(user_id: int, rewards: list[dict], *, source=None, channel_id=None,
+                allow_corruption: bool = False) -> list[str]:
     """Apply rewards. Returns human-readable lines of what landed."""
     got = []
     # Coins are accumulated as a delta and applied at the end through
@@ -330,6 +350,23 @@ async def grant(user_id: int, rewards: list[dict], *, source=None, channel_id=No
             from utils.inventory import can_add
 
             level = max(1, min(100, int(r.get("level", 1) or 1)))
+            if "corruption" in r:
+                from utils import corruption_awards as CA
+                from utils.character_registry import REGISTRY
+                if not allow_corruption:
+                    got.append("🔒 Corruption reward was not authorized. Tell an admin.")
+                    continue
+                try:
+                    iid = await mutate_user(user_id, lambda p: CA.grant(
+                        p, REGISTRY.find_bey(r["value"]), r["corruption"], recipient=user_id, level=level))
+                except ValueError as exc:
+                    got.append(f"❌ **{r['value']}** could not be granted: {exc}")
+                    continue
+                if iid:
+                    got.append(f"🌀 **{r['value']}** (Lv.{level} · {CA.label(r['corruption'])}) added to your collection")
+                else:
+                    got.append(f"🎒 **{r['value']}** could not be added — your inventory is full (`;beyslots`)")
+                continue
 
             def add_levelled_bey(profile: dict) -> bool:
                 if not can_add(profile):
@@ -387,7 +424,7 @@ async def grant(user_id: int, rewards: list[dict], *, source=None, channel_id=No
 
 
 def create_code(rewards: list[dict], uses: int, days: int, note: str,
-                created_by: int) -> tuple[str, dict]:
+                created_by: int, *, allow_corruption: bool = False) -> tuple[str, dict]:
     """Mint a code from an already-validated reward list. Returns (key, entry).
 
     The one place that actually writes a new code, so the typed `;code
@@ -395,6 +432,17 @@ def create_code(rewards: list[dict], uses: int, days: int, note: str,
     `cogs/codes/builder.py` mint identically-shaped entries — neither can
     drift from the other because there is only one implementation.
     """
+    corruption_rewards = [r for r in rewards if "corruption" in r]
+    if corruption_rewards:
+        from types import SimpleNamespace
+        from cogs.admin.actions import is_owner
+        from utils import corruption_awards as CA
+        from utils.character_registry import REGISTRY
+        if not allow_corruption or not is_owner(SimpleNamespace(id=created_by)):
+            raise ValueError("Corruption rewards are available only through /admin.")
+        for reward in corruption_rewards:
+            if reward.get("kind") != "blade" or not CA.validate(REGISTRY.find_bey(reward["value"]), reward["corruption"]):
+                raise ValueError("Invalid Corruption reward.")
     key = normalise(make_code("BEY"))
     with redeem_lock:
         data = _load()
@@ -407,6 +455,8 @@ def create_code(rewards: list[dict], uses: int, days: int, note: str,
             "claimed_by": {}, "note": note, "revoked": False,
             "display": _pretty(key),
         }
+        if corruption_rewards:
+            entry["corruption_authorized"] = True
         data["codes"][key] = entry
         save(REDEEM_PATH, data)
     return key, entry
@@ -440,6 +490,7 @@ class RedeemCog(commands.Cog, name="Codes"):
         error   = None
         rewards = None
         note    = ""
+        corruption_authorized = False
         with redeem_lock:
             data  = _load()
             entry = data["codes"].get(key)
@@ -458,15 +509,31 @@ class RedeemCog(commands.Cog, name="Codes"):
             else:
                 # Reserve the slot inside the lock so two simultaneous redeems
                 # can't both slip past the uses check.
-                entry.setdefault("claimed_by", {})[uid] = time.time()
-                save(REDEEM_PATH, data)
-                rewards = entry["rewards"]
-                note    = entry.get("note", "")
+                # Validate newly introduced Corruption rewards before consuming
+                # the code slot (ineligible recipient, unavailable engine, etc.).
+                corruption_authorized = entry.get("corruption_authorized") is True
+                from utils import corruption_awards as CA
+                from utils.character_registry import REGISTRY
+                try:
+                    for reward in entry["rewards"]:
+                        if "corruption" in reward:
+                            if not corruption_authorized or reward.get("kind") != "blade":
+                                raise ValueError("That Corruption reward was not authorized.")
+                            if not CA.validate(REGISTRY.find_bey(reward["value"]), reward["corruption"], recipient=ctx.author.id):
+                                raise ValueError("Invalid Corruption reward.")
+                except ValueError as exc:
+                    error = f"❌ {exc}"
+                if error is None:
+                    entry.setdefault("claimed_by", {})[uid] = time.time()
+                    save(REDEEM_PATH, data)
+                    rewards = entry["rewards"]
+                    note    = entry.get("note", "")
 
         if error:
             return await ctx.send(error)
 
-        lines = await grant(ctx.author.id, rewards, source=code, channel_id=ctx.channel.id)
+        lines = await grant(ctx.author.id, rewards, source=code, channel_id=ctx.channel.id,
+                            allow_corruption=corruption_authorized)
 
         e = discord.Embed(
             title="🎟️  Code Redeemed!",

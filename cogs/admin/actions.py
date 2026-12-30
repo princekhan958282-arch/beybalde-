@@ -371,6 +371,8 @@ class ActionCtx:
     # default, and the reason `server` never appears in `missing_params`.
     guild_choice: Optional[int] = None
     max_rarity: Optional[str] = None
+    scope: str = "admin"
+    corruption_form: Optional[str] = None
 
     def target_name(self) -> str:
         return (getattr(self.target, "display_name", None)
@@ -522,6 +524,12 @@ def categories_for(user=None, *, scope: str = "admin") -> list[tuple[str, str, s
     return [c for c in CATEGORIES if actions_in(c[0], user, scope=scope)]
 
 
+def may_issue_corruption(ctx: ActionCtx) -> bool:
+    invoker = getattr(ctx, "invoker", None) or types.SimpleNamespace(id=ctx.invoker_id, roles=[])
+    return (getattr(ctx, "scope", "admin") == "admin"
+            and not getattr(ctx, "max_rarity", None) and is_owner(invoker))
+
+
 def missing_params(action: Action, ctx: ActionCtx) -> list[str]:
     """Which declared requirements this invocation hasn't supplied."""
     got = {"user": ctx.target_id, "amount": ctx.amount,
@@ -538,6 +546,7 @@ async def run(key: str, ctx: ActionCtx, *, scope: str = "admin") -> Result:
     if action is None:
         return Result.fail(f"Unknown action `{key}`.")
     invoker = ctx.invoker or types.SimpleNamespace(id=ctx.invoker_id, roles=[])
+    ctx.scope = scope
     if scope == "staff":
         if not may_run_staff(action, invoker):
             return Result.fail(f"**{action.label}** is not available here.")
@@ -684,6 +693,21 @@ async def _givebey(ctx: ActionCtx) -> Result:
     cap_err = check_reward_rarity_cap("blade", blade, getattr(ctx, "max_rarity", None))
     if cap_err:
         return Result.fail(cap_err)
+    if getattr(ctx, "corruption_form", None) is not None:
+        if not may_issue_corruption(ctx):
+            return Result.fail("🔒 Corruption awards are available only through /admin.")
+        from utils import corruption_awards as CA
+        from utils.corruption_progress import CorruptionError
+        try:
+            form = CA.validate(blade, ctx.corruption_form, recipient=ctx.target_id)
+            if form is not None:
+                iid = await mutate_user(ctx.target_id, lambda p: CA.grant(p, blade, form, recipient=ctx.target_id))
+                if not iid:
+                    return Result.fail("🎒 Their inventory is full (`;beyslots`).")
+                log.info("[admin] %s granted Corruption form %s on %s to %s", ctx.invoker_id, form, blade["id"], ctx.target_id)
+                return Result(message=f"✅ Gave **{blade['name']}** ({CA.label(form)}) to {ctx.target_mention()}.")
+        except CorruptionError as exc:
+            return Result.fail(str(exc))
     canonical = blade["name"]
     # Through the helper, which writes the profile itself. A snapshot written
     # back on top of it is what erased blades in `redeem.grant`.
@@ -1147,11 +1171,13 @@ async def _code_create(ctx: ActionCtx) -> Result:
         else:
             spec_parts.append(token)
 
-    rewards, err = parse_rewards(",".join(spec_parts), max_rarity=getattr(ctx, "max_rarity", None))
+    rewards, err = parse_rewards(",".join(spec_parts), max_rarity=getattr(ctx, "max_rarity", None),
+                                 allow_corruption=may_issue_corruption(ctx))
     if err:
         return Result.fail(f"❌ {err}")
 
-    key, entry = create_code(rewards, uses, days, note, ctx.invoker_id)
+    key, entry = create_code(rewards, uses, days, note, ctx.invoker_id,
+                             allow_corruption=may_issue_corruption(ctx))
 
     e = _embed("🎟️  Code created", 0x2ECC71,
                f"## `{_pretty(key)}`\n\n{describe(rewards)}")
@@ -1172,7 +1198,7 @@ async def _code_create(ctx: ActionCtx) -> Result:
           "codes", staff_allowed=True)
 async def _code_builder(ctx: ActionCtx) -> Result:
     from cogs.codes.builder import CodeBuilderView
-    view = CodeBuilderView(ctx.bot, ctx.invoker_id, max_rarity=getattr(ctx, "max_rarity", None))
+    view = CodeBuilderView(ctx.bot, ctx.invoker_id, max_rarity=getattr(ctx, "max_rarity", None), scope=getattr(ctx, "scope", "admin"))
     return Result(embed=view.embed(), view=view)
 
 
@@ -1181,7 +1207,8 @@ async def _code_builder(ctx: ActionCtx) -> Result:
 async def _code_list(ctx: ActionCtx) -> Result:
     from cogs.codes.redeem import _load, describe
     data = _load()
-    codes = sorted(data["codes"].items(),
+    codes = sorted(((key, code) for key, code in data["codes"].items()
+                    if may_issue_corruption(ctx) or not any("corruption" in r for r in code.get("rewards", []))),
                    key=lambda kv: -float(kv[1].get("created_at", 0)))
     if not codes:
         return Result(message="No codes exist yet.")
@@ -1208,7 +1235,9 @@ async def _code_revoke(ctx: ActionCtx) -> Result:
     key = normalise(ctx.text or "")
     with redeem_lock:
         data = _load()
-        found = key in data["codes"]
+        code = data["codes"].get(key)
+        found = code is not None and (may_issue_corruption(ctx) or not any(
+            "corruption" in r for r in code.get("rewards", [])))
         if found:
             data["codes"][key]["revoked"] = True
             save(REDEEM_PATH, data)
