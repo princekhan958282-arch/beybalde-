@@ -563,8 +563,9 @@ class DamageFilter:
             resist_pct = 0.0
             names = []
             if ab_eng is not None:
+                from cogs.abilities.genetic_engine import resistance_percentage_points
                 for ab in ab_eng._get_abilities(other_blade, other_key):
-                    pct = float(ab.get("knockout_resistance_pct", 0) or 0)
+                    pct = resistance_percentage_points(ab.get("knockout_resistance_pct", 0))
                     if pct > 0:
                         resist_pct += pct
                         names.append(str(ab.get("name", "Knockout Resistance")))
