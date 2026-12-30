@@ -1450,9 +1450,10 @@ class AttackManager:
         if hits > 1:
             logs.append(f"  🔥 **Special damage before avatar defenses: {total_dmg}**")
 
-        from . import requiem
+        from . import requiem, special_guard
         requiem.cast(self.session, mkey, mblade, logs)
         unknown_rules.special_cast(self.session, mkey, okey, logs)
+        special_guard.activate_block(self.session, mkey, mblade, _sm_block, logs)
 
         return total_dmg, logs
 

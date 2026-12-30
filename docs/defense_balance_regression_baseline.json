@@ -1,0 +1,40 @@
+{
+  "beys": {
+    "BB074": {
+      "name": "Acid Anubion",
+      "previous_sha256": "5cac3b50b1c1fb21e419895820c7e546964a48b8b3794b4a79482e6a6e3d543c",
+      "sha256": "d3a87f9598f012b522242dcf6a36c6a51474f90abbc83de9739e11b0c1430156",
+      "reason": "Restore 18% knockout resistance and the authored 35% two-round Judgment Shield."
+    },
+    "BB065": {
+      "name": "Baldur Bumper",
+      "previous_sha256": "ef40e0afb04cb333801e62c9d5461959854f9f4ee9ecaf4c20a56a221c780eae",
+      "sha256": "add03a651c4f70b47b10856b0c795fe493bd57b417343f47f7d2bb9832afff50",
+      "reason": "Restore 20% knockout resistance and the authored 40% two-round Light Barrier."
+    },
+    "BB052": {
+      "name": "Big Bang Genesis",
+      "previous_sha256": "9b3f020cc8cd104ee2ed9d4b493e6c582181dd155836444edb6e42ac4959b1c6",
+      "sha256": "d37e5fc906ad0e3739e58b4d88c748cf6c8ecb34ac20b0f1beb0af94637baa4e",
+      "reason": "Restore 35% stability resistance; retain previous HP reduction and Special."
+    },
+    "BB046": {
+      "name": "Variant Lucifer",
+      "previous_sha256": "c451af906c22038d28c2b276a9d3e5c34c7e5de2dbeecc7105b120380c966567",
+      "sha256": "ca6c97f1f5f3d3a29770aee3f55708e285f0033724c51e7f1ba179ff1dadda60",
+      "reason": "Restore the authored 40% one-round Vexing Wall; retain existing passive."
+    },
+    "BB061": {
+      "name": "Epic Evipero",
+      "previous_sha256": "88f850059a2b9ad84bf573fe72174abe1c6413e6b4e9d7fbf9e6deb6e1a37f5a",
+      "sha256": "6dc18e2b29c25d783fde84e9098de6fd3f5983a0bf5f9851b0d56e4b569058ae",
+      "reason": "Restore 15% stability resistance and the authored 30% one-round Evil Eye Stare."
+    },
+    "BB082": {
+      "name": "King Kerbeus",
+      "previous_sha256": "e5b13e23428cb321c160d30cfd28509a75bea61a8006ea2ecbcc2d16ff18ff1c",
+      "sha256": "5390364e785a7dc1a2054dd07255b695c579518f6d6d402f89f4fb04bd9e58e7",
+      "reason": "Scale Chain Blade guard by maximum HP, cap accumulated shields, and reflect 5% additional landed HP damage."
+    }
+  }
+}
