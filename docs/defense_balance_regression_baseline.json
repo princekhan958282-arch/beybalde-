@@ -1,5 +1,11 @@
 {
   "beys": {
+    "BB084": {
+      "name": "Victory Valkyrie",
+      "previous_sha256": "54a4ce39eaffd25977f23873d0f84387df7a7275fe22ec944df7d737effa63fb",
+      "sha256": "b683dd1391b3c054e20d43cbb561d6afa039b147868a645897470cd04b573055",
+      "reason": "Approved Energy Layer percentage scaling and maximum-stack Victory Rush passive."
+    },
     "BB074": {
       "name": "Acid Anubion",
       "previous_sha256": "5cac3b50b1c1fb21e419895820c7e546964a48b8b3794b4a79482e6a6e3d543c",

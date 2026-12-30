@@ -17,7 +17,7 @@
   "ability": {
     "name": "Energy Layer",
     "trigger": "on_attack_win",
-    "description": "Every Attack Valkyrie wins winds the layer tighter: +6 Attack per stack, up to 4. Firing the Special sharpens the whole flurry — +20% crit chance on every hit of Rush Launch.",
+    "description": "Each Attack win grants +5% ATK per Energy stack, up to 4 stacks (+20% ATK). Rush Launch retains +20% critical chance on every hit.",
     "rules": [
       {
         "when": "on_attack_win",
@@ -27,7 +27,8 @@
             "stat": "attack",
             "per_stack": 6,
             "max": 4,
-            "name": "energy"
+            "name": "energy",
+            "per_stack_pct": 5
           }
         ],
         "_name": "Energy Layer"
@@ -58,7 +59,7 @@
     {
       "name": "Energy Layer",
       "trigger": "on_attack_win",
-      "description": "Every Attack Valkyrie wins winds the layer tighter: +6 Attack per stack, up to 4. Firing the Special sharpens the whole flurry — +20% crit chance on every hit of Rush Launch.",
+      "description": "Each Attack win grants +5% ATK per Energy stack, up to 4 stacks (+20% ATK). Rush Launch retains +20% critical chance on every hit.",
       "rules": [
         {
           "when": "on_attack_win",
@@ -68,7 +69,8 @@
               "stat": "attack",
               "per_stack": 6,
               "max": 4,
-              "name": "energy"
+              "name": "energy",
+              "per_stack_pct": 5
             }
           ],
           "_name": "Energy Layer"
@@ -82,6 +84,51 @@
             }
           ],
           "_name": "Energy Layer"
+        }
+      ]
+    },
+    {
+      "name": "Victory Rush",
+      "trigger": "passive",
+      "description": "At 4 Energy stacks, normal Attacks ignore 20% of enemy DEF and Rush Launch deals 15% more damage.",
+      "rules": [
+        {
+          "when": "passive",
+          "if": [
+            {
+              "cond": "counter_at_least",
+              "name": "energy",
+              "value": 4
+            }
+          ],
+          "do": [
+            {
+              "op": "attack_defense_pierce_pct",
+              "value": 20
+            }
+          ],
+          "legacy_boss_omit": true
+        },
+        {
+          "when": "passive",
+          "if": [
+            {
+              "cond": "counter_at_least",
+              "name": "energy",
+              "value": 4
+            },
+            {
+              "cond": "move_is",
+              "value": "special"
+            }
+          ],
+          "do": [
+            {
+              "op": "bonus_damage_pct",
+              "value": 15
+            }
+          ],
+          "legacy_boss_omit": true
         }
       ]
     }
