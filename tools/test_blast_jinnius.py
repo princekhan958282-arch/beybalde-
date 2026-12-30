@@ -49,6 +49,44 @@ class BlastJinnius(unittest.TestCase):
         s.stability_manager._apply(E,-20)
         self.assertEqual(s.stability_manager.stability[E],80)
 
+    def test_authored_fractional_resistance_across_types(self):
+        # Legacy authored numbers are fractions; newer records use whole
+        # percentage points. Both must mean the same in real battle hooks.
+        from cogs.abilities.genetic_engine import GeneticEngine
+        for name, expected in (("Prime Apocalypse", 35), ("Giga Gaianon", 20),
+                               ("Epic Evipero", 15), ("Big Bang Genesis", 35)):
+            with self.subTest(name=name):
+                s, b = build(name)
+                self.assertEqual(s.ability.genetic.burst_resistance_pct(P, b), expected)
+                self.assertEqual(GeneticEngine.static_burst_resistance_pct(b), expected)
+                s.stability_manager._apply(P, -40)
+                self.assertEqual(s.stability_manager.stability[P], 60 + math.floor(40 * expected / 100))
+                s.stability_manager._apply(P, -1)
+                self.assertEqual(s.stability_manager.stability[P], 59 + math.floor(40 * expected / 100))
+        for name, expected in (("Crystal Zeutron", 20), ("Acid Anubion", 18),
+                               ("Baldur Bumper", 20)):
+            with self.subTest(name=name):
+                s, b = build(name)
+                self.assertEqual(s.ability.genetic.knockout_resistance_pct(P, b)[0], expected)
+                self.assertEqual(s.ability.damage_filter._step4b_knockout_resist(P, b, 100, []), 100-expected)
+
+    def test_whole_point_caps_and_ability_gates_unchanged(self):
+        s, b = build("Blast Jinnius")
+        # The engine still reads 1 as one percentage point, and caps multiple
+        # full-point/fractional modifiers as before. Silencing disables them.
+        b["abilities"] = [{"name":"A", "burst_resistance_pct":1, "knockout_resistance_pct":1, "rules":[]},
+                          {"name":"B", "burst_resistance_pct":.98, "knockout_resistance_pct":.98, "rules":[]}]
+        s.blades[P] = b
+        g = s.ability.genetic
+        self.assertEqual(g.burst_resistance_pct(P,b), 95)
+        self.assertEqual(g.knockout_resistance_pct(P,b)[0], 90)
+        s.ability.ability_2_disabled[P] = True
+        self.assertEqual(g.burst_resistance_pct(P,b), 1)
+        self.assertEqual(g.knockout_resistance_pct(P,b)[0], 1)
+        s.status.silenced_turns[P] = 2
+        self.assertEqual(g.burst_resistance_pct(P,b), 0)
+        self.assertEqual(g.knockout_resistance_pct(P,b)[0], 0)
+
     def test_charge_recovery_cooldown_and_cap(self):
         s,b=self.session()
         self.fire(s,b,'on_charge','charge')

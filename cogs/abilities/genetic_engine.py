@@ -34,6 +34,20 @@ def _to_fraction(val: Any, default: float) -> float:
     return max(0.0, min(1.0, num))
 
 
+def resistance_percentage_points(raw: Any) -> float:
+    """Read old fractional resistance and modern percentage-point metadata.
+
+    Legacy native Beys author e.g. 0.35 for 35%; newer Beys author 35.
+    Preserve whole percentage points, including exactly 1. Normalize before
+    summing/capping, so either notation follows the same battle rules.
+    """
+    try:
+        pct = float(raw or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return round(pct * 100, 10) if 0 < pct < 1 else max(0.0, pct)
+
+
 def _norm_moves(raw: Any) -> tuple[str, ...]:
     if not raw:
         return (MOVE_ATTACK, MOVE_SPECIAL)
@@ -210,10 +224,7 @@ class GeneticEngine:
         total = 0.0
         names: list[str] = []
         for ab in self._active_abilities(key, blade):
-            try:
-                pct = float(ab.get("knockout_resistance_pct", 0) or 0)
-            except (TypeError, ValueError):
-                pct = 0.0
+            pct = resistance_percentage_points(ab.get("knockout_resistance_pct", 0))
             if pct > 0:
                 total += pct
                 names.append(str(ab.get("name", "Knockout Resistance")))
@@ -223,10 +234,7 @@ class GeneticEngine:
     def static_burst_resistance_pct(blade: Optional[dict]) -> float:
         total = 0.0
         for ab in _static_abilities(blade):
-            try:
-                pct = float(ab.get("burst_resistance_pct", 0) or 0)
-            except (TypeError, ValueError):
-                pct = 0.0
+            pct = resistance_percentage_points(ab.get("burst_resistance_pct", 0))
             if pct > 0:
                 total += pct
         return min(MAX_BURST_RESIST_PCT, total)
@@ -234,10 +242,7 @@ class GeneticEngine:
     def burst_resistance_pct(self, key: str, blade: Optional[dict]) -> float:
         total = 0.0
         for ab in self._active_abilities(key, blade):
-            try:
-                pct = float(ab.get("burst_resistance_pct", 0) or 0)
-            except (TypeError, ValueError):
-                pct = 0.0
+            pct = resistance_percentage_points(ab.get("burst_resistance_pct", 0))
             if pct > 0:
                 total += pct
         return min(MAX_BURST_RESIST_PCT, total)
