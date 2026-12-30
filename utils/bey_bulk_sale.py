@@ -1,4 +1,5 @@
 """Exact-copy bulk quick-sale quotes, using existing economy and protection rules."""
+from collections import Counter
 from dataclasses import dataclass, field
 
 from .bey_components import reconcile
@@ -85,3 +86,30 @@ def settle_bulk_sale(profile, user_id, quote):
     current = restrict_quote(quote, build_quote(profile, user_id))
     prices = {iid: group.price for group in current for iid in group.ids}
     return settle_auto_sale(profile, prices, keep_one=False)
+
+
+def duplicate_sale_prices(profile, user_id, requested_ids):
+    """Quote exact duplicate IDs using the same restrictions as Bulk Sell.
+
+    Keep one copy of each species even if another copy was sold or traded
+    between a catch/booster result and its confirmation prompt.
+    """
+    requested = set(requested_ids)
+    eligible = {iid: group.price for group in build_quote(profile, user_id) for iid in group.ids}
+    entries = profile["bey_instances"]
+    counts = Counter(e["name"].casefold().strip() for e in entries)
+    prices = {}
+    for entry in entries:
+        iid = entry["instance_id"]
+        key = entry["name"].casefold().strip()
+        if iid in requested and iid in eligible and counts[key] > 1:
+            prices[iid] = eligible[iid]
+            counts[key] -= 1
+    return prices
+
+
+def settle_duplicate_sale(profile, user_id, prices_by_id):
+    """Revalidate both exact physical eligibility and quoted prices at commit."""
+    current = duplicate_sale_prices(profile, user_id, prices_by_id)
+    valid = {iid: price for iid, price in prices_by_id.items() if current.get(iid) == price}
+    return settle_auto_sale(profile, valid)
