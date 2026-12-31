@@ -117,8 +117,9 @@ class MarketplaceGuardTests(unittest.IsolatedAsyncioTestCase):
         ctx = self.ctx(2)
         await self.cog.marketplace.callback(self.cog, ctx)
         ctx.guild.fetch_members.assert_not_called()
-        self.assertIn("1,000", ctx.send.call_args.kwargs["embed"].fields[0].name)
-        await self.buy()
+        self.assertIn("1k coins", ctx.send.call_args.kwargs["embed"].fields[0].name)
+        receipt = await self.buy()
+        self.assertIn("1k coins", receipt.send.call_args.kwargs["embed"].description)
         self.assertEqual((await DB.get_user(2))["coins"], 999_000)
         self.assertEqual((await DB.get_user(1))["coins"], 1_000_950)
         self.assertEqual(await self.cog._listings(), [])
@@ -149,3 +150,16 @@ class MarketplaceGuardTests(unittest.IsolatedAsyncioTestCase):
         ctx = await self.sell()
         self.assertIn("Maximum 10", ctx.send.call_args.args[0])
         self.assertIn("Dranzer", (await DB.get_user(1))["inventory"])
+
+    async def test_exact_compact_display_only(self):
+        for amount, expected in ((999, "999"), (1000, "1k"), (10000, "10k"),
+                                 (12345, "12.345k"), (250000, "250k"),
+                                 (1000000, "1M"), (1250000, "1.25M"),
+                                 (1000001, "1.000001M"), (1000000000, "1B")):
+            self.assertEqual(MG.format_price(amount), expected)
+        receipt = await self.sell(args="Dranzer 12345")
+        self.assertIn("12.345k coins", receipt.send.call_args.args[0])
+        self.assertEqual((await DB.get_user(1))["marketplace_listings"][0]["price"], 12345)
+        await self.buy()
+        self.assertEqual((await DB.get_user(2))["coins"], 987655)
+        self.assertEqual((await DB.get_user(1))["coins"], 1000000 + 12345 - 12345 // 20)

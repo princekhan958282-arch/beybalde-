@@ -27,6 +27,19 @@ def price_cap(name: str) -> int:
     return PRICE_CAPS.get(str(blade.get("rarity", "")).casefold(), MAX_PRICE)
 
 
+def format_price(amount: int) -> str:
+    """Compact display only; retain every coin, without float rounding."""
+    sign = "-" if amount < 0 else ""
+    value = abs(amount)
+    for digits, suffix in ((12, "T"), (9, "B"), (6, "M"), (3, "k")):
+        unit = 10 ** digits
+        if value >= unit:
+            whole, remainder = divmod(value, unit)
+            decimal = f"{remainder:0{digits}d}".rstrip("0")
+            return f"{sign}{whole}{'.' + decimal if decimal else ''}{suffix}"
+    return f"{amount}"
+
+
 def parse_price(raw):
     """Return bounded integer or MAX_PRICE+1 for positive oversized input.
 

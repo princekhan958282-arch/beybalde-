@@ -1563,11 +1563,11 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
                 return MG.timeout_message(current)
             message = await mutate_user(ctx.author.id, penalize)
             self._invalidate_market()
-            return await ctx.send(f"❌ Maximum listing price for this Bey is **{cap:,} coins**.\n" + message)
+            return await ctx.send(f"❌ Maximum listing price for this Bey is **{MG.format_price(cap)} coins**.\n" + message)
 
         if price < MARKETPLACE_MIN:
             return await ctx.send(
-                f"❌ Minimum listing price is **{MARKETPLACE_MIN:,} coins**."
+                f"❌ Minimum listing price is **{MG.format_price(MARKETPLACE_MIN)} coins**."
             )
 
         profile   = await get_user(ctx.author.id)
@@ -1629,8 +1629,8 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
         self._invalidate_market()
         fee = price // 20
         await ctx.send(
-            f"🏷️ **{match}** listed for **{price:,} coins**!\n"
-            f"You'll receive **{price - fee:,} coins** after the 5% fee when it sells.\n"
+            f"🏷️ **{match}** listed for **{MG.format_price(price)} coins**!\n"
+            f"You'll receive **{MG.format_price(price - fee)} coins** after the 5% fee when it sells.\n"
             f"Use `;cancellisting {match}` to remove the listing."
         )
 
@@ -1733,7 +1733,7 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
                 rarity      = bey_data.get("rarity", "Common")
                 r_emoji     = RARITY_EMOJIS.get(rarity, "⚪")
                 embed.add_field(
-                    name=f"{r_emoji} {listing['bey_name']} — **{listing['price']:,} coins**",
+                    name=f"{r_emoji} {listing['bey_name']} — **{MG.format_price(listing['price'])} coins**",
                     value=f"Seller: {seller.display_name} | Rarity: {rarity}",
                     inline=False,
                 )
@@ -1833,8 +1833,8 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
                 _, price_text, coins_text = reason.split(":")
                 price, buyer_coins = int(price_text), int(coins_text)
                 return await ctx.send(
-                    f"❌ This Bey costs **{price:,} coins** but you only have "
-                    f"**{buyer_coins:,}**. Short by **{price - buyer_coins:,} coins**."
+                    f"❌ This Bey costs **{MG.format_price(price)} coins** but you only have "
+                    f"**{MG.format_price(buyer_coins)}**. Short by **{MG.format_price(price - buyer_coins)} coins**."
                 )
             if reason.startswith("components:"):
                 return await ctx.send(f"❌ {reason.split(':', 1)[1]}")
@@ -1854,9 +1854,9 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
             title="🤝 Marketplace Sale!",
             description=(
                 f"{ctx.author.mention} bought {r_emoji} **{listing['bey_name']}** "
-                f"from {seller.mention} for **{price:,} coins**!\n\n"
-                f"💰 {ctx.author.display_name} paid: **{price:,} coins**\n"
-                f"💸 {seller.display_name} received: **{seller_payout:,} coins** *(after 5% fee)*"
+                f"from {seller.mention} for **{MG.format_price(price)} coins**!\n\n"
+                f"💰 {ctx.author.display_name} paid: **{MG.format_price(price)} coins**\n"
+                f"💸 {seller.display_name} received: **{MG.format_price(seller_payout)} coins** *(after 5% fee)*"
             ),
             color=discord.Color.green(),
         )
