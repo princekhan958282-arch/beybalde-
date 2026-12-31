@@ -8,6 +8,8 @@ falls back to the legacy renderer instead of breaking ;info.
 """
 from __future__ import annotations
 
+from utils.render_workers import render_card as _render_worker
+
 import asyncio
 import hashlib
 import io
@@ -562,7 +564,7 @@ async def render_info_card(blade: dict, parts: Optional[dict] = None) -> Optiona
         return _named(cached)
 
     try:
-        buf = await asyncio.to_thread(render_info_card_pillow, blade, parts)
+        buf = await _render_worker(render_info_card_pillow, blade, parts)
     except Exception as exc:
         last_render_error = f"{type(exc).__name__}: {exc}"
         log.warning("V2 worker failed for %r: %s", blade.get("name"), exc, exc_info=True)

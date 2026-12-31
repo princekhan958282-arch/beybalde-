@@ -6,6 +6,8 @@ V2 registrations never enter that runner; V2 battle execution remains deferred.
 
 from __future__ import annotations
 
+from utils.render_workers import render_card as _render_worker
+
 import asyncio
 import logging
 import random
@@ -1038,7 +1040,7 @@ class TournamentCog(commands.Cog, name=COG_NAME):
             from utils.tournament_card import render_tournament_card
             payload = self._card_payload(guild, lobby, rnd)
             if payload:
-                buf = await asyncio.to_thread(
+                buf = await _render_worker(
                     render_tournament_card, label, payload, 0, 0,
                     len(lobby.entrants), champion=champion)
                 if buf is not None:

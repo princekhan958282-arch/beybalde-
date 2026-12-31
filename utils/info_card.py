@@ -56,6 +56,8 @@ Public API
 """
 from __future__ import annotations
 
+from utils.render_workers import render_card as _render_worker
+
 import asyncio
 import base64
 import hashlib
@@ -1016,7 +1018,7 @@ async def _render_compat_legacy(blade: dict, parts: Optional[dict] = None) -> Op
         # inline on the event loop, so every uncached `;info` stalled the whole
         # bot — every other command, every battle timer — for the duration.
         # `profile.py` already renders the profile card this way.
-        buf = await asyncio.to_thread(render_info_card_pillow, blade, parts)
+        buf = await _render_worker(render_info_card_pillow, blade, parts)
         if buf is not None:
             last_engine = "pillow"
             if key:
@@ -1054,7 +1056,7 @@ async def render_info_card(blade: dict, parts: Optional[dict] = None,
     if str(info_theme).lower() == "beycbot_2ability":
         try:
             from . import info_card_shop
-            custom = await asyncio.to_thread(info_card_shop.render, blade)
+            custom = await _render_worker(info_card_shop.render, blade)
             if custom is not None:
                 return custom
         except Exception:

@@ -259,6 +259,15 @@ def load_users() -> dict:
     return USER_STORE.load_all()
 
 
+def load_profiles_with_fields(*fields: str) -> dict:
+    """Only candidate profiles for a sparse durable worker scan."""
+    fast = getattr(USER_STORE, "load_with_fields", None)
+    if callable(fast):
+        return fast(fields)
+    return {uid: p for uid, p in USER_STORE.load_all().items()
+            if isinstance(p, dict) and any(p.get(key) for key in fields)}
+
+
 def all_user_ids() -> list[int]:
     """Every registered player's id — ids only where the backend supports it.
 
@@ -327,7 +336,7 @@ def _get_user_sync(user_id: int) -> dict:
                 from .bey_components import reconcile
                 reconcile(prof)
                 _migrate_avatar_profile(prof, user_id)
-                return prof, copy.deepcopy(prof)
+                return prof, prof
 
             changed = False
             for field, default in [
@@ -364,8 +373,18 @@ def _get_user_sync(user_id: int) -> dict:
             reconcile(prof)
             changed = changed or previous != prof
 
-            return prof if changed else None, copy.deepcopy(prof)
-        return USER_STORE.mutate_one(uid, prepare, touch=False)
+            return prof if changed else None, prof
+        # Most profiles have already been migrated. Read a detached snapshot
+        # without opening a write transaction/locking a MySQL row. Re-run the
+        # migration against the live row if anything changed, never persisting
+        # the speculative snapshot over concurrent writes.
+        store = USER_STORE
+        current = store.get_one(uid)
+        if current:
+            changed, result = prepare(current)
+            if changed is None:
+                return result
+        return store.mutate_one(uid, prepare, touch=False)
 
 
 async def get_user(user_id: int) -> dict:
@@ -374,10 +393,19 @@ async def get_user(user_id: int) -> dict:
     Runs the (possibly network-blocking, when `BACKEND == "mysql"`) read on a
     worker thread via `asyncio.to_thread` so it never stalls the event loop.
     `_users_lock` is a real `threading.Lock`, safe to hold from a worker
-    thread. The read-modify-write body is otherwise byte-for-byte unchanged;
-    only the calling convention (now `await`-only) changed.
+    thread. Already-normalized profiles use a plain SELECT; migrations are
+    still rechecked and committed transactionally against the latest row.
     """
     return await asyncio.to_thread(_get_user_sync, user_id)
+
+
+async def read_existing_profile(user_id: int) -> Optional[dict]:
+    """Read only; does not create profiles, migrate inventory or acquire a write lock.
+
+    For gates that need only existing raw fields, not physical components.
+    Both backends deserialize a fresh JSON object.
+    """
+    return await asyncio.to_thread(USER_STORE.get_one, str(user_id))
 
 
 SHOP_REWARDS_REVISION = "shop_rewards_revision"
@@ -561,28 +589,26 @@ def grant_xp(user_id: int, xp_amount: int,
     this function, which is the only place the reward cannot be missed.
     """
     with _users_lock:
-        uid       = str(user_id)
-        profile   = USER_STORE.get_one(uid) or _default_profile(uid)
-        # From the stored XP, not the stored `level` field: the two can differ
-        # on a profile written before the level key existed, and reading the
-        # stale one would pay for levels the player already has.
-        old_level = level_from_xp(profile.get("xp", 0))
-
-        if boostable:
-            from utils.xp_boost import apply as _surge
-            xp_amount = _surge(xp_amount, profile)
-
-        new_xp    = profile.get("xp", 0) + xp_amount
-        new_level = level_from_xp(new_xp)
-
-        coins = level_up_payout(old_level, new_level)
-        if coins:
-            profile["coins"] = int(profile.get("coins", 0)) + coins
-
-        profile["xp"]    = new_xp
-        profile["level"] = new_level
+        uid = str(user_id)
+        profile = USER_STORE.get_one(uid) or _default_profile(uid)
+        result = apply_trainer_xp(profile, xp_amount, boostable=boostable)
         USER_STORE.put_one(uid, profile, touch=touch)
+    return result
 
+
+def apply_trainer_xp(profile: dict, xp_amount: int, *, boostable: bool = True):
+    """Apply the existing XP/coin curve to a transaction-owned profile."""
+    old_level = level_from_xp(profile.get("xp", 0))
+    if boostable:
+        from utils.xp_boost import apply as _surge
+        xp_amount = _surge(xp_amount, profile)
+    new_xp = profile.get("xp", 0) + xp_amount
+    new_level = level_from_xp(new_xp)
+    coins = level_up_payout(old_level, new_level)
+    if coins:
+        profile["coins"] = int(profile.get("coins", 0)) + coins
+    profile["xp"] = new_xp
+    profile["level"] = new_level
     return new_level, new_xp, (new_level > old_level)
 
 

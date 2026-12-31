@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from utils.render_workers import render_battle_card as _render_worker
+
 import asyncio
 from typing import Awaitable, Callable, Optional
 
@@ -190,7 +192,7 @@ async def render_bitbeast_card_file(
                 "image_url": img_url,
             }
 
-        buf = await asyncio.to_thread(
+        buf = await _render_worker(
             render_bitbeast_battle_card,
             battle.turn,
             _side_payload(battle.side1, str(url1 or "")),

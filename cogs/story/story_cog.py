@@ -65,7 +65,7 @@ def _opponent_blade(name: str) -> Optional[tuple[dict, int]]:
     return blade, max(0, gain)
 
 
-async def player_blade(user_id: int) -> Optional[tuple[dict, Optional[dict]]]:
+async def player_blade(user_id: int, *, profile=None) -> Optional[tuple[dict, Optional[dict]]]:
     """The blade this player fights the League with, plus its copy instance.
 
     Returns `(blade, copy)`, or None when they have nothing equipped.
@@ -103,13 +103,13 @@ async def player_blade(user_id: int) -> Optional[tuple[dict, Optional[dict]]]:
     from cogs.battle.battle import _apply_parts
     from cogs.battle.boss import boss_copy as bcopy
 
-    blade_raw, copy = await bcopy.equipped_blade(user_id)
+    profile = profile if profile is not None else await get_user(user_id)
+    blade_raw, copy = await bcopy.equipped_blade(user_id, profile=profile)
     if not blade_raw:
         return None
     # A boss copy arrives already resolved and levelled — levelling it a second
     # time would double its growth. Same arm as `battle.py:307`.
-    blade = dict(blade_raw) if copy else _apply_parts(dict(blade_raw),
-                                                      await get_user(user_id))
+    blade = dict(blade_raw) if copy else _apply_parts(dict(blade_raw), profile)
     return blade, copy
 
 
@@ -498,7 +498,7 @@ class StoryCog(commands.Cog, name="Story Mode"):
                     pass
             await update_user(player.id, profile)
             try:
-                grant_xp(player.id, LEAGUE_XP.get(difficulty, 0))
+                await asyncio.to_thread(grant_xp, player.id, LEAGUE_XP.get(difficulty, 0))
             except Exception:                            # noqa: BLE001
                 pass
 

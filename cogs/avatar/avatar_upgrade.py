@@ -300,8 +300,7 @@ class AvatarUpgrade(commands.Cog, name="Avatar Upgrade"):
                 "name it: `;aup Argus`.")
 
         prof = await get_user(ctx.author.id)
-        from utils.database import player_owns_avatar
-        if not player_owns_avatar(ctx.author.id, card["id"]):
+        if card["id"] not in (prof.get("avatar_inventory") or []):
             return await ctx.send(f"❌ You don't own **{card['name']}**.")
 
         q = AP.quote_card(prof, card["id"], levels)

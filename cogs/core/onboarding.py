@@ -28,7 +28,7 @@ from utils.database import (
     load_beyblades,
     set_active_beyblade,
     update_user,
-    user_exists,
+    read_existing_profile,
 )
 from utils.embeds import RARITY_EMOJIS, rarity_colour
 
@@ -452,10 +452,9 @@ class OnboardingCog(commands.Cog):
         if not isinstance(error, commands.CommandNotFound):
             return
         try:
-            if user_exists(ctx.author.id):
-                profile = await get_user(ctx.author.id)
-                if _has_started(profile):
-                    return
+            profile = await read_existing_profile(ctx.author.id)
+            if profile and _has_started(profile):
+                return
             await ctx.send(
                 "👋 New here? Run **`;start`** to get your first Beyblade.",
                 delete_after=20)
@@ -576,9 +575,8 @@ def gate_check(bot: commands.Bot):
         except Exception:                                # noqa: BLE001
             pass
         try:
-            if not user_exists(ctx.author.id):
-                raise NotStarted()
-            if not _has_started(await get_user(ctx.author.id)):
+            profile = await read_existing_profile(ctx.author.id)
+            if not profile or not _has_started(profile):
                 raise NotStarted()
         except NotStarted:
             raise
@@ -597,9 +595,8 @@ async def has_started_id(bot: commands.Bot, user) -> bool:
     except Exception:                                    # noqa: BLE001
         pass
     try:
-        if not user_exists(user.id):
-            return False
-        return _has_started(await get_user(user.id))
+        profile = await read_existing_profile(user.id)
+        return bool(profile and _has_started(profile))
     except Exception:                                    # noqa: BLE001
         return True                                      # fail open
 

@@ -32,6 +32,7 @@ caller that can honour them still can.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Optional
 
@@ -122,7 +123,7 @@ def bey_level_and_stats(profile: dict, blade: dict) -> tuple[int, dict]:
         return 1, printed
 
 
-async def avatar_bonuses(user_id: int):
+async def avatar_bonuses(user_id: int, profile=None):
     """The player's avatar bonuses, or the null set if anything goes wrong.
 
     Never raises: a broken avatar must not stop a card rendering or a fight
@@ -130,7 +131,7 @@ async def avatar_bonuses(user_id: int):
     """
     try:
         from cogs.avatar import avatar_engine, NULL_BONUSES
-        return await avatar_engine.get_battle_bonuses(user_id) or NULL_BONUSES
+        return await avatar_engine.get_battle_bonuses(user_id, profile=profile) or NULL_BONUSES
     except Exception as e:                           # noqa: BLE001
         log.debug("avatar bonuses unavailable for %s: %s", user_id, e)
         try:
@@ -170,7 +171,14 @@ def assemble_blade_stats(
     if include_parts:
         level, base = bey_level_and_stats(profile, resolved)
 
-    parts = part_bonuses(profile, resolved) if include_parts else {}
+    assembled = None
+    if include_parts and "main_frame" in resolved and isinstance(profile.get("inventory"), list):
+        from utils.bey_components import assemble
+        assembled, parts = assemble(profile, resolved)
+        for stat, value in assembled["component_snapshot"]["legacy_frame_modifiers"].items():
+            parts[stat] = parts.get(stat, 0) + value
+    else:
+        parts = part_bonuses(profile, resolved) if include_parts else {}
     stats: dict[str, float] = {}
     breakdown: dict[str, dict] = {}
     methods = {"attack": "apply_attack_bonus", "defense": "apply_defence_bonus",
@@ -199,7 +207,8 @@ def assemble_blade_stats(
     out = deepcopy(resolved)
     if include_parts and "main_frame" in resolved:
         from utils.bey_components import assemble
-        assembled, _ = assemble(profile, resolved)
+        if assembled is None:
+            assembled, _ = assemble(profile, resolved)
         out["component_snapshot"] = assembled["component_snapshot"]
     out["stats"] = stats
     out["level"] = level
@@ -228,16 +237,16 @@ async def effective_blade(user_id: int, profile: Optional[dict] = None,
     if blade is None:
         try:
             from cogs.battle.boss import boss_copy as bcopy
-            blade, copy = await bcopy.equipped_blade(user_id)
+            blade, copy = await bcopy.equipped_blade(user_id, profile=profile)
             if copy is not None:
                 include_parts = False
         except Exception as e:                       # noqa: BLE001
             log.debug("couldn't resolve equipped blade for %s: %s", user_id, e)
             blade = None
     if not blade:
-        return {}, {}, (await avatar_bonuses(user_id)) if include_avatar else None
+        return {}, {}, (await avatar_bonuses(user_id, profile)) if include_avatar else None
 
-    av = (await avatar_bonuses(user_id)) if include_avatar else None
+    av = (await avatar_bonuses(user_id, profile)) if include_avatar else None
     out, breakdown, _lvl, _base, _parts = assemble_blade_stats(
         profile, blade, include_parts=include_parts, av=av
     )

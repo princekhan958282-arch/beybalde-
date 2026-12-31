@@ -223,7 +223,7 @@ class XPManager:
                       now: Optional[float] = None) -> dict:
         """Pay for one message, or refuse and say why."""
         require_main(guild_id)
-        from utils.database import get_user, mutate_user
+        from utils.database import read_existing_profile, mutate_user
 
         text = (content or "").strip()
         if len(text) < MIN_LENGTH:
@@ -236,7 +236,7 @@ class XPManager:
         # version still took `_users_lock`, re-serialised the whole profile
         # JSON and upserted it for each one, and created a profile row for
         # anyone who merely talked. A read is cheap and takes no lock.
-        peek = await get_user(int(user_id))
+        peek = (await read_existing_profile(int(user_id))) or {}
         ok, why = self.may_award_message(guild_id, peek, text, now)
         if not ok:
             return outcome(xp=int(peek.get(K_XP) or 0),

@@ -20,7 +20,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from utils import database as DB
-from utils.database import get_user, load_users, mutate_user
+from utils.database import get_user, load_profiles_with_fields, mutate_user
 from utils.secrets import get as get_secret
 from utils.vote_rewards import (
     COIN_REWARD, WINTER_BOX_REWARD, SURGE_REWARD_SECONDS, CLAIM_WINDOW_SECONDS,
@@ -311,7 +311,7 @@ class VoteCog(commands.Cog, name="Vote"):
     @tasks.loop(seconds=REMINDER_POLL_SECONDS)
     async def reminder_worker(self) -> None:
         try:
-            profiles = await asyncio.to_thread(load_users)
+            profiles = await asyncio.to_thread(load_profiles_with_fields, K_PENDING_RECEIPTS, K_REMINDER_AT)
         except Exception:
             log.exception("Could not load profiles for vote reminders")
             return

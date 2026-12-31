@@ -1,4 +1,5 @@
 """Owner-only, expiring avatar upgrade controls."""
+from utils.render_workers import render_card as _render_worker
 import asyncio
 from weakref import WeakValueDictionary
 import logging
@@ -294,7 +295,7 @@ class ProgressionView(AvatarSkillsView):
                     from utils.avatar_info_card import render_avatar_info_card, resolve_avatar_image_url
                     card = dict(self.card)
                     card['image'] = await resolve_avatar_image_url(self.bot, card.get('image'))
-                    buf = await asyncio.to_thread(render_avatar_info_card, card, owned=True,
+                    buf = await _render_worker(render_avatar_info_card, card, owned=True,
                         equipped=p.get('equipped_avatar') == card['id'],
                         level=AP.card_level(p, card['id']), stars=AC.stars(p, card['id']),
                         skill_levels=self.skill_levels, active_skill_slot=self.active_slot,

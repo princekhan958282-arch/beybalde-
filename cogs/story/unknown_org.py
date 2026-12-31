@@ -127,7 +127,7 @@ async def run_org(cog, interaction):
             return await interaction.followup.send("You have already defeated Unknown Org.", ephemeral=True)
         iid = profile.get("active_bey_instance")
         entry = P.instance(profile, iid)
-        built = await player_blade(uid)
+        built = await player_blade(uid, profile=profile)
         if not built or not entry or profile.get("active_copy") or profile.get("active_custom_bey"):
             return await interaction.followup.send("Equip an owned official Bey first.", ephemeral=True)
         blade, _ = built
@@ -204,7 +204,7 @@ async def run_org_party(cog, interaction, players):
             profile = await get_user(uid)
             iid = profile.get("active_bey_instance")
             entry = P.instance(profile, iid)
-            built = await player_blade(uid)
+            built = await player_blade(uid, profile=profile)
             if profile.get(O.COMPLETED):
                 raise P.CorruptionError(f"{player.display_name} has already defeated Unknown Org.")
             if not built or not entry or profile.get("active_copy") or profile.get("active_custom_bey"):

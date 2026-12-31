@@ -18,6 +18,7 @@ No Beyblade logic lives here. No battle state is modified here.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import random
 from dataclasses import dataclass
@@ -420,7 +421,7 @@ class AvatarEngine:
         if not self.avatar_exists(avatar_id):
             return False, f"Avatar `{avatar_id}` does not exist."
 
-        if not player_owns_avatar(player_id, avatar_id):
+        if not await asyncio.to_thread(player_owns_avatar, player_id, avatar_id):
             return False, "You don't own this avatar."
 
         await set_equipped_avatar(player_id, avatar_id)
@@ -439,7 +440,7 @@ class AvatarEngine:
         if not self.avatar_exists(bit_beast_id):
             return False, f"Bit Beast `{bit_beast_id}` does not exist."
 
-        if not player_owns_avatar(player_id, bit_beast_id):
+        if not await asyncio.to_thread(player_owns_avatar, player_id, bit_beast_id):
             return False, "You don't own this Bit Beast."
 
         await set_equipped_bit_beast(player_id, bit_beast_id)
@@ -543,7 +544,7 @@ class AvatarEngine:
 
     # ── Battle API (the only method session.py needs to call) ─────────────────
 
-    async def get_battle_bonuses(self, player_id: int, slot: Optional[int] = None) -> AvatarBonuses:
+    async def get_battle_bonuses(self, player_id: int, slot: Optional[int] = None, *, profile=None) -> AvatarBonuses:
         """
         Called ONCE at battle start by session.py (with slot=0 so PvP/Story
         battles never auto-activate a pre-selected skill before the player
@@ -551,7 +552,7 @@ class AvatarEngine:
         (slot=None, reading AS.active_slot as before).
         """
         from utils.database import get_user
-        profile = await get_user(player_id)
+        profile = profile if profile is not None else await get_user(player_id)
 
         # 1. Blader bonuses
         blader_bonuses = NULL_BONUSES

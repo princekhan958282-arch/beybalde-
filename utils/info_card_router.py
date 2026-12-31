@@ -8,6 +8,8 @@ every render, so changing it does not require a code revert.
 """
 from __future__ import annotations
 
+from utils.render_workers import render_card as _render_worker
+
 import asyncio
 import json
 import os
@@ -48,12 +50,12 @@ async def render_info_card(blade: dict, parts: Optional[dict] = None, info_theme
         return None
     if str(info_theme).lower() == "winter_stadium_info":
         from . import info_card_winter as winter_card
-        custom = await asyncio.to_thread(winter_card.render, blade, parts)
+        custom = await _render_worker(winter_card.render, blade, parts)
         if custom is not None:
             last_engine = "winter/pillow"
             return custom
     if str(info_theme).lower() == "beycbot_2ability":
-        custom = await asyncio.to_thread(shop_card.render, blade)
+        custom = await _render_worker(shop_card.render, blade)
         if custom is not None:
             last_engine = "beycbot/pillow"
             return custom

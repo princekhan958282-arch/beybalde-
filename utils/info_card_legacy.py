@@ -56,6 +56,8 @@ Public API
 """
 from __future__ import annotations
 
+from utils.render_workers import render_card as _render_worker
+
 import asyncio
 import base64
 import hashlib
@@ -1014,7 +1016,7 @@ async def render_info_card(blade: dict, parts: Optional[dict] = None) -> Optiona
         # inline on the event loop, so every uncached `;info` stalled the whole
         # bot — every other command, every battle timer — for the duration.
         # `profile.py` already renders the profile card this way.
-        buf = await asyncio.to_thread(render_info_card_pillow, blade, parts)
+        buf = await _render_worker(render_info_card_pillow, blade, parts)
         if buf is not None:
             last_engine = "pillow"
             if key:

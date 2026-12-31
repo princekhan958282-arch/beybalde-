@@ -223,9 +223,10 @@ def select_instance(profile: dict, instance_id: str) -> dict:
     return entry
 
 
-def owned_parts(profile):
+def owned_parts(profile, *, reconciled=False):
     """Physical item IDs for UI/commands; equipped state derives from slots."""
-    reconcile(profile)
+    if not reconciled:
+        reconcile(profile)
     equipped = {i: e["instance_id"] for e in profile["bey_instances"] for i in e["parts"].values()}
     return [dict(REGISTRY.part(i["definition_id"]), instance_id=i["instance_id"],
                  equipped_on=equipped.get(i["instance_id"])) for i in profile["part_instances"]]
@@ -281,16 +282,31 @@ def equip(profile: dict, part_name: str, *, remove: bool = False) -> dict:
             "swapped_instance_id": donor["instance_id"] if donor else None}
 
 
-def part_stats(profile: dict, blade: dict) -> dict:
-    entry = active_instance(profile, blade)
-    stats = dict.fromkeys(CORE_STATS, 0)
+def _mounted_parts(profile: dict, blade: dict, entry):
+    # Build the physical ledger once, not once per slot and once again for
+    # the card's display names. Large bags may own 4,000+ components.
+    ledger = _ledger(profile) if entry else {}
+    parts = {}
     for slot in ("disk", "driver"):
-        part = definition_for(profile, entry["parts"][slot]) if entry else REGISTRY.part(blade["default_parts"][slot])
+        record = ledger.get(entry["parts"][slot]) if entry else None
+        part = REGISTRY.part(record["definition_id"]) if record else (
+            None if entry else REGISTRY.part(blade["default_parts"][slot]))
         if not part or part["category"] != slot or not compatible(part, blade):
             raise EquipmentError(f"Invalid {slot} reference")
+        parts[slot] = part
+    return parts
+
+
+def _mounted_stats(parts):
+    stats = dict.fromkeys(CORE_STATS, 0)
+    for part in parts.values():
         for stat in CORE_STATS:
             stats[stat] += part["stats"][stat]
     return stats
+
+
+def part_stats(profile: dict, blade: dict) -> dict:
+    return _mounted_stats(_mounted_parts(profile, blade, active_instance(profile, blade)))
 
 
 def assemble(profile: dict, blade: dict) -> tuple[dict, dict]:
@@ -298,7 +314,9 @@ def assemble(profile: dict, blade: dict) -> tuple[dict, dict]:
     if profile.get("component_equipment_version") != 2:
         profile = copy.deepcopy(profile)
         reconcile(profile)
-    contribution = part_stats(profile, blade)
+    entry = active_instance(profile, blade)
+    mounted = _mounted_parts(profile, blade, entry)
+    contribution = _mounted_stats(mounted)
     canonical = REGISTRY.find_bey(blade.get("id") or blade["name"])
     # Mounted spin/form changes remain frame modifiers, preserving stock forms.
     frame = {s: blade["main_frame"][s] + blade["stats"][s] - canonical["stats"][s] for s in CORE_STATS}
@@ -314,11 +332,10 @@ def assemble(profile: dict, blade: dict) -> tuple[dict, dict]:
         # delta (rings are applied separately by the shared loadout adapter).
         stock = sum(REGISTRY.part(blade["default_parts"][slot])["stats"][stat] for slot in ("disk", "driver"))
         delta[stat] = contribution[stat] - stock
-    entry = active_instance(profile, blade)
     result["component_snapshot"] = {"instance_id": entry["instance_id"] if entry else None,
         "main_frame": frame, "parts": copy.deepcopy(entry["parts"] if entry else blade["default_parts"]),
         "part_stats": contribution, "legacy_frame_modifiers": modifiers,
-        "part_names": {slot: (definition_for(profile, entry["parts"][slot]) if entry else REGISTRY.part(blade["default_parts"][slot]))["name"] for slot in ("disk", "driver")}}
+        "part_names": {slot: part["name"] for slot, part in mounted.items()}}
     return result, delta
 
 

@@ -4,6 +4,8 @@ cogs/story/story_reader.py — Interactive Visual Story Mode player & battle run
 
 from __future__ import annotations
 
+from utils.render_workers import render_card as _render_worker
+
 import asyncio
 import logging
 from typing import Optional
@@ -109,7 +111,7 @@ async def render_scene_file(bot, user, chapter: dict, scene: dict,
         opp = battle.get("opponent_name") or battle.get("blade")
         battle_label = f"{opp} ({battle.get('blade')})"
 
-    buf = await asyncio.to_thread(
+    buf = await _render_worker(
         SCARD.render_story_scene_card,
         chapter_title=chapter.get("title") or "Story Mode",
         scene_index=scene_idx,

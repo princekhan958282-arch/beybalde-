@@ -16,6 +16,8 @@ appropriate sub-module.
 
 from __future__ import annotations
 
+from utils.render_workers import render_battle_card as _render_worker
+
 import asyncio
 import copy
 import logging
@@ -518,7 +520,7 @@ class BattleSession:
 
         _spend_energy = bool(ranked if spend_energy is None else spend_energy)
 
-        from utils.database import get_user, get_stat_multiplier
+        from utils.database import get_user
         from cogs.avatar import avatar_engine as _AE
 
         prefetch: dict[str, dict] = {}
@@ -530,8 +532,11 @@ class BattleSession:
 
             db_profile   = await get_user(pid)
             slot_source  = (profiles or {}).get(key)
-            profile      = copy.deepcopy(db_profile) if bey_level is not None else db_profile
-            calc_profile = copy.deepcopy(slot_source) if isinstance(slot_source, dict) else copy.deepcopy(profile)
+            # get_user returns a detached profile. Reuse it for read-only
+            # loadout calculations instead of duplicating thousands of parts.
+            profile = db_profile
+            calc_profile = (await asyncio.to_thread(copy.deepcopy, slot_source)
+                            if isinstance(slot_source, dict) else profile)
             if bey_level is not None:
                 if calc_profile.get('active_copy'):
                     raise ValueError('Fixed Bey levels are unavailable for boss copies.')
@@ -541,7 +546,7 @@ class BattleSession:
                     entry = _target_prof.setdefault('bey_progress', {}).setdefault(blade['name'], {})
                     entry['xp'] = xp_override
             # Resolve HP, Special and equipment from the slot-scoped snapshot.
-            from utils.loadout import effective_blade, part_bonuses
+            from utils.loadout import effective_blade, part_bonuses, mastery_multiplier
             effective, breakdown, _ = await effective_blade(pid, profile=calc_profile, blade=blade, include_avatar=False,
                                                            include_parts=not bool(calc_profile.get("active_copy")))
             hp_bd = breakdown.get("hp") or {}
@@ -561,18 +566,18 @@ class BattleSession:
             if mastered is not blade:
                 blade["special_move"] = mastered["special_move"]
 
-            avatar_id = await _AE.get_equipped_avatar_id(int(pid)) if avatars_enabled else None
+            avatar_id = profile.get("equipped_avatar") if avatars_enabled else None
             avatar    = _AE.get_avatar(avatar_id or "") if avatar_id else None
             if avatar:
                 from cogs.avatar.avatar_scaling import scaled_card
                 avatar = scaled_card(profile, avatar)
 
-            bb_id = await _AE.get_equipped_bit_beast_id(int(pid)) if avatars_enabled else None
+            bb_id = profile.get("equipped_bit_beast") if avatars_enabled else None
             bb_card = _AE.get_avatar(bb_id or "") if bb_id else None
             if bb_card:
                 from cogs.avatar.avatar_scaling import scaled_card
                 bb_card = scaled_card(profile, bb_card)
-            stat_mult = await get_stat_multiplier(pid, blade.get("name")) if bey_level is None else 1.0
+            stat_mult = mastery_multiplier(profile, blade.get("name")) if bey_level is None else 1.0
 
             # PvP and Story activate Blader skills strictly in-battle via
             # BattleSkillManager rather than committing a pre-selected skill
@@ -581,7 +586,7 @@ class BattleSession:
 
             # Snapshot battle-start bonuses with slot=0 (permanent card/level/star
             # stats only — no Blader skill bonuses until activated in battle).
-            bonuses = await _AE.get_battle_bonuses(pid, slot=0) if avatars_enabled else NULL_BONUSES
+            bonuses = await _AE.get_battle_bonuses(pid, slot=0, profile=profile) if avatars_enabled else NULL_BONUSES
             eff_spec = int(effective.get("stats", {}).get("special", 0))
             # Only level/parts scale the authored Special stat here. Avatar
             # damage bonuses are applied before hit mitigation by AttackManager.
@@ -599,7 +604,7 @@ class BattleSession:
                 "stat_mult":         stat_mult,
                 "effective_special": eff_spec,
                 "skill_commit":      skill_commit,
-                "part_deltas":       part_bonuses(calc_profile, blade) if not calc_profile.get("active_copy") else {},
+                "part_deltas":       await asyncio.to_thread(part_bonuses, calc_profile, blade) if not calc_profile.get("active_copy") else {},
             }
 
         return cls(
@@ -826,7 +831,7 @@ class BattleSession:
                     self.bey_levels[str(_p.id)] = int(
                         getattr(self.npc_controller, "level", 1) or 1)
                     continue
-                _entry = ((self._profile_for(_p.id).get("bey_progress") or {})
+                _entry = (((self._prefetch.get(str(_p.id), {}).get("profile") or {}).get("bey_progress") or {})
                           .get(str(_b.get("name"))) or {})
                 self.bey_levels[str(_p.id)] = _BL.level_from_xp(_entry.get("xp", 0))
             except Exception:                            # noqa: BLE001
@@ -2241,7 +2246,7 @@ class BattleSession:
                 }
 
             left, right = side(k1, p1), side(k2, p2)
-            buf = await asyncio.to_thread(render_battle_card, self.round, left, right)
+            buf = await _render_worker(render_battle_card, self.round, left, right)
             return discord.File(fp=buf, filename="battle.jpg")
         except Exception:
             return None

@@ -59,6 +59,7 @@ jobs:
         run: python -m pip install 'discord.py>=2.6' python-dotenv pillow playwright 'PyMySQL[rsa]==1.1.1' pytest pytest-asyncio
       - name: Migration, equipment and SQLite restart
         run: |
+          python -m unittest tools.test_system_hotpaths
           python -m unittest tools.test_vote_rewards
           python -m unittest tools.test_character_components
           python -m unittest tools.test_custom_bey_v2

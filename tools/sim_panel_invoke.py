@@ -147,8 +147,9 @@ STORE = STATE._view_store
 import cogs.core.onboarding as ONB                      # noqa: E402
 
 STARTED = {USER_ID, TARGET_ID}
-ONB.user_exists = lambda uid: int(uid) in STARTED
-ONB.get_user = lambda uid: {"inventory": ["Dragoon"], "user_id": str(uid)}
+async def _existing_starter(uid):
+    return {"inventory": ["Dragoon"], "user_id": str(uid)} if int(uid) in STARTED else None
+ONB.read_existing_profile = _existing_starter
 ONB._has_started = lambda prof: bool((prof or {}).get("inventory"))
 ONB.blocked_reason = lambda user, bot: None
 

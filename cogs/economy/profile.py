@@ -12,6 +12,7 @@ Commands
 ;list                 — All Beyblades grouped by rarity.
 """
 
+from utils.render_workers import render_card as _render_worker
 import asyncio
 import difflib
 import logging
@@ -198,10 +199,10 @@ async def _with_viewer_level(user_id, blade: dict) -> dict:
         return blade
 
 
-async def _viewer_parts(user_id, blade: dict | None = None) -> dict:
+async def _viewer_parts(user_id, blade: dict | None = None, *, profile=None) -> dict:
     """Parts belonging to the displayed Bey, including bundled defaults."""
     from utils.info_card_parts import card_parts
-    profile = await get_user(user_id)
+    profile = profile if profile is not None else await get_user(user_id)
     if blade is None:
         blade = get_beyblade(profile.get("active_beyblade")) or {}
     return card_parts(blade, profile=profile)
@@ -850,13 +851,13 @@ class SpinModeView(discord.ui.View):
             self.add_item(button)
 
     @classmethod
-    async def create(cls, owner, blade: dict, cog) -> "SpinModeView":
+    async def create(cls, owner, blade: dict, cog, *, profile=None) -> "SpinModeView":
         """Async factory — `__init__` cannot await `get_user` (async now,
         BUG-02), so the currently-mounted mode is resolved here first."""
         from utils.spin_mode import chosen
         from utils.database import get_user
         try:
-            active = chosen(await get_user(owner.id), blade)
+            active = chosen(profile if profile is not None else await get_user(owner.id), blade)
         except Exception:                                # noqa: BLE001
             active = ""
         return cls(owner, blade, cog, active)
@@ -867,6 +868,8 @@ class SpinModeView(discord.ui.View):
                 return await interaction.response.send_message(
                     "That's not your Beyblade — run `;info` yourself to pick "
                     "a mode.", ephemeral=True)
+            # Acknowledge before the new three-mode system performs DB writes.
+            await interaction.response.defer(ephemeral=True, thinking=True)
             from utils.spin_mode import set_choice, label as _label
             base_blade_name = self.blade.get("base_name") or self.blade.get("name", "")
             await set_choice(self.owner.id, base_blade_name, mode)
@@ -877,7 +880,7 @@ class SpinModeView(discord.ui.View):
             # a browser and can take seconds; leaving the interaction
             # unacknowledged that long is what produces "the application did
             # not respond".
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 f"🔄 **{self.blade.get('name')}** is now mounted in "
                 f"**{_label(self.blade, mode)}** — "
                 f"ATK {stats.get('attack', '?')} · DEF {stats.get('defense', '?')} "
@@ -983,7 +986,7 @@ class ProfileThemePicker(discord.ui.View):
         try:
             profile_doc = await get_user(self.owner.id)
             from cogs.battle.boss import boss_copy as _bcopy
-            active_blade, _copy = await _bcopy.equipped_blade(self.owner.id)
+            active_blade, _copy = await _bcopy.equipped_blade(self.owner.id, profile=profile_doc)
             if active_blade:
                 from utils.loadout import effective_blade
                 active_blade, _bd, _av = await effective_blade(
@@ -1072,7 +1075,7 @@ class ProfileCog(commands.Cog, name="Profile"):
         # gets their blade on the profile card instead of a blank slot.
         try:
             from cogs.battle.boss import boss_copy as _bcopy
-            active_blade, _copy = await _bcopy.equipped_blade(target.id)
+            active_blade, _copy = await _bcopy.equipped_blade(target.id, profile=profile_doc)
             # Fold in parts and avatar so the CARD shows what the player
             # actually fights with. Previously the card got the raw blade and
             # the avatar bonuses were only computed on the fallback embed path
@@ -1101,7 +1104,7 @@ class ProfileCog(commands.Cog, name="Profile"):
                     f"🌀 **{target.display_name}** has no active Beyblade!\n"
                     f"Catch one during a spawn with `;claim`, then use `;equip <name>`."
                 )
-            avatar_bonuses = await avatar_engine.get_battle_bonuses(target.id)
+            avatar_bonuses = await avatar_engine.get_battle_bonuses(target.id, profile=profile_doc)
             embed = await build_profile_embed(target, profile_doc, active_blade, avatar_bonuses)
             view = ProfileCardView(self, target) if target.id == ctx.author.id else None
             await ctx.send(embed=embed, view=view)
@@ -1154,7 +1157,7 @@ class ProfileCog(commands.Cog, name="Profile"):
                     title = title.get("name")
                 if isinstance(title, str):
                     player["title"] = title
-            buf = await asyncio.to_thread(
+            buf = await _render_worker(
                 render_profile_card,
                 player,
                 profile_doc,
@@ -1353,11 +1356,12 @@ class ProfileCog(commands.Cog, name="Profile"):
             # holding a copy. equipped_blade() resolves either kind.
             try:
                 from cogs.battle.boss import boss_copy as _bcopy
-                blade, _copy = await _bcopy.equipped_blade(ctx.author.id)
+                profile_doc = await get_user(ctx.author.id)
+                blade, _copy = await _bcopy.equipped_blade(ctx.author.id, profile=profile_doc)
                 if blade:
                     from utils.loadout import effective_blade
                     blade, _bd, _av = await effective_blade(
-                        ctx.author.id, None, blade,
+                        ctx.author.id, profile_doc, blade,
                         include_parts=(_copy is None))
             except Exception:
                 profile_doc = await get_user(ctx.author.id)
@@ -1444,18 +1448,18 @@ class ProfileCog(commands.Cog, name="Profile"):
         # Show the blade as THIS viewer has it mounted. A dual-spin blade has
         # a different statline per mode, so the card has to answer "what will
         # mine do", not "what could one of these do".
+        _viewer_profile = await get_user(ctx.author.id)
         if is_dual(blade):
             try:
-                blade = resolve_spin(await get_user(ctx.author.id), blade)
+                blade = resolve_spin(_viewer_profile, blade)
             except Exception:                            # noqa: BLE001
                 blade = resolve_spin(None, blade)
 
-        view = await SpinModeView.create(ctx.author, blade, self) if is_dual(blade) else None
+        view = await SpinModeView.create(ctx.author, blade, self, profile=_viewer_profile) if is_dual(blade) else None
 
         async with ctx.typing():
             # PNG info card first — falls back to the classic embed if Chromium
             # is missing, the CDN art is dead, or the render times out.
-            _viewer_profile = await get_user(ctx.author.id)
             # The equipped path carries stats/level but not player XP.
             if not _viewer_profile.get("active_copy") or blade.get("name") != _viewer_profile.get("active_beyblade"):
                 records = _viewer_profile.get("bey_progress")
@@ -1467,7 +1471,7 @@ class ProfileCog(commands.Cog, name="Profile"):
                         pass
             buf = await info_card.render_info_card(
                 blade,
-                parts=await _viewer_parts(ctx.author.id, blade),
+                parts=await _viewer_parts(ctx.author.id, blade, profile=_viewer_profile),
                 info_theme=equipped_info_theme(_viewer_profile),
             )
             if buf is not None:

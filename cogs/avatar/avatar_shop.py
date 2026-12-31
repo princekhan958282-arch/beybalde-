@@ -41,6 +41,8 @@ Duplicate handling:
 
 from __future__ import annotations
 
+from utils.render_workers import render_card as _render_worker
+
 import random
 import asyncio
 import logging
@@ -488,10 +490,12 @@ class AvatarShop(commands.Cog, name="Avatar"):
     async def avatar_main(self, ctx: commands.Context) -> None:
         """Blader & Bit Beast system overview — quick reference for commands."""
         player_id   = ctx.author.id
-        equipped_id = await self._get_equipped_id(player_id)
-        equipped_bb_id = await self._get_equipped_bit_beast_id(player_id)
-        owned_count = len(self._get_owned_avatar_ids(player_id))
-        coins       = await self._get_player_coins(player_id)
+        from utils.database import get_user
+        prof = await get_user(player_id)
+        equipped_id = prof.get("equipped_avatar")
+        equipped_bb_id = prof.get("equipped_bit_beast")
+        owned_count = len(prof.get("avatar_inventory") or [])
+        coins = prof.get("coins", 0)
 
         equipped_blader_text = "None"
         if equipped_id:
@@ -758,7 +762,7 @@ class AvatarShop(commands.Cog, name="Avatar"):
                 await ctx.send(f"❌ No avatar found matching `{query}`.")
             return
 
-        owned_ids   = self._get_owned_avatar_ids(ctx.author.id)
+        owned_ids   = await asyncio.to_thread(self._get_owned_avatar_ids, ctx.author.id)
 
         owned    = avatar["id"] in owned_ids
         equipped = avatar["id"] == equipped_id
@@ -799,7 +803,7 @@ class AvatarShop(commands.Cog, name="Avatar"):
             from utils.avatar_info_card import render_avatar_info_card, resolve_avatar_image_url
             render_avatar = dict(avatar)
             render_avatar["image"] = await resolve_avatar_image_url(self.bot, avatar.get("image"))
-            buf = await asyncio.to_thread(
+            buf = await _render_worker(
                 render_avatar_info_card, render_avatar, owned=owned, equipped=equipped,
                 level=lvl, skill_levels=skill_lvls, active_skill_slot=active_slot, stars=stars,
                 feeding_progress=AC.stages(prof, avatar['id']) if owned else 0)
@@ -834,9 +838,11 @@ class AvatarShop(commands.Cog, name="Avatar"):
     async def my_avatars(self, ctx: commands.Context) -> None:
         """View your owned Bladers and Bit Beasts."""
         player_id   = ctx.author.id
-        owned_ids   = self._get_owned_avatar_ids(player_id)
-        equipped_blader_id = await self._get_equipped_id(player_id)
-        equipped_bb_id = await self._get_equipped_bit_beast_id(player_id)
+        from utils.database import get_user
+        prof = await get_user(player_id)
+        owned_ids = prof.get("avatar_inventory") or []
+        equipped_blader_id = prof.get("equipped_avatar")
+        equipped_bb_id = prof.get("equipped_bit_beast")
 
         if not owned_ids:
             await ctx.send(
