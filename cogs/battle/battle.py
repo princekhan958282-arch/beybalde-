@@ -936,6 +936,11 @@ class BattleCog(commands.Cog, name="Battle"):
             return await ctx.send("❌ The battle is already over!")
 
         key = str(ctx.author.id)
+        raid = getattr(session, "_org_raid", None)
+        if raid is not None:
+            if not raid.forfeit(key):
+                return await ctx.send("You can forfeit the raid only during move selection.")
+            return await ctx.send(f"🏳️ **{ctx.author.display_name}** forfeits their raid challenge. The remaining party can continue.")
         session.corruption_forfeit = True
         session.hp[key] = 0
         await ctx.send(f"🏳️ **{ctx.author.display_name}** forfeits the battle!")

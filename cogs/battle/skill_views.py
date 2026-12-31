@@ -56,6 +56,10 @@ class BladerSkillPicker(discord.ui.View):
                 if str(interaction.user.id) != self.key:
                     await interaction.response.send_message("❌ This is another player's skill menu.", ephemeral=True)
                     return
+                raid = getattr(self.session, "_org_raid", None)
+                if raid is not None and not raid.can_choose(self.session, self.key):
+                    await interaction.response.send_message("Choose skills before locking your raid move.", ephemeral=True)
+                    return
                 if self.round != self.session.round:
                     await interaction.response.send_message("⚠️ That round has ended. Please use the current battle panel.", ephemeral=True)
                     return
@@ -118,6 +122,10 @@ class BitBeastSkillPicker(discord.ui.View):
             async def callback(interaction: discord.Interaction, slot=slot, sk=skill) -> None:
                 if str(interaction.user.id) != self.key:
                     await interaction.response.send_message("❌ This is another player's skill menu.", ephemeral=True)
+                    return
+                raid = getattr(self.session, "_org_raid", None)
+                if raid is not None and not raid.can_choose(self.session, self.key):
+                    await interaction.response.send_message("Choose skills before locking your raid move.", ephemeral=True)
                     return
                 if self.round != self.session.round:
                     await interaction.response.send_message("⚠️ That round has ended. Please use the current battle panel.", ephemeral=True)

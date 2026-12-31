@@ -151,7 +151,7 @@ class _InChannelControlPanel(discord.ui.View):
     along with Blader Skill and Bit Beast Skill activation controls."""
 
     def __init__(self, session: "BattleSession") -> None:
-        super().__init__(timeout=BATTLE_TIMEOUT)
+        super().__init__(timeout=None if getattr(session, "_org_raid", None) is not None else BATTLE_TIMEOUT)
         self.session = session
         if not getattr(session, "story_match", None):
             self.remove_item(self.btn_forfeit)
@@ -183,6 +183,10 @@ class _InChannelControlPanel(discord.ui.View):
         if not self.session.is_player(interaction.user):
             await interaction.response.send_message("❌ You are not in this battle!", ephemeral=True)
             return
+        raid = getattr(self.session, "_org_raid", None)
+        if raid is not None and not raid.can_choose(self.session, key):
+            await interaction.response.send_message("Choose skills before locking your raid move.", ephemeral=True)
+            return
         sm = getattr(self.session, "skills_manager", None) or getattr(self.session, "original_generation", None)
         if not sm:
             await interaction.response.send_message("⚠️ Skill system not initialized.", ephemeral=True)
@@ -207,6 +211,10 @@ class _InChannelControlPanel(discord.ui.View):
         key = str(interaction.user.id)
         if not self.session.is_player(interaction.user):
             await interaction.response.send_message("❌ You are not in this battle!", ephemeral=True)
+            return
+        raid = getattr(self.session, "_org_raid", None)
+        if raid is not None and not raid.can_choose(self.session, key):
+            await interaction.response.send_message("Choose skills before locking your raid move.", ephemeral=True)
             return
         sm = getattr(self.session, "skills_manager", None) or getattr(self.session, "original_generation", None)
         if not sm:
@@ -313,6 +321,9 @@ class _InChannelControlPanel(discord.ui.View):
             return
         await interaction.response.defer(ephemeral=True)
         async with self.session._resolve_lock:
+            raid = getattr(self.session, "_org_raid", None)
+            if raid is not None and not raid.can_choose(self.session, uid):
+                return
             if self.session.finished or self.session._current_view is not self:
                 return
             if corruption.can_activate_stage1(self.session, uid):
@@ -389,6 +400,10 @@ class _InChannelControlPanel(discord.ui.View):
             )
             return
         async with self.session._resolve_lock:
+            raid = getattr(self.session, "_org_raid", None)
+            if raid is not None and not raid.can_choose(self.session, uid):
+                await interaction.response.send_message("Choose awakening before locking your raid move.", ephemeral=True)
+                return
             if self.session.finished or self.session._current_view is not self:
                 await interaction.response.send_message(
                     "This battle panel is no longer active.",
@@ -420,6 +435,8 @@ class _InChannelControlPanel(discord.ui.View):
         the battle ends cleanly instead of hanging forever.
         """
         session = self.session
+        if getattr(session, "_org_raid", None) is not None:
+            return  # the shared round timer owns raid cancellation
         # A replaced Corruption/round view can time out while the new view is
         # being published. Only the CURRENT view may resolve or forfeit.
         async with session._resolve_lock:
@@ -1381,6 +1398,10 @@ class BattleSession:
         move:        str,
     ) -> None:
         key = str(user.id)
+        raid = getattr(self, "_org_raid", None)
+        if raid is not None and not raid.can_choose(self, key):
+            await interaction.response.send_message("This raid round is no longer accepting your moves.", ephemeral=True)
+            return
         if self.moves.get(key) is not None:
             await interaction.response.send_message(
                 "⏳ You already chose a move this round!", ephemeral=True
@@ -1432,7 +1453,9 @@ class BattleSession:
                     # Acknowledge the human first, then let the authored
                     # boss react before enqueuing the ordinary resolver.
                     await self._prime_npc_move()
-            if self.round == submitted_round and all(v is not None for v in self.moves.values()):
+            if raid is not None:
+                raid.move_locked(self, submitted_round)
+            elif self.round == submitted_round and all(v is not None for v in self.moves.values()):
                 asyncio.get_running_loop().create_task(
                     self._resolve_round(expected_round=submitted_round))
 
@@ -1840,7 +1863,8 @@ class BattleSession:
                     attacked=was_attacked,
                     max_hp=self.max_hp_per_player[key], gimmicks=self.type_gimmicks,
                     no_hp_heal=(requiem.active(self, key, 'whip') or wolborg.is_frozen_locked(self, key)
-                                or unknown_rules.stamina_heal_blocked(self, key)),
+                                or unknown_rules.stamina_heal_blocked(self, key)
+                                or (getattr(self, "_org_raid", None) is not None and key == org_key)),
                     heal_block_reason=unknown_rules.stamina_heal_block_reason(self, key)))
                 _, recovery, _ = self.type_gimmicks.recovery(key, sm._sta_stat(key))
                 round_log.extend(
@@ -2041,6 +2065,12 @@ class BattleSession:
         # ── Reset moves ───────────────────────────────────────────────────────
         self.moves = {k1: None, k2: None}
         self.round += 1
+
+        # The raid coordinator collects the exchange and settles the shared
+        # boss life, round number, pauses, and outcomes exactly once.
+        if getattr(self, "_org_raid", None) is not None:
+            self._raid_result_embed = result_embed
+            return
 
         # ── Win condition check ───────────────────────────────────────────────
         if self.hp[k1] <= 0 or self.hp[k2] <= 0:
@@ -2269,6 +2299,8 @@ class BattleSession:
         return self.finish_type.get(str(loser_key), RK.FINISH_BURST)
 
     async def _end_battle(self) -> None:
+        if getattr(self, "_org_raid", None) is not None:
+            return  # a lane KO is not an independent battle result
         if self.finished:
             return
         try:
