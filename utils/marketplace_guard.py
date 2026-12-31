@@ -14,6 +14,9 @@ PRICE_CAPS = {
     "legendary": 5_000_000, "mythic": 20_000_000,
     "ultimate": 50_000_000, "exclusive": MAX_PRICE,
 }
+PRICE_RULES = ("Price caps: Common 100k · Rare 250k · Epic 1M · "
+               "Legendary 5M · Mythic 20M · Ultimate 50M · Exclusive/other 100M. "
+               "Over-cap listings trigger a 24-hour marketplace timeout.")
 MAX_LISTINGS = 10
 TIMEOUT_SECONDS = 86_400
 TIMEOUT_FIELD = "marketplace_timeout_until"

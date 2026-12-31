@@ -1537,7 +1537,7 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
             "Example:\n"
             "  ;sellbey Dynamite Belial 8000\n\n"
             "A 5% marketplace fee is taken from the sale price when it sells.\n"
-            "Maximum 10 active listings; price caps depend on rarity. Excessive prices incur a 24-hour marketplace timeout.\n"
+            "Maximum 10 active listings. " + MG.PRICE_RULES + "\n"
             "You cannot list your currently equipped Bey.\n"
             "Use `;cancellisting <bey name>` to pull the listing."
         ),
@@ -1707,7 +1707,7 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
         if not all_listings:
             return await ctx.send(
                 "🏪 The marketplace is empty right now.\n"
-                "List your own Beys with `;sellbey <bey name> <price>`!"
+                "List your own Beys with `;sellbey <bey name> <price>`!\n" + MG.PRICE_RULES
             )
 
         # Sort cheapest first
@@ -1724,7 +1724,7 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
                 description=(
                     "Beys listed for sale by other players.\n"
                     "`;buybey @seller <bey name>` to purchase.\n"
-                    "──────────────────────────────────────"
+                    + MG.PRICE_RULES + "\n──────────────────────────────────────"
                 ),
                 color=discord.Color.purple(),
             )
