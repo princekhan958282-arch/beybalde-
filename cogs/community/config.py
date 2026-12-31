@@ -14,6 +14,7 @@ every message the bot sees.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import threading
@@ -81,6 +82,36 @@ def get(key: str, default: Any = None) -> Any:
     with _lock:
         _cache[key] = (now, value)
     return value
+
+
+_async_loop = None
+_async_lock = None
+
+
+async def get_async(key: str, default: Any = None) -> Any:
+    """Hot event path: cache hits are immediate; coalesce a remote cache miss."""
+    global _async_loop, _async_lock
+    now = time.time()
+    with _lock:
+        hit = _cache.get(key)
+        if hit and now - hit[0] < CACHE_TTL:
+            return hit[1]
+    loop = asyncio.get_running_loop()
+    if _async_loop is not loop:
+        _async_loop, _async_lock = loop, asyncio.Lock()
+    async with _async_lock:
+        with _lock:
+            hit = _cache.get(key)
+            if hit and time.time() - hit[0] < CACHE_TTL:
+                return hit[1]
+        value = await asyncio.to_thread(get, key, default)
+        with _lock:
+            # Cache a fail-closed fallback briefly if the backend was down,
+            # rather than starting one full network timeout per queued message.
+            hit = _cache.get(key)
+            if not hit or time.time() - hit[0] >= CACHE_TTL:
+                _cache[key] = (time.time(), value)
+        return value
 
 
 def put(key: str, value: Any) -> None:

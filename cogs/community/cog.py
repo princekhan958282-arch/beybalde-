@@ -76,18 +76,18 @@ class CommunityCog(commands.Cog, name="Community"):
     @tasks.loop(seconds=TICK_SECONDS)
     async def community_loop(self) -> None:
         try:
-            self._sweep_stranded()
-            if not guard.is_configured():
+            await asyncio.to_thread(self._sweep_stranded)
+            if not await asyncio.to_thread(guard.is_configured):
                 return
             # Per ITEM, not per tick. `claim_due` has already flipped every id
             # it returned to CLOSING before Python sees it, so one row that
             # raises used to strand its whole batch — dead rows, because
             # `claim_due` only ever selects OPEN — and skip the giveaway pass
             # entirely. Now a bad row costs one row.
-            for poll_id in self.polls.due():
+            for poll_id in await asyncio.to_thread(lambda: self.polls.due()):
                 await self._guarded(self._finish_poll(poll_id),
                                     f"poll {poll_id}")
-            for give_id in self.giveaways.due():
+            for give_id in await asyncio.to_thread(lambda: self.giveaways.due()):
                 await self._guarded(self._finish_giveaway(give_id),
                                     f"giveaway {give_id}")
         except Exception as exc:                         # noqa: BLE001
@@ -434,7 +434,7 @@ class CommunityCog(commands.Cog, name="Community"):
     async def community_message_xp(self, message: discord.Message) -> None:
         if message.author.bot or not message.guild:
             return
-        if not guard.listener_ok(message.guild):
+        if not await guard.listener_ok_async(message.guild):
             return
         try:
             # A command is not conversation. Same test the spawn counter uses.
@@ -444,6 +444,7 @@ class CommunityCog(commands.Cog, name="Community"):
             ctx = await self.bot.get_context(message)
             if ctx.valid:
                 return
+            await C.get_async(C.K_XP_ENABLED)
             award = await self.xp.award_message(message.guild.id, message.author.id,
                                           message.content)
             if award.get("levelled"):
@@ -476,6 +477,7 @@ class CommunityCog(commands.Cog, name="Community"):
             me and resolved is not None
             and getattr(getattr(resolved, "author", None), "id", None) == me.id)
 
+        await C.get_async(C.K_BANTER)
         if not (mentions_bot or replies_to_bot) and not self.chat.intensity_on():
             # The cheap exit. With banter OFF — the shipped default — an
             # unaddressed message costs one settings read and nothing else:
@@ -532,7 +534,7 @@ class CommunityCog(commands.Cog, name="Community"):
 
     @commands.Cog.listener("on_raw_reaction_add")
     async def community_reaction_xp(self, payload) -> None:
-        if not payload.guild_id or not guard.listener_ok(payload.guild_id):
+        if not payload.guild_id or not await guard.listener_ok_async(payload.guild_id):
             return
         member = getattr(payload, "member", None)
         if member is None or getattr(member, "bot", False):

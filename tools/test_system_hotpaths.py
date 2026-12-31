@@ -116,3 +116,20 @@ class HotpathTests(unittest.IsolatedAsyncioTestCase):
         finally:
             release.set()
             await asyncio.gather(*tasks)
+
+    async def test_cold_community_config_coalesces_without_gateway_io(self):
+        from cogs.community import config as C
+        main = threading.get_ident()
+        threads=[]
+        def read(key):
+            threads.append(threading.get_ident())
+            return '"123"'
+        C.invalidate()
+        try:
+            with patch.object(C.S, "config_get", side_effect=read):
+                values=await asyncio.gather(*(C.get_async(C.K_MAIN_GUILD) for _ in range(12)))
+                self.assertEqual(values,["123"]*12)
+                self.assertEqual(len(threads),1)
+                self.assertNotEqual(threads[0],main)
+        finally:
+            C.invalidate()

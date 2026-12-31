@@ -122,6 +122,16 @@ def listener_ok(event: Any) -> bool:
         return False
 
 
+async def listener_ok_async(event: Any) -> bool:
+    """Same main-server boundary without blocking on a cold config read."""
+    try:
+        configured = await C.get_async(C.K_MAIN_GUILD)
+        return bool(configured) and _as_id(event) == int(configured)
+    except Exception:
+        log.exception("[community] listener guard failed")
+        return False
+
+
 async def gate(interaction: Any) -> bool:
     """The command-layer gate. Replies ephemerally and returns False.
 

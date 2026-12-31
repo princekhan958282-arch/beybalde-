@@ -44,8 +44,8 @@ rules were changed.
   moves still have to be committed before any round resolves.
 * **Chat and events:** trainer and Bey XP in one atomic background transaction.
   Move remaining high-frequency synchronous spawn fsync and XP paths off the
-  event loop. Sparse vote reminder and corruption notification workers fetch
-  candidate profiles instead of deserializing the entire player registry.
+  event loop. Sparse vote reminder, avatar reward and corruption notification workers fetch
+  candidate profiles instead of deserializing the entire player registry. Community XP refusal reads bypass full inventory migration and cold community settings reads coalesce off the gateway thread.
 * **Render contention:** bounded dedicated pools (3 general card, 2 battle card
   workers) leave the default executor available to DB operations. Existing card
   formats, quality and caches stay intact; old boss Pillow fallback no longer
