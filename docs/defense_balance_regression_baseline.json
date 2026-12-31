@@ -123,8 +123,8 @@
     "BB093": {
       "name": "Cho-Z Valkyrie",
       "previous_sha256": "b5ccc9c83a8d2f3891d74f1cb494a628c9f03c61572b119ca693b5c117d0c046",
-      "sha256": "c78ed0039254b0095a30d86baeca342d1d02e2c7485502189b3799b469bc944c",
-      "reason": "Revamp Turbo combat abilities and add launch-awakened Turbo Wings; Cho-Z Spriggan gains three mount modes."
+      "sha256": "2fc92523089a710b5a649dbcd64362f1346a203b8bc65851b467050f2181bdc4",
+      "reason": "Revamp Turbo combat abilities and add launch-awakened Turbo Wings; Cho-Z Spriggan gains three mount modes. Equalize stock total to 553 via main-frame stat buff; default parts unchanged."
     },
     "BB097": {
       "name": "Cho-Z Achilles",
@@ -135,8 +135,8 @@
     "BB011": {
       "name": "Cho-Z Spriggan",
       "previous_sha256": "8a20430040921e73f9994bd7cec70b9c9db7c408713648b04bc6a90d8dc60760",
-      "sha256": "d941cf4170e69725ba574774a55c784a7a36770de760c5fb14c59af9b4c61ca7",
-      "reason": "Revamp Turbo combat abilities and add launch-awakened Turbo Wings; Cho-Z Spriggan gains three mount modes."
+      "sha256": "b9317600c1afd40e29ce12e5a138f00c3580e750817be81e1dd704ba0de54c9e",
+      "reason": "Revamp Turbo combat abilities and add launch-awakened Turbo Wings; Cho-Z Spriggan gains three mount modes. Equalize stock total to 553 via main-frame stat buff; default parts unchanged."
     }
   }
 }

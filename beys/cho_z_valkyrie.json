@@ -8,7 +8,7 @@
   "image_url": "https://cdn.discordapp.com/attachments/1510856884943454208/1538564232323530752/Turbo_Valtryek_V3_Render.webp?ex=6a83231a&is=6a81d19a&hm=4e5ddc03974e183811a2a1b8722b863c6f6e5167af81fa8dc3b392582a1c24ff&",
   "description": "The Turbo layer answers to resonance, not to force. When Valkyrie's blader pushes past his own limit the layer wakes with him, and the wings come off the axis as whips.",
   "stats": {
-    "attack": 132,
+    "attack": 145,
     "defense": 96,
     "stamina": 102,
     "special": 130,
@@ -112,7 +112,7 @@
   ],
   "main_frame": {
     "hp": 36,
-    "attack": 60,
+    "attack": 73,
     "defense": 43,
     "stamina": 46
   },

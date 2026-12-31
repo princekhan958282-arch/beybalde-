@@ -17,19 +17,35 @@ def mode(name, selected):
     return resolve({'spin_mode': {name:selected}}, copy.deepcopy(H.get_beyblade(name)))
 
 class TurboWings(unittest.IsolatedAsyncioTestCase):
+    def test_all_turbo_base_totals_are_553(self):
+        from utils.bey_components import assemble, reconcile
+        for name in ('Cho-Z Valkyrie','Cho-Z Achilles','Cho-Z Spriggan'):
+            raw=H.get_beyblade(name)
+            self.assertEqual(sum(raw['stats'].values()),553)
+            for selected in [None,*modes(raw)]:
+                profile={'inventory':[name], 'active_beyblade':name,
+                         'parts':[], 'equipped_parts':[]}
+                if selected:
+                    profile['spin_mode']={name:selected}
+                reconcile(profile)
+                mounted=resolve(profile, raw)
+                assembled,_=assemble(profile,mounted)
+                self.assertEqual(assembled['stats'],mounted['stats'])
+                self.assertEqual(sum(assembled['stats'].values()),553)
+
     async def test_mount_modes_use_real_type_and_stats(self):
         name='Cho-Z Spriggan'
         raw=H.get_beyblade(name)
         self.assertEqual(modes(raw),['Attack','Defense','Stamina'])
-        self.assertEqual(sum(raw['stats'][x] for x in ('attack','defense','stamina')),315)
+        self.assertEqual(sum(raw['stats'][x] for x in ('attack','defense','stamina')),363)
         for selected, primary in (('Attack','attack'),('Defense','defense'),('Stamina','stamina')):
             p=H.seed_profile(101, blade=name, inventory=[name], spin_mode={name:selected})
             mounted = _apply_parts(raw,p)
             self.assertEqual(mounted['type'],selected)
             self.assertEqual(mounted['active_spin_mode'],selected)
-            self.assertEqual(mounted['stats'][primary],117)
+            self.assertEqual(mounted['stats'][primary],145)
             stats, _, _, _, _ = assemble_blade_stats(p,raw,include_parts=False)
-            self.assertEqual(stats['stats'][primary],117)
+            self.assertEqual(stats['stats'][primary],145)
             s,a,e=await session(mounted)
             self.assertEqual(s.blades[a]['type'],selected)
             self.assertEqual(s.type_gimmicks.types[a],selected.lower())
@@ -41,7 +57,7 @@ class TurboWings(unittest.IsolatedAsyncioTestCase):
         from utils.bey_components import reconcile
         from utils.bey_deck import get_deck_slots
         name = 'Cho-Z Spriggan'
-        for selected, values in (('Attack',(117,106,92)),('Defense',(92,117,106)),('Stamina',(92,106,117))):
+        for selected, values in (('Attack',(145,116,102)),('Defense',(102,145,116)),('Stamina',(102,116,145))):
             profile = {'inventory':[name], 'active_beyblade':name,
                        'parts':[], 'equipped_parts':[], 'spin_mode':{name:selected}}
             reconcile(profile)

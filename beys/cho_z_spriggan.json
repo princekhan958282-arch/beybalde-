@@ -7,9 +7,9 @@
   "burst_height": "Low",
   "type": "Balance",
   "stats": {
-    "attack": 106,
-    "defense": 117,
-    "stamina": 92,
+    "attack": 122,
+    "defense": 133,
+    "stamina": 108,
     "special": 110,
     "hp": 80
   },
@@ -377,9 +377,9 @@
   "spin_direction": "Dual",
   "main_frame": {
     "hp": 36,
-    "attack": 48,
-    "defense": 53,
-    "stamina": 42
+    "attack": 64,
+    "defense": 69,
+    "stamina": 58
   },
   "default_parts": {
     "disk": "BB011_default_disk",
@@ -400,9 +400,9 @@
       "spin_direction": "Dual",
       "type": "Attack",
       "stats": {
-        "attack": 117,
-        "defense": 106,
-        "stamina": 92,
+        "attack": 145,
+        "defense": 116,
+        "stamina": 102,
         "special": 110,
         "hp": 80
       },
@@ -619,9 +619,9 @@
       "spin_direction": "Dual",
       "type": "Defense",
       "stats": {
-        "attack": 92,
-        "defense": 117,
-        "stamina": 106,
+        "attack": 102,
+        "defense": 145,
+        "stamina": 116,
         "special": 110,
         "hp": 80
       },
@@ -838,9 +838,9 @@
       "spin_direction": "Dual",
       "type": "Stamina",
       "stats": {
-        "attack": 92,
-        "defense": 106,
-        "stamina": 117,
+        "attack": 102,
+        "defense": 116,
+        "stamina": 145,
         "special": 110,
         "hp": 80
       },
