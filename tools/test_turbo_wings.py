@@ -36,6 +36,19 @@ class TurboWings(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(T.active(s,a))
             self.assertIn('TURBO WINGS AWAKENED', '\n'.join(s._setup_log))
 
+    def test_deck_preview_uses_the_same_mount(self):
+        from cogs.ui.deck_ui import _format_slot_field
+        from utils.bey_components import reconcile
+        from utils.bey_deck import get_deck_slots
+        name = 'Cho-Z Spriggan'
+        for selected, values in (('Attack',(117,106,92)),('Defense',(92,117,106)),('Stamina',(92,106,117))):
+            profile = {'inventory':[name], 'active_beyblade':name,
+                       'parts':[], 'equipped_parts':[], 'spin_mode':{name:selected}}
+            reconcile(profile)
+            _, text = _format_slot_field(profile, 0, get_deck_slots(profile)[0])
+            self.assertIn(selected, text)
+            self.assertIn(f'⚔️ `{values[0]}` · 🛡️ `{values[1]}` · 🌀 `{values[2]}`', text)
+
     async def test_real_rounds_mismatch_match_then_burst(self):
         blades=['Cho-Z Valkyrie',mode('Cho-Z Achilles','Attack'),mode('Cho-Z Achilles','Defense')]
         blades += [mode('Cho-Z Spriggan',m) for m in ('Attack','Defense','Stamina')]

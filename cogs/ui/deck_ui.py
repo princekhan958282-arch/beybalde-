@@ -235,6 +235,8 @@ def _format_slot_field(profile: dict, slot_idx: int, entry: Optional[dict]) -> t
     if blade is None:
         return (f"{header} — {entry['name']}", "⚠️ Could not load blade data.")
 
+    from utils.spin_mode import resolve as resolve_spin
+    blade = resolve_spin(scoped, blade)
     if entry["kind"] == "instance" and "main_frame" in blade:
         blade, _ = assemble(scoped, blade)
     lvl, norm_stats = bey_level_and_stats(scoped, blade)
