@@ -77,9 +77,9 @@ async def test_four_lives_real_resolution():
     with patch.object(O, "before_panel", AsyncMock()):
         for i,power in enumerate(O.POWERS):
             assert O.stage(s)==i
-            assert effective_stats(s,b)["attack"] == int(9999*power)
-            assert effective_stats(s,b)["defense"] == int(9999*power)
-            assert effective_stats(s,b)["stamina"] == int(9999*power)
+            assert effective_stats(s,b)["attack"] == int(4999*power)
+            assert effective_stats(s,b)["defense"] == int(4999*power)
+            assert effective_stats(s,b)["stamina"] == int(4999*power)
             s.hp[b]=1
             s.moves={a:"attack",b:"charge"}
             with patch("random.random", return_value=.99):

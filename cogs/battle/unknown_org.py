@@ -6,7 +6,8 @@ import discord
 
 ID = "STORY_UNKNOWN_ORG"
 ART = "https://cdn.discordapp.com/attachments/1510856884943454208/1587849263986114782/file_00000000a9889211bfc3dfa4246afb30.png"
-POWERS = (0.5, 0.6, 0.8, 1.0)
+MAX_STAT = 4999
+POWERS = (1.0, 1.0, 1.0, 1.0)
 FROZEN = "time_frozen"
 SPELLS = 12
 SPELL_DAMAGE = 100
@@ -19,7 +20,7 @@ def blade():
     # Level-100 authored stats; HP uses the common 15:1 HP pool conversion.
     return {"id": ID, "name": "Unknown Org", "rarity": "Exclusive", "type": "Balance",
             "spin_direction": "Left", "story_unknown_org": True, "image_url": ART,
-            "stats": {"hp": 999, "attack": 9999, "defense": 9999, "stamina": 9999, "special": 9999},
+            "stats": {"hp": 999, "attack": MAX_STAT, "defense": MAX_STAT, "stamina": MAX_STAT, "special": MAX_STAT},
             "abilities": [], "description": "Four lives. Time Pause, Twelve Judgements and Divine Immunity.",
             "special_move": {"name": "Twelve Judgements", "hits": 12,
                              "damage_per_hit": 100, "total_damage": 1200, "true_damage": True}}
@@ -39,7 +40,7 @@ def stage(session):
 
 def stats(session, key):
     power = POWERS[stage(session)]
-    return {s: int(9999 * power) for s in ("attack", "defense", "stamina")} | {"level": 100}
+    return {s: int(MAX_STAT * power) for s in ("attack", "defense", "stamina")} | {"level": 100}
 
 
 def boss_key(session):
@@ -74,6 +75,9 @@ def apply_stage(session, key):
 
 
 def restore_life(session, logs):
+    # A raid advances the shared life once, after every lane has resolved.
+    if getattr(session, "_org_raid", None) is not None:
+        return False
     key = boss_key(session)
     if key is None or session.hp[key] > 0 or stage(session) >= len(POWERS) - 1:
         return False

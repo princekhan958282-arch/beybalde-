@@ -325,7 +325,7 @@ class UnknownView(discord.ui.View):
         from .unknown_org import UnknownOrgView
         return UnknownOrgView(self.cog, self.user).embed()
 
-    @discord.ui.button(label="Accept Risk & Enter Trial", style=discord.ButtonStyle.danger)
+    @discord.ui.button(label="Accept Risk & Open Raid", style=discord.ButtonStyle.danger)
     async def enter(self, interaction, button):
         if interaction.user.id != self.user.id:
             return await interaction.response.send_message("Not your menu.", ephemeral=True)
@@ -333,5 +333,5 @@ class UnknownView(discord.ui.View):
 
 
 async def run_unknown(cog, interaction):
-    from .unknown_org import run_org
-    return await run_org(cog, interaction)
+    from .unknown_org import open_raid_lobby
+    return await open_raid_lobby(cog, interaction)
