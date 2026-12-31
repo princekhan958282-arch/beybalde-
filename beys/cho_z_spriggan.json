@@ -16,15 +16,156 @@
   "ability": {
     "name": "Zeta Overdrive",
     "trigger": "on_special",
-    "description": "Cho-Z Spriggan overclock its adaptive tip to maximum output. vs Attack: 50 HP shield with 20% reflect (20 true dmg). vs Defense/Stamina: +35 ATK for 3 turns + silence for 1 turn. vs Balance: both 30 HP shield AND +20 ATK. All variants grant defense-pierce on the next Attack.",
-    "defense_counter_buff": 50,
-    "attack_counter_buff": 35,
-    "spriggan_reflect_chance": 0.2,
-    "spriggan_reflect_true_dmg": 20,
-    "spriggan_silence_on_atk_debuff": 1,
-    "spriggan_balance_shield": 30,
-    "spriggan_balance_atk": 20,
-    "spriggan_pierce_turns": 1
+    "description": "Cho-Z Upper adapts to enemy type: Attack grants a 6% max HP shield; Defense or Stamina grants +15% base ATK for the next 3 rounds and silences for the following round; Balance or other types grant a 4% shield and +10% base ATK for the next 3 rounds. Shield cap 10% max HP. Every Special banks 25% DEF penetration for the next normal Attack only.",
+    "rules": [
+      {
+        "when": "on_special",
+        "if": [
+          {
+            "cond": "enemy_type_is",
+            "value": "Attack"
+          }
+        ],
+        "do": [
+          {
+            "op": "shield_pct",
+            "value": 6,
+            "of": "max_hp",
+            "cap_max_hp_pct": 10
+          }
+        ],
+        "legacy_boss_omit": true
+      },
+      {
+        "when": "on_special",
+        "if": [
+          {
+            "cond": "enemy_type_is",
+            "value": "Defense"
+          }
+        ],
+        "do": [
+          {
+            "op": "buff",
+            "stat": "attack",
+            "pct": 15,
+            "turns": 3,
+            "starts_next_round": true,
+            "refresh_source": "zeta_overdrive"
+          },
+          {
+            "op": "silence",
+            "turns": 2
+          }
+        ],
+        "legacy_boss_omit": true
+      },
+      {
+        "when": "on_special",
+        "if": [
+          {
+            "cond": "enemy_type_is",
+            "value": "Stamina"
+          }
+        ],
+        "do": [
+          {
+            "op": "buff",
+            "stat": "attack",
+            "pct": 15,
+            "turns": 3,
+            "starts_next_round": true,
+            "refresh_source": "zeta_overdrive"
+          },
+          {
+            "op": "silence",
+            "turns": 2
+          }
+        ],
+        "legacy_boss_omit": true
+      },
+      {
+        "when": "on_special",
+        "if": [
+          {
+            "cond": "enemy_type_not_in",
+            "value": [
+              "Attack",
+              "Defense",
+              "Stamina"
+            ]
+          }
+        ],
+        "do": [
+          {
+            "op": "shield_pct",
+            "value": 4,
+            "of": "max_hp",
+            "cap_max_hp_pct": 10
+          },
+          {
+            "op": "buff",
+            "stat": "attack",
+            "pct": 10,
+            "turns": 3,
+            "starts_next_round": true,
+            "refresh_source": "zeta_overdrive"
+          }
+        ],
+        "legacy_boss_omit": true
+      },
+      {
+        "when": "on_special",
+        "do": [
+          {
+            "op": "gain_counter",
+            "name": "zeta_pierce",
+            "amount": 1,
+            "max": 1,
+            "label": "Zeta Pierce"
+          }
+        ],
+        "legacy_boss_omit": true
+      },
+      {
+        "when": "passive",
+        "if": [
+          {
+            "cond": "counter_at_least",
+            "value": 1,
+            "name": "zeta_pierce"
+          }
+        ],
+        "do": [
+          {
+            "op": "attack_defense_pierce_pct",
+            "value": 25
+          }
+        ],
+        "legacy_boss_omit": true
+      },
+      {
+        "when": "on_round_end",
+        "if": [
+          {
+            "cond": "my_move_is",
+            "value": "attack"
+          },
+          {
+            "cond": "counter_at_least",
+            "value": 1,
+            "name": "zeta_pierce"
+          }
+        ],
+        "do": [
+          {
+            "op": "reset_counter",
+            "name": "zeta_pierce"
+          }
+        ],
+        "legacy_boss_omit": true
+      }
+    ]
   },
   "special_move": {
     "name": "Cho-Z Upper",
@@ -42,15 +183,188 @@
     {
       "name": "Zeta Overdrive",
       "trigger": "on_special",
-      "description": "Cho-Z Spriggan overclock its adaptive tip to maximum output. vs Attack: 50 HP shield with 20% reflect (20 true dmg). vs Defense/Stamina: +35 ATK for 3 turns + silence for 1 turn. vs Balance: both 30 HP shield AND +20 ATK. All variants grant defense-pierce on the next Attack.",
-      "defense_counter_buff": 50,
-      "attack_counter_buff": 35,
-      "spriggan_reflect_chance": 0.2,
-      "spriggan_reflect_true_dmg": 20,
-      "spriggan_silence_on_atk_debuff": 1,
-      "spriggan_balance_shield": 30,
-      "spriggan_balance_atk": 20,
-      "spriggan_pierce_turns": 1
+      "description": "Cho-Z Upper adapts to enemy type: Attack grants a 6% max HP shield; Defense or Stamina grants +15% base ATK for the next 3 rounds and silences for the following round; Balance or other types grant a 4% shield and +10% base ATK for the next 3 rounds. Shield cap 10% max HP. Every Special banks 25% DEF penetration for the next normal Attack only.",
+      "rules": [
+        {
+          "when": "on_special",
+          "if": [
+            {
+              "cond": "enemy_type_is",
+              "value": "Attack"
+            }
+          ],
+          "do": [
+            {
+              "op": "shield_pct",
+              "value": 6,
+              "of": "max_hp",
+              "cap_max_hp_pct": 10
+            }
+          ],
+          "legacy_boss_omit": true
+        },
+        {
+          "when": "on_special",
+          "if": [
+            {
+              "cond": "enemy_type_is",
+              "value": "Defense"
+            }
+          ],
+          "do": [
+            {
+              "op": "buff",
+              "stat": "attack",
+              "pct": 15,
+              "turns": 3,
+              "starts_next_round": true,
+              "refresh_source": "zeta_overdrive"
+            },
+            {
+              "op": "silence",
+              "turns": 2
+            }
+          ],
+          "legacy_boss_omit": true
+        },
+        {
+          "when": "on_special",
+          "if": [
+            {
+              "cond": "enemy_type_is",
+              "value": "Stamina"
+            }
+          ],
+          "do": [
+            {
+              "op": "buff",
+              "stat": "attack",
+              "pct": 15,
+              "turns": 3,
+              "starts_next_round": true,
+              "refresh_source": "zeta_overdrive"
+            },
+            {
+              "op": "silence",
+              "turns": 2
+            }
+          ],
+          "legacy_boss_omit": true
+        },
+        {
+          "when": "on_special",
+          "if": [
+            {
+              "cond": "enemy_type_not_in",
+              "value": [
+                "Attack",
+                "Defense",
+                "Stamina"
+              ]
+            }
+          ],
+          "do": [
+            {
+              "op": "shield_pct",
+              "value": 4,
+              "of": "max_hp",
+              "cap_max_hp_pct": 10
+            },
+            {
+              "op": "buff",
+              "stat": "attack",
+              "pct": 10,
+              "turns": 3,
+              "starts_next_round": true,
+              "refresh_source": "zeta_overdrive"
+            }
+          ],
+          "legacy_boss_omit": true
+        },
+        {
+          "when": "on_special",
+          "do": [
+            {
+              "op": "gain_counter",
+              "name": "zeta_pierce",
+              "amount": 1,
+              "max": 1,
+              "label": "Zeta Pierce"
+            }
+          ],
+          "legacy_boss_omit": true
+        },
+        {
+          "when": "passive",
+          "if": [
+            {
+              "cond": "counter_at_least",
+              "value": 1,
+              "name": "zeta_pierce"
+            }
+          ],
+          "do": [
+            {
+              "op": "attack_defense_pierce_pct",
+              "value": 25
+            }
+          ],
+          "legacy_boss_omit": true
+        },
+        {
+          "when": "on_round_end",
+          "if": [
+            {
+              "cond": "my_move_is",
+              "value": "attack"
+            },
+            {
+              "cond": "counter_at_least",
+              "value": 1,
+              "name": "zeta_pierce"
+            }
+          ],
+          "do": [
+            {
+              "op": "reset_counter",
+              "name": "zeta_pierce"
+            }
+          ],
+          "legacy_boss_omit": true
+        }
+      ]
+    },
+    {
+      "name": "Turbo Wing Guard",
+      "trigger": "on_take_damage",
+      "description": "Reduce ordinary incoming damage by 12%. Against Attack-type enemies, reflect 20% of actual HP damage taken.",
+      "rules": [
+        {
+          "when": "on_take_damage",
+          "do": [
+            {
+              "op": "reduce_damage_pct",
+              "value": 12
+            }
+          ]
+        },
+        {
+          "when": "on_take_damage",
+          "if": [
+            {
+              "cond": "enemy_type_is",
+              "value": "Attack"
+            }
+          ],
+          "do": [
+            {
+              "op": "reflect_pct",
+              "value": 20
+            }
+          ],
+          "legacy_boss_omit": true
+        }
+      ]
     }
   ],
   "spin_direction": "Dual",

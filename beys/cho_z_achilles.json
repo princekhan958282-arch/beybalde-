@@ -26,9 +26,9 @@
   },
   "abilities": [
     {
-      "name": "Cho-Z Awakening",
+      "name": "Cho-Z Awakening: Sword",
       "trigger": "on_any_win",
-      "description": "Sword Mode banks the win as edge: +10 Attack a stack to 4, and every strike takes 5 stability off the opponent.",
+      "description": "Each winning exchange grants one Sword stack (+6% base ATK, maximum 4 / +24% ATK). Landed normal Attacks remove 6 enemy Stability.",
       "rules": [
         {
           "when": "on_any_win",
@@ -36,20 +36,66 @@
             {
               "op": "stacking_buff",
               "stat": "attack",
-              "per_stack": 10,
+              "per_stack_pct": 6,
               "max": 4,
               "name": "choz_sword"
             }
-          ]
+          ],
+          "cooldown": 1
         },
         {
           "when": "on_attack_hit",
           "do": [
             {
               "op": "enemy_lose_stability",
-              "value": 5
+              "value": 6
             }
           ]
+        }
+      ]
+    },
+    {
+      "name": "Turbo Sword Mastery",
+      "trigger": "passive",
+      "description": "At 4 Sword stacks, normal Attacks ignore 15% enemy DEF and Turbo Sword deals 25% more damage on each hit.",
+      "rules": [
+        {
+          "when": "passive",
+          "if": [
+            {
+              "cond": "counter_at_least",
+              "value": 4,
+              "name": "choz_sword"
+            }
+          ],
+          "do": [
+            {
+              "op": "attack_defense_pierce_pct",
+              "value": 15
+            }
+          ],
+          "legacy_boss_omit": true
+        },
+        {
+          "when": "passive",
+          "if": [
+            {
+              "cond": "counter_at_least",
+              "value": 4,
+              "name": "choz_sword"
+            },
+            {
+              "cond": "move_is",
+              "value": "special"
+            }
+          ],
+          "do": [
+            {
+              "op": "bonus_damage_pct",
+              "value": 25
+            }
+          ],
+          "legacy_boss_omit": true
         }
       ]
     }
@@ -79,9 +125,9 @@
       },
       "abilities": [
         {
-          "name": "Cho-Z Awakening",
+          "name": "Cho-Z Awakening: Sword",
           "trigger": "on_any_win",
-          "description": "Sword Mode banks the win as edge: +10 Attack a stack to 4, and every strike takes 5 stability off the opponent.",
+          "description": "Each winning exchange grants one Sword stack (+6% base ATK, maximum 4 / +24% ATK). Landed normal Attacks remove 6 enemy Stability.",
           "rules": [
             {
               "when": "on_any_win",
@@ -89,20 +135,66 @@
                 {
                   "op": "stacking_buff",
                   "stat": "attack",
-                  "per_stack": 10,
+                  "per_stack_pct": 6,
                   "max": 4,
                   "name": "choz_sword"
                 }
-              ]
+              ],
+              "cooldown": 1
             },
             {
               "when": "on_attack_hit",
               "do": [
                 {
                   "op": "enemy_lose_stability",
-                  "value": 5
+                  "value": 6
                 }
               ]
+            }
+          ]
+        },
+        {
+          "name": "Turbo Sword Mastery",
+          "trigger": "passive",
+          "description": "At 4 Sword stacks, normal Attacks ignore 15% enemy DEF and Turbo Sword deals 25% more damage on each hit.",
+          "rules": [
+            {
+              "when": "passive",
+              "if": [
+                {
+                  "cond": "counter_at_least",
+                  "value": 4,
+                  "name": "choz_sword"
+                }
+              ],
+              "do": [
+                {
+                  "op": "attack_defense_pierce_pct",
+                  "value": 15
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "passive",
+              "if": [
+                {
+                  "cond": "counter_at_least",
+                  "value": 4,
+                  "name": "choz_sword"
+                },
+                {
+                  "cond": "move_is",
+                  "value": "special"
+                }
+              ],
+              "do": [
+                {
+                  "op": "bonus_damage_pct",
+                  "value": 25
+                }
+              ],
+              "legacy_boss_omit": true
             }
           ]
         }
@@ -131,9 +223,9 @@
       },
       "abilities": [
         {
-          "name": "Cho-Z Awakening",
-          "trigger": "on_take_damage",
-          "description": "Shield Mode banks the win as guard: +10 Defence a stack to 4, 12% off every incoming hit, and 18% of what lands is sent back.",
+          "name": "Cho-Z Awakening: Shield",
+          "trigger": "on_any_win",
+          "description": "Each winning exchange grants one Shield stack (+6% base DEF, maximum 4 / +24% DEF). Reduce ordinary incoming damage by 18% and reflect 22% of actual HP damage taken.",
           "rules": [
             {
               "when": "on_any_win",
@@ -141,24 +233,70 @@
                 {
                   "op": "stacking_buff",
                   "stat": "defense",
-                  "per_stack": 10,
+                  "per_stack_pct": 6,
                   "max": 4,
                   "name": "choz_shield"
                 }
-              ]
+              ],
+              "cooldown": 1
             },
             {
               "when": "on_take_damage",
               "do": [
                 {
                   "op": "reduce_damage_pct",
-                  "value": 12
+                  "value": 18
                 },
                 {
                   "op": "reflect_pct",
-                  "value": 18
+                  "value": 22
                 }
               ]
+            }
+          ]
+        },
+        {
+          "name": "Turbo Shield Fortress",
+          "trigger": "on_special",
+          "description": "Turbo Shield grants a shield worth 4% of max HP (8% at 4 Shield stacks), with total shields capped at 10% max HP.",
+          "rules": [
+            {
+              "when": "on_special",
+              "if": [
+                {
+                  "cond": "counter_below",
+                  "value": 4,
+                  "name": "choz_shield"
+                }
+              ],
+              "do": [
+                {
+                  "op": "shield_pct",
+                  "value": 4,
+                  "of": "max_hp",
+                  "cap_max_hp_pct": 10
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "on_special",
+              "if": [
+                {
+                  "cond": "counter_at_least",
+                  "value": 4,
+                  "name": "choz_shield"
+                }
+              ],
+              "do": [
+                {
+                  "op": "shield_pct",
+                  "value": 8,
+                  "of": "max_hp",
+                  "cap_max_hp_pct": 10
+                }
+              ],
+              "legacy_boss_omit": true
             }
           ]
         }

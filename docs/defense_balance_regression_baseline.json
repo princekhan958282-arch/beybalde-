@@ -119,6 +119,24 @@
       "previous_sha256": "49361e43aeecee5e48ccbd8912ce3f90b86f9995654de1efec6ed6ef14ba1ef8",
       "sha256": "9884bcd688f52133c98674a0c077debd7f0edb3aea3295c4576310b77334240c",
       "reason": "Authorized underperforming Bey balance adjustment: Time Shift raises its Attack-mode bonus to +18 ATK, Stamina-mode bonus to +20 Stamina, and reduces stamina costs by 18%."
+    },
+    "BB093": {
+      "name": "Cho-Z Valkyrie",
+      "previous_sha256": "b5ccc9c83a8d2f3891d74f1cb494a628c9f03c61572b119ca693b5c117d0c046",
+      "sha256": "55a7f5d452e7f9ce46afda28cf285b14212c13abb01340cb70ed3d5a3c94f696",
+      "reason": "Revamp Turbo Awakening and distinct Cho-Z combat kits; preserve base stats, rarity and components."
+    },
+    "BB097": {
+      "name": "Cho-Z Achilles",
+      "previous_sha256": "0aa0fd1ebe98905a4dc513151e56c1f09b70f64162505337a9981b89988270a6",
+      "sha256": "f86b7f00b71f92120dc1ec57dbca57b3b116c9ec62c39bd360c4b03abbb8b484",
+      "reason": "Revamp Turbo Awakening and distinct Cho-Z combat kits; preserve base stats, rarity and components."
+    },
+    "BB011": {
+      "name": "Cho-Z Spriggan",
+      "previous_sha256": "8a20430040921e73f9994bd7cec70b9c9db7c408713648b04bc6a90d8dc60760",
+      "sha256": "264aa7952a09ddc812e0b12e22bf5527746dc11b093205ad35b3e2e5a455a866",
+      "reason": "Revamp Turbo Awakening and distinct Cho-Z combat kits; preserve base stats, rarity and components."
     }
   }
 }

@@ -32,7 +32,7 @@
     {
       "name": "Turbo Awakening",
       "trigger": "on_attack_win",
-      "description": "Every exchange won wakes the layer further: +9 Attack a stack to 4 stacks, and the gauge fills faster with it.",
+      "description": "Each Attack win grants one Turbo stack (+6% base ATK, maximum 4 / +24% ATK), adds 5 Special gauge and removes 4 enemy Stability.",
       "rules": [
         {
           "when": "on_attack_win",
@@ -40,15 +40,65 @@
             {
               "op": "stacking_buff",
               "stat": "attack",
-              "per_stack": 9,
+              "per_stack_pct": 6,
               "max": 4,
               "name": "turbo"
+            },
+            {
+              "op": "gain_gauge",
+              "value": 5
             },
             {
               "op": "enemy_lose_stability",
               "value": 4
             }
-          ]
+          ],
+          "cooldown": 1
+        }
+      ]
+    },
+    {
+      "name": "Turbo Wing Assault",
+      "trigger": "passive",
+      "description": "At 4 Turbo stacks, normal Attacks ignore 25% enemy DEF and all Turbo Valkyrie Whip hits deal 20% more damage.",
+      "rules": [
+        {
+          "when": "passive",
+          "if": [
+            {
+              "cond": "counter_at_least",
+              "value": 4,
+              "name": "turbo"
+            }
+          ],
+          "do": [
+            {
+              "op": "attack_defense_pierce_pct",
+              "value": 25
+            }
+          ],
+          "legacy_boss_omit": true
+        },
+        {
+          "when": "passive",
+          "if": [
+            {
+              "cond": "counter_at_least",
+              "value": 4,
+              "name": "turbo"
+            },
+            {
+              "cond": "move_is",
+              "value": "special"
+            }
+          ],
+          "do": [
+            {
+              "op": "bonus_damage_pct",
+              "value": 20
+            }
+          ],
+          "legacy_boss_omit": true
         }
       ]
     }
