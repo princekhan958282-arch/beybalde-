@@ -94,6 +94,7 @@ jobs:
           python -m unittest tools.test_corruption_battle_lifecycle tests.test_storm_spriggan_cs
           python -m unittest tools.test_battle_bug_audit
           python -m unittest tools.test_repeated_battle_audit
+          python -m unittest tools.test_underperforming_bey_balance
           python -m unittest tools.test_blocked_hit_effects tools.test_ability_silence_dispatch
           python -m unittest tools.test_defense_pierce_spike
           python -m unittest tools.test_defense_breaker_and_nerfs

@@ -16,9 +16,10 @@
   "ability": {
     "name": "Xtreme Dash (X-Dash)",
     "trigger": "passive",
-    "description": "The Bit's gear engages with the X-Celerator Rail of a compatible stadium, causing DranSword to rocket forward at incredible speed for high-impact collisions.",
-    "passive_atk_bonus": 10,
-    "first_strike_dmg_amp_pct": 0.2
+    "description": "X-Dash grants +25 ATK, +30% damage during damaging exchanges, and 12% reduced stamina costs.",
+    "passive_atk_bonus": 25,
+    "first_strike_dmg_amp_pct": 0.3,
+    "stamina_drain_reduction_pct": 0.12
   },
   "special_move": {
     "name": "Xtreme Dash",
@@ -34,9 +35,10 @@
     {
       "name": "Xtreme Dash (X-Dash)",
       "trigger": "passive",
-      "description": "The Bit's gear engages with the X-Celerator Rail of a compatible stadium, causing DranSword to rocket forward at incredible speed for high-impact collisions.",
-      "passive_atk_bonus": 10,
-      "first_strike_dmg_amp_pct": 0.2
+      "description": "X-Dash grants +25 ATK, +30% damage during damaging exchanges, and 12% reduced stamina costs.",
+      "passive_atk_bonus": 25,
+      "first_strike_dmg_amp_pct": 0.3,
+      "stamina_drain_reduction_pct": 0.12
     }
   ],
   "spin_direction": "Right",

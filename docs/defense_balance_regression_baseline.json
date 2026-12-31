@@ -53,6 +53,72 @@
       "previous_sha256": "4eeebdc0c8fa49ed9351420b2ac946fa8aceaf59886539752b57ab80f203d580",
       "sha256": "a2d54e84075f2be9d304f72a8d685077564139f2ca2efd3ddf767e355fdb552c",
       "reason": "Bank Horn Charge after both moves; reserve fully charged Special at round start regardless of player order."
+    },
+    "BB060": {
+      "name": "Ferro Fengriff",
+      "previous_sha256": "8294c6d06b625bb3b5a0b7941bfb040f27d27117e417d6fa29b2203cfa5ad9c1",
+      "sha256": "d3c177f86326429bbc5bdd4e86340ea36487329663ab57c8c5b3fdad674478d3",
+      "reason": "Authorized underperforming Bey balance adjustment: Wolf Fang Attack grants +18 ATK, 15% extra damage on Attack and Special, and retains its 10% knockout chance bonus."
+    },
+    "BB059": {
+      "name": "Fang Fenrir",
+      "previous_sha256": "2278b6c62d510846333977ee4f49f431350d2fa8740c7bfc8cbc9a424e6bcfcc",
+      "sha256": "0ecb507019744e862004681b07d31e91cda32ca97c1d826e0e44c0897e664c94",
+      "reason": "Authorized underperforming Bey balance adjustment: Wolf Fang Assault grants +18 ATK and reduces stamina costs by 10%. Its upper-attack effect is retained."
+    },
+    "BB007": {
+      "name": "Brave Valkyrie",
+      "previous_sha256": "e85a1f407ccb31464399368c4d62a7352ad786ab4018338a689f1799a7b92b69",
+      "sha256": "40d0919af2ad5f30e142dbed89165430d9c8a8900c01ef35a54cb2346557778e",
+      "reason": "Authorized underperforming Bey balance adjustment: When HP falls below 50%, Attack and Special damage increase by 50%. Heal 60 HP once per battle when the threshold is crossed."
+    },
+    "BB014": {
+      "name": "Hollow Deathscyther",
+      "previous_sha256": "133843d0fbb19105f5be071b93b56e725f9178859aedb2a3c10ce3b4eb328202",
+      "sha256": "fa097d725891f0cf2e967634136d8f54ba3fd4cfb948be416fe789efcef16ed9",
+      "reason": "Authorized Soul Hunt sustain buff; preserve earlier streak and execution effects."
+    },
+    "BB049": {
+      "name": "DranSword",
+      "previous_sha256": "542a4749218bda3328f5c98ff29ffe2f0a72b6c9d8336d463c893a94d2592d33",
+      "sha256": "d84b4de92f450ce67bf557e1434a4d1cb278a6909fbaeff4ce09f77cf9cae863",
+      "reason": "Authorized underperforming Bey balance adjustment: X-Dash grants +25 ATK, +30% damage during damaging exchanges, and 12% reduced stamina costs."
+    },
+    "BB062": {
+      "name": "Dragoon Fantom",
+      "previous_sha256": "dbc866fcb72a02d50e0261d6786ddd06e996a13795780094407a4a768ba33c30",
+      "sha256": "db39089528d91f3a8cca7cf24b86bd1076ed0c4b0c2fb617e4096fabc87f0d61",
+      "reason": "Authorized underperforming Bey balance adjustment: Dragon Smash grants +25 ATK, 28% bonus Attack and Special damage, 10% reduced stamina costs, and retains its knockout bonus."
+    },
+    "BB048": {
+      "name": "Bahamut Blitz",
+      "previous_sha256": "d296078b4588e825aec9ef11b27df388a3bb37afb848a6a5e67f7173ba3f46b0",
+      "sha256": "b2872cc4e8a49866c30cd29a240fee06be9ca6761155d0ef121dea910c37d17c",
+      "reason": "Authorized underperforming Bey balance adjustment: Ignition Drive grants +22 ATK and reduces stamina costs by 12%. Its extra-hit effect is retained."
+    },
+    "BB042": {
+      "name": "Galaxy Pegasus",
+      "previous_sha256": "30034ec80824a03b4dbe48fe7884cce7120b92b3964631b2da51fc1d14e7e508",
+      "sha256": "c6146eb3fb9c2a32317c188c09e03f3ad5f30bb57548314ef1469a5f53b8e174",
+      "reason": "Authorized underperforming Bey balance adjustment: Galaxy Nova grants +25 ATK throughout the battle and 15% reduced stamina costs, retaining its cosmic Special bonus."
+    },
+    "BB047": {
+      "name": "Super Hyperion",
+      "previous_sha256": "f683dde2879cae3d2015dbcc35a202238f3b0b78d5ad60e3488f74dc0b2eddaa",
+      "sha256": "c4b1fb0ed975b232615ae090936fe4478037dca35e1da0804e78f167247cd19e",
+      "reason": "Authorized underperforming Bey balance adjustment: Angled Smash Ring grants +25 ATK, 25% extra damage on Attack and Special, and 15% reduced stamina costs."
+    },
+    "BB064": {
+      "name": "Dark Deathscyther",
+      "previous_sha256": "faa0aeff2d09f05a945b8ee29bc3a5653882cf37b4af638c3757e911ff27e8db",
+      "sha256": "51f5f715e2d3b1c5a0ff3eb77969a902d6c9f3a5e4729ca79ed1fad7979635d3",
+      "reason": "Authorized underperforming Bey balance adjustment: Reaper Rush grants +22 ATK and 20% extra damage on Attack and Special. Retains 12% knockout chance bonus."
+    },
+    "BB075": {
+      "name": "Alter Cognite",
+      "previous_sha256": "49361e43aeecee5e48ccbd8912ce3f90b86f9995654de1efec6ed6ef14ba1ef8",
+      "sha256": "9884bcd688f52133c98674a0c077debd7f0edb3aea3295c4576310b77334240c",
+      "reason": "Authorized underperforming Bey balance adjustment: Time Shift raises its Attack-mode bonus to +18 ATK, Stamina-mode bonus to +20 Stamina, and reduces stamina costs by 18%."
     }
   }
 }

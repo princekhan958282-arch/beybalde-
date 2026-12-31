@@ -16,10 +16,11 @@
   "ability": {
     "name": "Dragon Smash",
     "trigger": "passive",
-    "description": "Four dragon heads create powerful smash attacks. Left-spin design helps deliver aggressive hits. Built for high recoil and explosive knockouts.",
-    "passive_atk_bonus": 14,
+    "description": "Dragon Smash grants +25 ATK, 28% bonus Attack and Special damage, 10% reduced stamina costs, and retains its knockout bonus.",
+    "passive_atk_bonus": 25,
     "knockout_chance_bonus": 0.15,
-    "smash_dmg_amp_pct": 0.18
+    "smash_dmg_amp_pct": 0.28,
+    "stamina_drain_reduction_pct": 0.1
   },
   "special_move": {
     "name": "Phantom Hurricane",
@@ -36,10 +37,11 @@
     {
       "name": "Dragon Smash",
       "trigger": "passive",
-      "description": "Four dragon heads create powerful smash attacks. Left-spin design helps deliver aggressive hits. Built for high recoil and explosive knockouts.",
-      "passive_atk_bonus": 14,
+      "description": "Dragon Smash grants +25 ATK, 28% bonus Attack and Special damage, 10% reduced stamina costs, and retains its knockout bonus.",
+      "passive_atk_bonus": 25,
       "knockout_chance_bonus": 0.15,
-      "smash_dmg_amp_pct": 0.18
+      "smash_dmg_amp_pct": 0.28,
+      "stamina_drain_reduction_pct": 0.1
     }
   ],
   "spin_direction": "Right",

@@ -16,9 +16,10 @@
   "ability": {
     "name": "Reaper Rush",
     "trigger": "passive",
-    "description": "The Triple disc provides balanced weight. The Blow driver is very aggressive and moves quickly around the stadium. Designed for fast attacks and knockout finishes.",
-    "passive_atk_bonus": 12,
-    "knockout_chance_bonus": 0.12
+    "description": "Reaper Rush grants +22 ATK and 20% extra damage on Attack and Special. Retains 12% knockout chance bonus.",
+    "passive_atk_bonus": 22,
+    "knockout_chance_bonus": 0.12,
+    "smash_dmg_amp_pct": 0.2
   },
   "special_move": {
     "name": "Death Reaper Slash",
@@ -34,9 +35,10 @@
     {
       "name": "Reaper Rush",
       "trigger": "passive",
-      "description": "The Triple disc provides balanced weight. The Blow driver is very aggressive and moves quickly around the stadium. Designed for fast attacks and knockout finishes.",
-      "passive_atk_bonus": 12,
-      "knockout_chance_bonus": 0.12
+      "description": "Reaper Rush grants +22 ATK and 20% extra damage on Attack and Special. Retains 12% knockout chance bonus.",
+      "passive_atk_bonus": 22,
+      "knockout_chance_bonus": 0.12,
+      "smash_dmg_amp_pct": 0.2
     }
   ],
   "spin_direction": "Left",

@@ -16,9 +16,10 @@
   "ability": {
     "name": "Angled Smash Ring",
     "trigger": "passive",
-    "description": "The Super Ring's angled contact points improve Smash Attack output, granting a passive boost to attack power during aggressive exchanges.",
-    "passive_atk_bonus": 12,
-    "smash_dmg_amp_pct": 0.15
+    "description": "Angled Smash Ring grants +25 ATK, 25% extra damage on Attack and Special, and 15% reduced stamina costs.",
+    "passive_atk_bonus": 25,
+    "smash_dmg_amp_pct": 0.25,
+    "stamina_drain_reduction_pct": 0.15
   },
   "special_move": {
     "name": "Super Strike",
@@ -34,9 +35,10 @@
     {
       "name": "Angled Smash Ring",
       "trigger": "passive",
-      "description": "The Super Ring's angled contact points improve Smash Attack output, granting a passive boost to attack power during aggressive exchanges.",
-      "passive_atk_bonus": 12,
-      "smash_dmg_amp_pct": 0.15
+      "description": "Angled Smash Ring grants +25 ATK, 25% extra damage on Attack and Special, and 15% reduced stamina costs.",
+      "passive_atk_bonus": 25,
+      "smash_dmg_amp_pct": 0.25,
+      "stamina_drain_reduction_pct": 0.15
     }
   ],
   "spin_direction": "Right",

@@ -16,9 +16,10 @@
   "ability": {
     "name": "Ignition Drive",
     "trigger": "passive",
-    "description": "The Ignition bit's eight protrusions and sixteen gears enhance dynamic movement, granting bonus speed and a chance to land an extra hit during attacks.",
-    "passive_atk_bonus": 8,
-    "extra_hit_chance": 0.15
+    "description": "Ignition Drive grants +22 ATK and reduces stamina costs by 12%. Its extra-hit effect is retained.",
+    "passive_atk_bonus": 22,
+    "extra_hit_chance": 0.15,
+    "stamina_drain_reduction_pct": 0.12
   },
   "special_move": {
     "name": "Critical Damage Strike",
@@ -36,9 +37,10 @@
     {
       "name": "Ignition Drive",
       "trigger": "passive",
-      "description": "The Ignition bit's eight protrusions and sixteen gears enhance dynamic movement, granting bonus speed and a chance to land an extra hit during attacks.",
-      "passive_atk_bonus": 8,
-      "extra_hit_chance": 0.15
+      "description": "Ignition Drive grants +22 ATK and reduces stamina costs by 12%. Its extra-hit effect is retained.",
+      "passive_atk_bonus": 22,
+      "extra_hit_chance": 0.15,
+      "stamina_drain_reduction_pct": 0.12
     }
   ],
   "spin_direction": "Right",
