@@ -377,9 +377,9 @@
   "spin_direction": "Dual",
   "main_frame": {
     "hp": 36,
-    "attack": 64,
-    "defense": 69,
-    "stamina": 58
+    "attack": 55,
+    "defense": 60,
+    "stamina": 48
   },
   "default_parts": {
     "disk": "BB011_default_disk",
