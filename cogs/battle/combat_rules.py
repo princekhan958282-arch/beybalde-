@@ -24,6 +24,19 @@ def damage_hp(current, damage, *, already_final=False):
     return max(0, current - actual), actual
 
 
+def commit_hp_damage(session, key, damage, *, already_final=False):
+    """Commit real HP damage through the official Turbo Wings barrier.
+
+    Ring-out, spin-out and forfeit are not damage and deliberately do not use
+    this helper. Other combat adapters still use the pure damage_hp formula.
+    """
+    from . import turbo_wings
+    amount = max(0, damage) if already_final else hp_damage(damage)
+    amount = turbo_wings.limit_damage(session, key, amount)
+    session.hp[key], actual = damage_hp(session.hp.get(key, 0), amount, already_final=True)
+    return actual
+
+
 def recover_hp(current, maximum, healing):
     if current <= 0:
         return current, 0

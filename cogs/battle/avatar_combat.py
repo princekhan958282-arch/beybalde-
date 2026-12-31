@@ -293,8 +293,9 @@ def guard_lethal(session, key: str, incoming: int) -> tuple[int, list[str]]:
     Triggers on the first hit that would be lethal, then stays active for
     ``immortal_rounds`` rounds. Once per battle.
     """
+    from .turbo_wings import active as wings_active
     av = _av(session, key)
-    if av is None or av.immortal_rounds <= 0:
+    if wings_active(session, key) or av is None or av.immortal_rounds <= 0:
         return incoming, []
 
     state = getattr(session, "_avatar_immortal", None)

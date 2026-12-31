@@ -961,8 +961,8 @@ class AbilityEngine:
         amt = max(0, int(raw_amount) + adj)
         if amt <= 0:
             return 0
-        self.session.hp[key] = max(0, self.session.hp.get(key, 0) - amt)
-        return amt
+        from cogs.battle.combat_rules import commit_hp_damage
+        return commit_hp_damage(self.session, key, amt)
 
     def commit_reflections(self, key, actual, logs):
         hits = self.pending_reflection_hits.pop(key, [])
@@ -2934,7 +2934,8 @@ class AbilityEngine:
                        matchup: str = "") -> list[str]:
         logs: list[str] = []
         from cogs.battle.purification import hp_healing_locked
-        if incoming <= 0 or hp_healing_locked(self.session, key):
+        from cogs.battle.turbo_wings import active as wings_active
+        if incoming <= 0 or wings_active(self.session, key) or hp_healing_locked(self.session, key):
             return logs
         # Revival is armed by the 'revive'/'revive_pct' ops; fires when HP
         # would hit 0. Flat and percentage grants stack into one HP total.

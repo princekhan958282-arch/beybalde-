@@ -259,7 +259,10 @@ class UnknownOrgRaid:
         for key, s in self.alive.items():
             O.judgement_damage(s, key, view.success)
         await self.notice("✨ One correct seal dissolved every spell for the whole team." if view.success else
-                          "🌑 All seals were wrong. Twelve Judgements struck the entire team for 1,200 true damage each.")
+                          "🌑 All seals were wrong. Twelve Judgements unleashed 1,200 true damage against each surviving challenger (before HP caps).")
+        from . import turbo_wings
+        for s in self.alive.values():
+            await turbo_wings.resolve_pending(s, [])
         self.check_outcome()
 
     async def time_pause(self):

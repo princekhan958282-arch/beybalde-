@@ -1630,7 +1630,8 @@ class AttackManager:
         hp = getattr(self.session, "hp", None)
         if hp is None or mkey not in hp:
             return []
-        hp[mkey] = max(0, hp[mkey] - back)
+        from .combat_rules import commit_hp_damage
+        back = commit_hp_damage(self.session, mkey, back)
         name = self.session.blades.get(mkey, {}).get("name", "the attacker")
         return [f"  🔃 **Type Edge (Defense)** — **{back}** of that came "
                 f"straight back at {name}!"]

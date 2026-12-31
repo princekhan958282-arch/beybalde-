@@ -127,11 +127,10 @@ def judgement_damage(session, target, success):
     """A wrong choice has twelve true-damage spells, stopping at lethal HP."""
     if success:
         return 0
-    from .combat_rules import damage_hp
+    from .combat_rules import commit_hp_damage
     total = 0
     for _ in range(SPELLS):
-        session.hp[target], actual = damage_hp(session.hp[target], SPELL_DAMAGE)
-        total += actual
+        total += commit_hp_damage(session, target, SPELL_DAMAGE)
     return total
 
 
@@ -161,10 +160,12 @@ async def resolve_judgement(session, target):
             session.corruption_settled.set()
             return
         landed = judgement_damage(session, target, view.answer == view.correct)
-        if landed:
+        if view.answer != view.correct:
             await session._send_battle_notice(f"🌑 **Twelve Judgements** — wrong seal. 12 × 100 true damage! ({landed:g} HP lost)")
         else:
             await session._send_battle_notice("✨ The correct seal dissolves all twelve spells.")
+        from . import turbo_wings
+        await turbo_wings.resolve_pending(session, [])
         if session.hp[target] <= 0:
             await session._end_battle()
             return

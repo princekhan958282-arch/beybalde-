@@ -55,7 +55,8 @@ def check(label, cond, detail=""):
 
 
 from cogs.economy.shop import PARTS_CATALOG, get_part_stat_deltas   # noqa: E402
-from utils.loadout import part_bonuses, bey_level_and_stats         # noqa: E402
+from utils.loadout import part_bonuses, bey_level_and_stats, assemble_blade_stats  # noqa: E402
+from utils.spin_mode import modes, resolve as resolve_spin          # noqa: E402
 from cogs.battle.battle import _apply_parts                         # noqa: E402
 from utils import bey_levels as BL                                  # noqa: E402
 
@@ -123,25 +124,46 @@ print("\n── 3. PvP and the boss path agree, blade for blade ─────�
 # PvP feeds BattleSession; BL.stats_at is what loadout.effective_blade uses for
 # boss, Story and every card.
 drift = []
+level_one_drift = []
+config_count = 0
 for b in BLADES:
-    p = at_level(b["name"], 100)
-    pvp = _apply_parts(b, p)["stats"]
-    ref = BL.stats_at(b, 100)
-    for s in ("attack", "defense", "stamina"):
-        if pvp.get(s) != ref.get(s):
-            drift.append((b["name"], s, pvp.get(s), ref.get(s)))
-check(f"all {len(BLADES)} blades: PvP stats == boss/Story stats at Lv100",
+    # Compare the actual chosen mount, including the default and every
+    # selectable mode. The canonical frame is deliberately not overwritten
+    # by a mode's printed statline, so a raw BL.stats_at(b) is not a valid
+    # reference for a different mounted form.
+    for mount in [None, *modes(b)]:
+        config_count += 1
+        p = at_level(b["name"], 100)
+        one = {}
+        if mount is not None:
+            p["spin_mode"] = one["spin_mode"] = {b["name"]: mount}
+        mounted = resolve_spin(p, b)
+        pvp = _apply_parts(b, p)
+        effective, _, _, _, _ = assemble_blade_stats(p, b)
+        expected = BL.stats_at(mounted, 100)
+        for stat in ("attack", "defense", "stamina"):
+            actual = pvp["stats"].get(stat)
+            ref = effective["stats"].get(stat)
+            if actual != ref or actual != expected.get(stat):
+                drift.append((b["name"], mount, stat, actual, ref, expected.get(stat)))
+        if pvp.get("type") != effective.get("type") or pvp.get("type") != mounted.get("type"):
+            drift.append((b["name"], mount, "type", pvp.get("type"), effective.get("type")))
+        one_pvp = _apply_parts(b, one)
+        printed = resolve_spin(one, b)
+        if one_pvp["stats"] != printed["stats"]:
+            level_one_drift.append((b["name"], mount, one_pvp["stats"], printed["stats"]))
+check(f"all {len(BLADES)} blades / {config_count} mounts: PvP stats == boss/Story stats at Lv100",
       not drift, drift[:4])
-
-check("a level-1 bey is untouched (no silent buff for anyone)",
-      all(_apply_parts(b, {})["stats"] == b["stats"] for b in BLADES))
+check("a level-1 bey keeps its chosen mount's printed stats (no silent buff)",
+      not level_one_drift, level_one_drift[:4])
 
 print("\n── 4. levelling follows the TYPE archetype in PvP ───────────────")
 # The complaint: "every bey gains attack even if it's defence or stamina type".
 # Under a flat multiplier every stat rises by the same ratio; under the
 # archetype the bey's own stat has to rise fastest.
 wrong = []
-for b in BLADES:
+for raw in BLADES:
+    b = resolve_spin({}, raw)
     t = str(b.get("type", "")).lower()
     key = {"attack": "attack", "defense": "defense", "stamina": "stamina"}.get(t)
     if not key:
@@ -156,7 +178,8 @@ check("every attack/defence/stamina blade gains most in its OWN stat",
 
 # And the flat-multiplier signature must be gone: gains must NOT be equal.
 flat = []
-for b in BLADES:
+for raw in BLADES:
+    b = resolve_spin({}, raw)
     if str(b.get("type", "")).lower() == "balance":
         continue
     p = at_level(b["name"], 100)

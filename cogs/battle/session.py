@@ -923,6 +923,8 @@ class BattleSession:
         corruption.init_session(self)
         from . import unknown_org
         unknown_org.initialize(self)
+        from . import turbo_wings
+        turbo_wings.initialize(self)
 
     # ── Convenience property so legacy code can read self.stamina[key] ────────
     def _commit_skill(self, player_id) -> dict:
@@ -1207,6 +1209,8 @@ class BattleSession:
             if unknown_org.active(self, key):
                 tags.append(f"🌑 Stage {unknown_org.stage(self)+1}/4 • {unknown_org.POWERS[unknown_org.stage(self)]:.0%} power")
             tags.extend(self.ability.dranzer.tags(key))
+            from . import turbo_wings
+            tags.extend(turbo_wings.tags(self, key))
             from . import requiem
             form_tag = requiem.tag(self, key)
             if form_tag:
@@ -2033,6 +2037,12 @@ class BattleSession:
         if org_key is not None:
             unknown_org.restore_life(self, round_log)
 
+        # Resolve the secret Turbo Wings challenge once per exchange.
+        from . import turbo_wings
+        await turbo_wings.resolve_pending(self, round_log)
+        if self.finished:
+            return
+
         # ── Build round summary (via AttackManager) ───────────────────────────
         lines = am.build_round_summary(
             p1, p2, k1, k2, m1, m2,
@@ -2192,6 +2202,8 @@ class BattleSession:
                 # engine state: mode + biggest stack counter
                 eng = self.ability
                 out.extend(eng.dranzer.tags(k))
+                from . import turbo_wings
+                safe(lambda: out.extend(turbo_wings.tags(self, k)))
                 from . import corruption, unknown_rules
                 safe(lambda: out.extend(corruption.tags(self, k)))
                 safe(lambda: out.append("HP HEAL LOCK") if unknown_rules.healing_locked(self, k) else None)

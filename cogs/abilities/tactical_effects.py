@@ -104,8 +104,9 @@ class TacticalEffects:
             return False
         needed = cost - self.session.stamina_manager.stamina.get(key, 0)
         shortage = round(max(0, needed) + .01, 2)
+        from cogs.battle.turbo_wings import floor
         return (needed > 0 and not self.data(key, "emergency_reserve").get("used")
-                and self.session.hp.get(key, 0) > math.ceil(shortage * 2))
+                and self.session.hp.get(key, 0) - max(1, floor(self.session, key)) >= math.ceil(shortage * 2))
 
     def special_spent(self, key, spent):
         if not self.has(key, "perfect_timing"):
@@ -352,7 +353,8 @@ class TacticalEffects:
             # A one-on-one trade: spend HP now to protect this Bey next round.
             # Never spend the last HP, and refresh only once per round.
             hp = self.session.hp
-            cost = min(25, max(0, hp.get(key, 0) - 1))
+            from cogs.battle.turbo_wings import floor
+            cost = min(25, max(0, hp.get(key, 0) - max(1, floor(self.session, key))))
             if cost > 0:
                 hp[key] -= cost
                 self.session.status.add_shield(key, cost * 2)

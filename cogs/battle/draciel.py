@@ -183,9 +183,9 @@ class DracielRuntime:
                 d.pop('special', None)
         # Snapshot mitigated retaliation before either side's HP changes.
         events = [(other, self.counter_damage(key, other, raw, logs), label) for key, other, raw, label in pending]
-        from .combat_rules import damage_hp
+        from .combat_rules import commit_hp_damage
         for other, damage, label in events:
-            self.s.hp[other], actual = damage_hp(self.s.hp[other], damage)
+            actual = commit_hp_damage(self.s, other, damage)
             logs.append(f'↩️ **{label}** deals {actual} counter damage!')
 
     def counter_damage(self, key, other, raw, logs):

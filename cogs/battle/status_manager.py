@@ -454,7 +454,8 @@ class StatusManager:
             if phoenix:
                 phoenix.terminal(key, total, logs)
             else:
-                self.session.hp[key] = max(0, self.session.hp[key] - total)
+                from .combat_rules import commit_hp_damage
+                commit_hp_damage(self.session, key, total)
             self.burn_duration[key] = duration - 1
             blade_name = blade.get("name", key)
             logs.append(
