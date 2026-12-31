@@ -255,7 +255,12 @@ async def all_copies(user_id: int) -> list[dict]:
     find_copy indexed the raw storage list, so ";copy 1" opened a different
     blade than row 1 of the list. Sorting in one place removes the mismatch.
     """
-    rows = list((await get_user(user_id)).get("boss_copies") or [])
+    return copies_from_profile(await get_user(user_id))
+
+
+def copies_from_profile(profile: dict) -> list[dict]:
+    """Sorted copies from an already loaded profile; no extra store read."""
+    rows = list(profile.get("boss_copies") or [])
     return sorted(rows, key=lambda c: (-_rank(c), -c.get("rolled_at", 0)))
 
 
@@ -508,14 +513,14 @@ async def has_equipped_blade(user_id: int) -> bool:
         return False
 
 
-async def equipped_blade(user_id: int) -> tuple[Optional[dict], Optional[dict]]:
+async def equipped_blade(user_id: int, *, profile=None) -> tuple[Optional[dict], Optional[dict]]:
     """The blade dict every battle path should fight with, plus its instance.
 
     Returns (blade, copy). `copy` is None for an ordinary database blade, so a
     caller that doesn't care about copies can ignore the second value entirely.
     """
     from utils.database import get_beyblade
-    profile = await get_user(user_id)
+    profile = profile if profile is not None else await get_user(user_id)
     if profile.get("active_custom_bey"):
         custom = profile.get("custom_bey")
         if isinstance(custom, dict):

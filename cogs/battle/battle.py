@@ -426,8 +426,8 @@ class BattleCog(commands.Cog, name="Battle"):
             if avatars:
                 try:
                     from cogs.avatar import avatar_engine as _AE, NULL_BONUSES
-                    av_map[ctx.author.id] = await _AE.get_battle_bonuses(ctx.author.id, slot=0) or NULL_BONUSES
-                    av_map[opponent.id] = await _AE.get_battle_bonuses(opponent.id, slot=0) or NULL_BONUSES
+                    av_map[ctx.author.id] = await _AE.get_battle_bonuses(ctx.author.id, slot=0, profile=c_profile) or NULL_BONUSES
+                    av_map[opponent.id] = await _AE.get_battle_bonuses(opponent.id, slot=0, profile=o_profile) or NULL_BONUSES
                 except Exception:
                     pass
 
@@ -844,8 +844,8 @@ class BattleCog(commands.Cog, name="Battle"):
 
             w_streak = await mutate_user(winner.id, settle_win)
             await mutate_user(loser.id, settle_loss)
-            grant_xp(winner.id, XP_WIN)
-            grant_xp(loser.id, XP_LOSS)
+            await asyncio.to_thread(grant_xp, winner.id, XP_WIN)
+            await asyncio.to_thread(grant_xp, loser.id, XP_LOSS)
         else:
             w_streak = 0
             for member in (me, them):
@@ -854,7 +854,7 @@ class BattleCog(commands.Cog, name="Battle"):
                     for bl in fought_blades[_m.id].values():
                         _bey_xp(p, bl, won=False)
                 await mutate_user(member.id, settle_draw)
-                grant_xp(member.id, XP_LOSS)
+                await asyncio.to_thread(grant_xp, member.id, XP_LOSS)
 
         embed = discord.Embed(
             title=(

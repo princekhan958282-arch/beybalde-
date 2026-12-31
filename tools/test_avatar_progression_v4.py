@@ -182,6 +182,15 @@ class TransactionTests(unittest.TestCase):
             return p,fn(p)
         return store.mutate_one('101',apply)
 
+    def test_sparse_worker_scan_returns_only_relevant_profiles(self):
+        self.store.put_one("9010101", {"coins": 5, "_perf_notice": {"a": 1}})
+        self.store.put_one("9010102", {"coins": 12, "_perf_notice": {}})
+        self.store.put_one("9010103", {"coins": 99, "other": {"_perf_notice": 1}})
+        result = self.store.load_with_fields(("_perf_notice",))
+        self.assertEqual(set(result), {"9010101"})
+        self.assertEqual(result["9010101"]["coins"], 5)
+        self.assertEqual(self.store.load_with_fields(()), {})
+
     def test_concurrent_sqlite_connections_pay_once_and_restart_recovers(self):
         self.mutate(self.store,lambda p:enqueue(p,AID,reward_id='one',sell_value=12345))
         stores=[self.new_store(),self.new_store()]

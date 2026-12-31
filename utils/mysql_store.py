@@ -551,6 +551,30 @@ class MySQLStore:
                     continue
         return out
 
+    def load_with_fields(self, fields) -> dict:
+        """Fetch candidate profiles for sparse background jobs, not the registry.
+
+        LIKE is a conservative prefilter for JSON keys; validate the decoded
+        top-level fields afterwards. Parameters are never interpolated into SQL.
+        """
+        self.ensure_ready()
+        fields = tuple(fields)
+        if not fields:
+            return {}
+        where = " OR ".join("data LIKE %s" for _ in fields)
+        params = tuple("%" + json.dumps(key) + "%" for key in fields)
+        out = {}
+        with self._conn().cursor() as cur:
+            cur.execute("SELECT user_id, data FROM users WHERE " + where, params)
+            for row in cur.fetchall():
+                try:
+                    profile = json.loads(row["data"])
+                    if isinstance(profile, dict) and any(profile.get(key) for key in fields):
+                        out[row["user_id"]] = profile
+                except (json.JSONDecodeError, ValueError):
+                    continue
+        return out
+
     def all_user_ids(self) -> list[int]:
         """Every registered user id, without parsing a single profile blob.
 

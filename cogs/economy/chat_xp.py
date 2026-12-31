@@ -25,6 +25,7 @@ profile.
 
 from __future__ import annotations
 
+import copy
 import logging
 import random
 import time
@@ -33,7 +34,7 @@ import discord
 from discord.ext import commands
 
 from utils import bey_levels as BL
-from utils.database import mutate_user, grant_xp
+from utils.database import mutate_user, apply_trainer_xp
 
 log = logging.getLogger("beyblade_bot.chatxp")
 
@@ -100,16 +101,38 @@ class ChatXPCog(commands.Cog, name="Chat XP"):
         # and this listener fires on every message in every server — with the
         # default it was marking anyone who merely talked as somebody who uses
         # the bot, so a busy chat channel read as a busy game.
-        grant_xp(uid, random.randint(*TRAINER_XP), boostable=False, touch=False)
+        trainer_amount = random.randint(*TRAINER_XP)
 
         # Chat XP can arrive while a bulk sale is settling; write only on the
         # live profile under its transaction, not an inventory/coins snapshot.
         amount = random.randint(*BL.XP_CHAT)
         def award_bey(profile):
+            # Both rewards in a single worker-thread transaction. In
+            # particular, no synchronous database call can stall the gateway.
+            apply_trainer_xp(profile, trainer_amount, boostable=False)
             blade = profile.get("active_beyblade")
             if not blade or profile.get("active_copy"):
                 return None
-            return blade, BL.award(profile, blade, amount)
+            # Preserve the trainer award if malformed legacy Bey XP fails.
+            bucket = profile.get("bey_progress")
+            if bucket is not None and not isinstance(bucket, dict):
+                log.warning("chat Bey XP skipped for malformed progress on %s", uid)
+                return None
+            prior = copy.deepcopy((bucket or {}).get(blade))
+            had_bucket = "bey_progress" in profile
+            try:
+                return blade, BL.award(profile, blade, amount)
+            except Exception:
+                if prior is None:
+                    if had_bucket:
+                        if isinstance(profile.get("bey_progress"), dict):
+                            profile["bey_progress"].pop(blade, None)
+                    else:
+                        profile.pop("bey_progress", None)
+                else:
+                    profile["bey_progress"][blade] = prior
+                log.exception("chat Bey XP failed for %s", uid)
+                return None
 
         awarded = await mutate_user(uid, award_bey, touch=False)
         if awarded:

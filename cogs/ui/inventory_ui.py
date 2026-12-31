@@ -23,7 +23,9 @@ and 12-entry Bey pages still support large collections within Discord limits.
 
 from __future__ import annotations
 
+import asyncio
 import json
+from types import SimpleNamespace
 import logging
 import os
 
@@ -32,8 +34,7 @@ from discord.ext import commands
 
 from utils.database import (
     get_user, update_user, beyblade_ref, mutate_user,
-    get_avatar_inventory, get_equipped_avatar, set_equipped_avatar,
-    get_equipped_bit_beast, set_equipped_bit_beast,
+    set_equipped_avatar, set_equipped_bit_beast,
 )
 from utils.embeds import RARITY_EMOJIS, rarity_colour
 from utils.mobile_ui import trunc as _trunc
@@ -145,13 +146,21 @@ class InventoryView(discord.ui.View):
     # ── Data layer (cached snapshot) ─────────────────────────────────────────
 
     async def _load_cache(self) -> None:
-        prof   = await get_user(self.target.id)
+        prof = await get_user(self.target.id)
+        # Prepare only plain snapshot data off the gateway thread; publish the
+        # complete replacement at once, not a partially populated view.
+        cache = await asyncio.to_thread(self._build_cache, prof, self.can_edit)
+        self.__dict__.update(cache)
+
+    @staticmethod
+    def _build_cache(prof: dict, can_edit: bool) -> dict:
+        state = SimpleNamespace(can_edit=can_edit)
         from utils.fallen_empire import passes, clones
-        self._empire_materials = (passes(prof), clones(prof)) if self.can_edit else (0, 0)
+        state._empire_materials = (passes(prof), clones(prof)) if state.can_edit else (0, 0)
         # Read once, here, off the profile this method already loaded — the
         # footer must not put a store read on every re-render.
         from utils.inventory import capacity as _cap, used as _used
-        self._slots = (_used(prof), _cap(prof))
+        state._slots = (_used(prof), _cap(prof))
         # A copy and a database bey can share a display name, so while a copy
         # is equipped no bey should render the ✅ — active_copy is the tiebreak.
         active = ("" if prof.get("active_copy")
@@ -161,19 +170,21 @@ class InventoryView(discord.ui.View):
         # Index ownership and deck membership once. Never assemble every
         # physical duplicate just to display a counted inventory row.
         from utils.bey_components import reconcile
-        from utils.bey_deck import get_deck_slots, is_equipped_in_deck
+        from utils.bey_deck import get_deck_slots
         reconcile(prof)
         deck = get_deck_slots(prof)
         deck_ids = {entry["id"]: idx for idx, entry in enumerate(deck, 1)
                     if entry and entry["kind"] == "instance"}
+        copy_slots = {str(entry["id"]).casefold(): idx for idx, entry in enumerate(deck, 1)
+                      if entry and entry["kind"] == "copy"}
         custom_slot = next((idx for idx, entry in enumerate(deck, 1)
                             if entry and entry["kind"] == "custom"), None)
         from utils.bey_favorites import favorite_ids
-        favorites = favorite_ids(prof) if self.can_edit else set()
+        favorites = favorite_ids(prof) if state.can_edit else set()
         groups = {}
-        self._bey_copies = {}
-        self._bey_part_records = {part["instance_id"]: part for part in prof.get("part_instances", [])}
-        self._legacy_equipped_parts = prof.get("equipped_parts", [])
+        state._bey_copies = {}
+        state._bey_part_records = {part["instance_id"]: part for part in prof.get("part_instances", [])}
+        state._legacy_equipped_parts = prof.get("equipped_parts", [])
         definitions = {}
         for slot, instance in enumerate(prof["bey_instances"], 1):
             name = instance["name"]
@@ -205,33 +216,33 @@ class InventoryView(discord.ui.View):
             group["favorite_count"] += int(iid in favorites)
             group["equipped"] = group["equipped"] or equipped
             group["deck_slot"] = group["deck_slot"] or dslot
-            self._bey_copies[iid] = {
+            state._bey_copies[iid] = {
                 "instance": instance, "inventory_slot": slot,
                 "copy_number": group["count"], "group_key": key,
                 "equipped": equipped, "deck_slot": dslot, "favorite": iid in favorites,
             }
-        self._bey_groups = groups
+        state._bey_groups = groups
         beys = list(groups.values())
         # Singletons retain one-click detail access and exact physical identity.
         for group in beys:
             if group["count"] == 1:
                 group["instance_id"] = group["instances"][0]
-                group["inventory_slot"] = self._bey_copies[group["instance_id"]]["inventory_slot"]
+                group["inventory_slot"] = state._bey_copies[group["instance_id"]]["inventory_slot"]
 
         # Favorite view groups only starred copies, not their unstarred twins.
-        self._favorite_groups = {}
+        state._favorite_groups = {}
         for group in beys:
             if not group["favorite_count"]:
                 continue
             ids = [iid for iid in group["instances"] if iid in favorites]
             filtered = {k: v for k, v in group.items() if k not in ("instance_id", "inventory_slot")}
             filtered.update(count=len(ids), instances=ids,
-                            equipped=any(self._bey_copies[i]["equipped"] for i in ids),
-                            deck_slot=next((self._bey_copies[i]["deck_slot"] for i in ids
-                                            if self._bey_copies[i]["deck_slot"]), None))
+                            equipped=any(state._bey_copies[i]["equipped"] for i in ids),
+                            deck_slot=next((state._bey_copies[i]["deck_slot"] for i in ids
+                                            if state._bey_copies[i]["deck_slot"]), None))
             if len(ids) == 1:
-                filtered.update(instance_id=ids[0], inventory_slot=self._bey_copies[ids[0]]["inventory_slot"])
-            self._favorite_groups[group["group_key"]] = filtered
+                filtered.update(instance_id=ids[0], inventory_slot=state._bey_copies[ids[0]]["inventory_slot"])
+            state._favorite_groups[group["group_key"]] = filtered
 
         # Boss copies are rolled INSTANCES, not entries in beyblades.json, so
         # they can't ride along in prof["inventory"] without breaking equip,
@@ -241,7 +252,7 @@ class InventoryView(discord.ui.View):
         try:
             from cogs.battle.boss import boss_copy as _bc, boss_info as _bi
             active_copy = str(prof.get("active_copy") or "").lower()
-            for c in await _bc.all_copies(self.target.id):
+            for c in _bc.copies_from_profile(prof):
                 src = _bi.REGISTRY.get(c.get("source"))
                 if src is None:
                     continue
@@ -259,18 +270,18 @@ class InventoryView(discord.ui.View):
                     "awaken_chance": c.get("awaken_chance", 0.0),
                     "loadout": c.get("loadout", ""),
                     "copy": c, "src": src,
-                    "deck_slot": is_equipped_in_deck(prof, copy_id=c.get("id")),
+                    "deck_slot": copy_slots.get(str(c.get("id", "")).casefold()),
                     "equipped": str(c.get("id","")).lower() == active_copy,
                 })
         except Exception:
             copies = []
 
-        eq_av = await get_equipped_avatar(self.target.id)
-        eq_bb = await get_equipped_bit_beast(self.target.id)
+        eq_av = prof.get("equipped_avatar")
+        eq_bb = prof.get("equipped_bit_beast")
         bladers = []
         bit_beasts = []
         from cogs.avatar import avatar_collection as AC, avatar_progress as AP
-        for aid in get_avatar_inventory(self.target.id):
+        for aid in prof.get("avatar_inventory") or []:
             av = _avatar_lookup().get(aid, {})
             from cogs.avatar.avatar_utils import is_bit_beast
             rarity = av.get("rarity", "?")
@@ -294,7 +305,7 @@ class InventoryView(discord.ui.View):
         from utils.bey_components import owned_parts
         from utils.character_registry import REGISTRY
         raw_parts = []
-        for cat in owned_parts(prof):
+        for cat in owned_parts(prof, reconciled=True):
             raw_parts.append({
                 "kind": "part", "name": cat["name"], "instance_id": cat["instance_id"],
                 "ptype": cat["category"], "stat": cat.get("stat"), "stats": cat["stats"],
@@ -314,7 +325,7 @@ class InventoryView(discord.ui.View):
                 "equipped_on": None
             })
 
-        self._raw_parts = raw_parts
+        state._raw_parts = raw_parts
         stacked = {}
         for p in raw_parts:
             key = p["name"].casefold()
@@ -340,9 +351,9 @@ class InventoryView(discord.ui.View):
 
         parts = list(stacked.values())
 
-        self._cache = {
+        state._cache = {
             "bey": beys,
-            "favorite": list(self._favorite_groups.values()),
+            "favorite": list(state._favorite_groups.values()),
             "copy": copies,
             "blader": bladers,
             "bit_beast": bit_beasts,
@@ -351,7 +362,8 @@ class InventoryView(discord.ui.View):
             "all": beys + copies + bladers + bit_beasts + parts,
         }
         # The filtered view is derived from `_cache`, so it dies with it.
-        self._view_cache = {}
+        state._view_cache = {}
+        return vars(state)
 
     def _copy_part_names(self, iid: str) -> dict:
         from utils.character_registry import REGISTRY

@@ -1967,7 +1967,7 @@ class BossCog(commands.Cog, name="Boss"):
             first, bey_gain, drop_name, queued = granted
             first_any = first_any or first
             try:
-                grant_xp(member.id,
+                await asyncio.to_thread(grant_xp, member.id,
                          btiers.scale_reward(BOSS_TRAINER_XP, fight.tier))
             except Exception:                        # noqa: BLE001
                 log.warning("boss trainer XP failed for %s", member.id)

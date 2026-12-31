@@ -784,7 +784,7 @@ class SpawnCog(commands.Cog):
                 # Persist counter only every 5 messages to reduce DB writes
                 if state["counter"] % 5 == 0:
                     try:
-                        save_spawn_state(guild_id, state["counter"], state["target"])
+                        await asyncio.to_thread(save_spawn_state, guild_id, state["counter"], state["target"])
                     except Exception as e:
                         log.debug(f"[spawn] save_spawn_state() failed: {e}")
                 return
@@ -795,7 +795,7 @@ class SpawnCog(commands.Cog):
 
             # FIX Issue 1: persist reset immediately
             try:
-                save_spawn_state(guild_id, state["counter"], state["target"])
+                await asyncio.to_thread(save_spawn_state, guild_id, state["counter"], state["target"])
             except Exception as e:
                 log.warning(f"[spawn] save_spawn_state() after reset failed: {e}")
 
@@ -830,7 +830,7 @@ class SpawnCog(commands.Cog):
             async with state["_lock"]:
                 state["counter"] = state["target"]
                 try:
-                    save_spawn_state(guild_id, state["counter"], state["target"])
+                    await asyncio.to_thread(save_spawn_state, guild_id, state["counter"], state["target"])
                 except Exception as e:
                     log.warning(f"[spawn] save_spawn_state() after no-channel fallback failed: {e}")
             log.warning(

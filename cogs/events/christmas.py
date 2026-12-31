@@ -13,6 +13,7 @@ Features (30-day active event from Dec 24, 2026 IST + 48h Shop Grace Period):
 from __future__ import annotations
 
 import logging
+import asyncio
 import random
 import time
 from typing import Optional
@@ -1007,7 +1008,7 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
     @xmas.command(name="top", aliases=["lb", "leaderboard"])
     async def xmas_top(self, ctx: commands.Context) -> None:
         """Show the top Winter Stadium 2026 Snowflake collectors."""
-        users = load_users()
+        users = await asyncio.to_thread(load_users)
         ranked = []
         for uid, prof in (users or {}).items():
             if not isinstance(prof, dict):

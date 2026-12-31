@@ -127,7 +127,7 @@ class UnknownOrgRaid:
         await self.channel.send(*args, **kwargs)
 
     async def close_controls(self):
-        for s in self.lanes.values():
+        async def close_one(s):
             async with s._resolve_lock:
                 if s._current_view:
                     s._current_view.stop()
@@ -138,6 +138,9 @@ class UnknownOrgRaid:
                     except Exception:
                         pass
                     s.panel_msg = None
+        # Discord handles its channel rate limit; independent lane edits no
+        # longer wait for each other. All controls close before combat resolves.
+        await asyncio.gather(*(close_one(s) for s in self.lanes.values()))
 
     async def open_controls(self):
         from .session import _InChannelControlPanel
@@ -155,9 +158,9 @@ class UnknownOrgRaid:
             description=f"Stage {self.stage+1}/4 • 100% power • Shared HP **{self.hp:,}/{self.max_hp:,}**\n"
                         f"Alive **{len(self.alive)}/{len(self.lanes)}** • Every surviving player must lock a move.\n"
                         "Use your own normal combat panel below.", colour=0x690019))
-        for key, s in self.alive.items():
+        async def post_one(key, s):
             if s.hp[key] <= 0:
-                continue
+                return
             view = _InChannelControlPanel(s)
             s._current_view = view
             card = await s._battle_card_file()
@@ -171,6 +174,15 @@ class UnknownOrgRaid:
                     raise
                 s.panel_msg = await self.channel.send(
                     embed=s._status_embed(f"⚔️ Round {self.round} • {s.players[0].display_name}"), view=view)
+        # Prepare/render in the bounded two-worker battle pool and overlap
+        # independent uploads. Await every task even on failure so run() can
+        # close every posted control before safely aborting the raid.
+        results = await asyncio.gather(
+            *(post_one(key, s) for key, s in self.alive.items()),
+            return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
         # The event can already have been set by fast players while panels post.
         await asyncio.wait_for(self._ready.wait(), timeout=BATTLE_TIMEOUT)
 

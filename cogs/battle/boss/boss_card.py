@@ -20,6 +20,8 @@ It reuses info_card's browser instance rather than launching a second Chromium,
 so the memory cost of having both is one process, not two.
 """
 
+from utils.render_workers import render_battle_card as _render_worker
+
 import io
 import logging
 from typing import Optional
@@ -286,7 +288,7 @@ async def render(state: dict) -> Optional[io.BytesIO]:
         return buf
     # Chromium unavailable or timed out — draw it with Pillow rather than
     # dropping the card entirely, which is what used to happen.
-    return _pillow("render_battle_pillow", state)
+    return await _render_worker(_pillow, "render_battle_pillow", state)
 
 
 async def render_lobby(state: dict) -> Optional[io.BytesIO]:
@@ -294,7 +296,7 @@ async def render_lobby(state: dict) -> Optional[io.BytesIO]:
     buf = await _shoot(build_lobby_html(state))
     if buf is not None:
         return buf
-    return _pillow("render_lobby_pillow", state)
+    return await _render_worker(_pillow, "render_lobby_pillow", state)
 
 
 def _pillow(fn_name: str, state: dict) -> Optional[io.BytesIO]:
