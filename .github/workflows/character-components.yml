@@ -66,6 +66,7 @@ jobs:
           python -m unittest tools.test_physical_components
           python -m unittest tools.test_inventory_favorites
           python -m unittest tools.test_inventory_bulk_sale
+          python -m unittest tools.test_marketplace_guard
           python -m unittest tools.test_hp_balance
       - name: PvP, Boss, Story, inventory controls and battle snapshots
         run: |
