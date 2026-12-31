@@ -78,6 +78,7 @@ TRIGGERS = frozenset({
     "on_hit",           # per-hit proc (each hit of Attack / multi-hit Special)
     "on_any_hit",       # unified per-hit trigger for Attacks & Specials
     "on_damage_dealt",  # post-commit hook with actual HP damage dealt
+    "on_damage_received",  # post-commit hook with actual incoming move HP damage
     "on_special",       # owner fired their Special (once, on first hit)
     "on_special_last_hit",  # final hit of multi-hit Special
     "on_mirror",        # both picked the same move (any move)
@@ -940,6 +941,17 @@ class AbilityEngine:
         if actual <= 0 or (getattr(self.session, "hp", None) or {}).get(key, 0) <= 0:
             return
         self._fire("on_damage_dealt", key, other, blade, move, matchup, actual, 0, logs)
+
+    def commit_damage_received(self, key: str, other: str, blade: dict, move: str,
+                               matchup: str, actual: int, logs: list[str]) -> None:
+        """Fire defender rules once per committed enemy move, not per projection.
+
+        Amount has passed evasion, shields, resistance and the actual HP cap.
+        Existing rule gates still enforce ability disable and silence.
+        """
+        if actual <= 0 or (getattr(self.session, "hp", None) or {}).get(key, 0) <= 0:
+            return
+        self._fire("on_damage_received", key, other, blade, move, matchup, actual, 0, logs)
 
     def _apply_self_recoil(self, key: str, raw_amount: int) -> int:
         """Apply flat recoil adjustments and deduct bounded self-recoil HP."""
@@ -2105,7 +2117,14 @@ class AbilityEngine:
                 # express it. Capped, because a resource with no ceiling is a
                 # resource that overflows into meaninglessness.
                 cname = str(op.get("name", "counter"))
-                amount = int(op.get("amount", val) or 0)
+                if "damage_pct" in op:
+                    # Only a post-commit damage trigger may earn a percentage
+                    # of real HP loss. Projection cannot mint a damage bank.
+                    amount = (math.floor(max(0, dmg_dealt) *
+                                         max(0.0, min(100.0, float(op["damage_pct"]))) / 100)
+                              if rule.get("when") == "on_damage_received" else 0)
+                else:
+                    amount = int(op.get("amount", val) or 0)
                 cap = op.get("max")
                 cur = int(self.counters.get((key, cname), 0))
                 new_c = cur + amount

@@ -882,6 +882,12 @@ class AttackManager:
             self.session.ability.commit_damage_dealt(
                 key, other, blade, move, matchup, self.committed_damage[key], logs
             )
+            # The defender's received-damage bank uses the same committed
+            # amount, never the pre-mitigation damage or hit count.
+            received = getattr(self.session.ability, "commit_damage_received", None)
+            if callable(received):
+                received(other, key, self.session.blades[other], move, matchup,
+                         self.committed_damage[key], logs)
         for key in (k1, k2):
             self.session.ability.commit_reflections(key, self.committed_damage[key], logs)
 
