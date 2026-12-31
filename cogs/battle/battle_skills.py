@@ -1307,9 +1307,8 @@ class BattleSkillManager:
         elif eff_type == "void_cataclysm":
             raw_dmg = raw.get("damage", 222)
             heal_amt = raw.get("heal", 450)
-            from .combat_rules import damage_hp
-            before_opp_hp = self.s.hp.get(other, 0)
-            self.s.hp[other], actual_dmg = damage_hp(before_opp_hp, raw_dmg)
+            from .combat_rules import commit_hp_damage
+            actual_dmg = commit_hp_damage(self.s, other, raw_dmg)
             logs.append(f"🌌 **Void Cataclysm** — plunges dark sword into the ground, unleashing a massive purple void shockwave for {actual_dmg} damage!")
 
             if hasattr(self.s, "status") and hasattr(self.s.status, "active_buffs"):
@@ -1326,9 +1325,8 @@ class BattleSkillManager:
             self.heal(key, heal_amt, logs, "Void Cataclysm")
 
     def _signature_damage(self, key: str, other: str, amount: int, label: str, logs: list[str]) -> int:
-        from .combat_rules import damage_hp
-        before = int(self.s.hp.get(other, 0))
-        self.s.hp[other], actual = damage_hp(before, max(0, int(amount)))
+        from .combat_rules import commit_hp_damage
+        actual = commit_hp_damage(self.s, other, max(0, int(amount)))
         logs.append(f"❄️ **{label}** — {actual} damage!")
         return actual
 
@@ -1507,7 +1505,8 @@ class BattleSkillManager:
                 damage = reduced
                 if bb_mit.get('reflect'):
                     ref_dmg = max(1, math.floor(absorbed * bb_mit['reflect']))
-                    self.s.hp[key] = max(0, self.s.hp.get(key, 0) - ref_dmg)
+                    from .combat_rules import commit_hp_damage
+                    ref_dmg = commit_hp_damage(self.s, key, ref_dmg)
                     logs.append(f"↩️ **Bastion Reflect** strikes back for {ref_dmg} damage!")
         tac = self.effect(other, 'tactical_mitigate')
         if tac:
@@ -1548,7 +1547,8 @@ class BattleSkillManager:
         if incoming and self.effect(key, 'endurance'):
             converted = abs(delta) * 0.5
             delta = -math.ceil(abs(delta) - converted)
-            self.s.hp[key] = max(0, self.s.hp.get(key, 0) - math.floor(converted * 3))
+            from .combat_rules import commit_hp_damage
+            commit_hp_damage(self.s, key, math.floor(converted * 3))
         if old + delta <= 0 and self.effect(key, 'unbreakable'):
             self._state_for(key).effects.pop('unbreakable', None)
             logs.append('🛡️ **Unbreakable Fortress** prevents a stability finish; +8 stability!')
@@ -1657,7 +1657,8 @@ class BattleSkillManager:
         if phoenix:
             actual = phoenix.terminal(other, damage, logs)
         else:
-            self.s.hp[other], actual = damage_hp(self.s.hp[other], damage)
+            from .combat_rules import commit_hp_damage
+            actual = commit_hp_damage(self.s, other, damage)
         burst = getattr(getattr(self.s, 'ability', None), 'burst', None)
         if actual > 0 and burst is not None:
             burst.committed(other, logs)
@@ -1708,8 +1709,9 @@ class BattleSkillManager:
         for key in list(getattr(self.s, "blades", {}).keys()):
             if (self.debuffs.get((key, 'scorch_start'), 999999) <= self.round <= self.debuffs.get((key, 'scorch'), 0)
                     and (getattr(self.s, "moves", {}) or {}).get(key) in ('attack', 'special')):
-                self.s.hp[key] = max(0, self.s.hp[key] - 8)
-                logs.append('🔥 **Scorch** — 8 HP lost after attacking!')
+                from .combat_rules import commit_hp_damage
+                lost = commit_hp_damage(self.s, key, 8)
+                logs.append(f'🔥 **Scorch** — {lost} HP lost after attacking!')
 
         self.s.og_previous_moves = dict(getattr(self.s, "moves", {}) or {})
 

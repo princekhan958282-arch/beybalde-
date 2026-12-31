@@ -365,6 +365,13 @@
           "legacy_boss_omit": true
         }
       ]
+    },
+    {
+      "name": "Turbo Wings",
+      "trigger": "setup",
+      "description": "Awakens at launch. HP cannot fall below 50% while awakened. On reaching the barrier, both players secretly choose 1 or 2: matching numbers disable the wings for the battle; different numbers keep them active. Does not prevent Ring Out or Spin Finish.",
+      "turbo_wings": true,
+      "rules": []
     }
   ],
   "spin_direction": "Dual",
@@ -384,5 +391,666 @@
     "strategy": "authorized_45_27_5_27_5",
     "rounding": "largest_remainder_frame_disk_driver_tiebreak",
     "version": 2
+  },
+  "dual_spin": true,
+  "default_mode": "Attack",
+  "spin_modes": {
+    "Attack": {
+      "label": "Attack Mode",
+      "spin_direction": "Dual",
+      "type": "Attack",
+      "stats": {
+        "attack": 117,
+        "defense": 106,
+        "stamina": 92,
+        "special": 110,
+        "hp": 80
+      },
+      "special_move": {
+        "name": "Cho-Z Upper",
+        "description": "Spriggan extends its hidden crimson wings and delivers a massive, un-burstable upward strike that launches the enemy into the air!",
+        "hits": 3,
+        "damage_per_hit": 35,
+        "total_damage": 105,
+        "flavour_texts": [
+          "🛡️ **Hit 1** — The Cho-Z Wings lock into place!",
+          "💥 **Hit 2** — Spriggan slams the opponent's layer!",
+          "🔥 **Hit 3** — CHO-Z UPPER — ULTRA REBOUND FINISH!"
+        ]
+      },
+      "abilities": [
+        {
+          "name": "Zeta Overdrive",
+          "trigger": "on_special",
+          "description": "Cho-Z Upper adapts to enemy type: Attack grants a 6% max HP shield; Defense or Stamina grants +15% base ATK for the next 3 rounds and silences for the following round; Balance or other types grant a 4% shield and +10% base ATK for the next 3 rounds. Shield cap 10% max HP. Every Special banks 25% DEF penetration for the next normal Attack only.",
+          "rules": [
+            {
+              "when": "on_special",
+              "if": [
+                {
+                  "cond": "enemy_type_is",
+                  "value": "Attack"
+                }
+              ],
+              "do": [
+                {
+                  "op": "shield_pct",
+                  "value": 6,
+                  "of": "max_hp",
+                  "cap_max_hp_pct": 10
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "on_special",
+              "if": [
+                {
+                  "cond": "enemy_type_is",
+                  "value": "Defense"
+                }
+              ],
+              "do": [
+                {
+                  "op": "buff",
+                  "stat": "attack",
+                  "pct": 15,
+                  "turns": 3,
+                  "starts_next_round": true,
+                  "refresh_source": "zeta_overdrive"
+                },
+                {
+                  "op": "silence",
+                  "turns": 2
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "on_special",
+              "if": [
+                {
+                  "cond": "enemy_type_is",
+                  "value": "Stamina"
+                }
+              ],
+              "do": [
+                {
+                  "op": "buff",
+                  "stat": "attack",
+                  "pct": 15,
+                  "turns": 3,
+                  "starts_next_round": true,
+                  "refresh_source": "zeta_overdrive"
+                },
+                {
+                  "op": "silence",
+                  "turns": 2
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "on_special",
+              "if": [
+                {
+                  "cond": "enemy_type_not_in",
+                  "value": [
+                    "Attack",
+                    "Defense",
+                    "Stamina"
+                  ]
+                }
+              ],
+              "do": [
+                {
+                  "op": "shield_pct",
+                  "value": 4,
+                  "of": "max_hp",
+                  "cap_max_hp_pct": 10
+                },
+                {
+                  "op": "buff",
+                  "stat": "attack",
+                  "pct": 10,
+                  "turns": 3,
+                  "starts_next_round": true,
+                  "refresh_source": "zeta_overdrive"
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "on_special",
+              "do": [
+                {
+                  "op": "gain_counter",
+                  "name": "zeta_pierce",
+                  "amount": 1,
+                  "max": 1,
+                  "label": "Zeta Pierce"
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "passive",
+              "if": [
+                {
+                  "cond": "counter_at_least",
+                  "value": 1,
+                  "name": "zeta_pierce"
+                }
+              ],
+              "do": [
+                {
+                  "op": "attack_defense_pierce_pct",
+                  "value": 25
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "on_round_end",
+              "if": [
+                {
+                  "cond": "my_move_is",
+                  "value": "attack"
+                },
+                {
+                  "cond": "counter_at_least",
+                  "value": 1,
+                  "name": "zeta_pierce"
+                }
+              ],
+              "do": [
+                {
+                  "op": "reset_counter",
+                  "name": "zeta_pierce"
+                }
+              ],
+              "legacy_boss_omit": true
+            }
+          ]
+        },
+        {
+          "name": "Turbo Wing Guard",
+          "trigger": "on_take_damage",
+          "description": "Reduce ordinary incoming damage by 12%. Against Attack-type enemies, reflect 20% of actual HP damage taken.",
+          "rules": [
+            {
+              "when": "on_take_damage",
+              "do": [
+                {
+                  "op": "reduce_damage_pct",
+                  "value": 12
+                }
+              ]
+            },
+            {
+              "when": "on_take_damage",
+              "if": [
+                {
+                  "cond": "enemy_type_is",
+                  "value": "Attack"
+                }
+              ],
+              "do": [
+                {
+                  "op": "reflect_pct",
+                  "value": 20
+                }
+              ],
+              "legacy_boss_omit": true
+            }
+          ]
+        },
+        {
+          "name": "Turbo Wings",
+          "trigger": "setup",
+          "description": "Awakens at launch. HP cannot fall below 50% while awakened. On reaching the barrier, both players secretly choose 1 or 2: matching numbers disable the wings for the battle; different numbers keep them active. Does not prevent Ring Out or Spin Finish.",
+          "turbo_wings": true,
+          "rules": []
+        }
+      ]
+    },
+    "Defense": {
+      "label": "Defense Mode",
+      "spin_direction": "Dual",
+      "type": "Defense",
+      "stats": {
+        "attack": 92,
+        "defense": 117,
+        "stamina": 106,
+        "special": 110,
+        "hp": 80
+      },
+      "special_move": {
+        "name": "Cho-Z Upper",
+        "description": "Spriggan extends its hidden crimson wings and delivers a massive, un-burstable upward strike that launches the enemy into the air!",
+        "hits": 3,
+        "damage_per_hit": 35,
+        "total_damage": 105,
+        "flavour_texts": [
+          "🛡️ **Hit 1** — The Cho-Z Wings lock into place!",
+          "💥 **Hit 2** — Spriggan slams the opponent's layer!",
+          "🔥 **Hit 3** — CHO-Z UPPER — ULTRA REBOUND FINISH!"
+        ]
+      },
+      "abilities": [
+        {
+          "name": "Zeta Overdrive",
+          "trigger": "on_special",
+          "description": "Cho-Z Upper adapts to enemy type: Attack grants a 6% max HP shield; Defense or Stamina grants +15% base ATK for the next 3 rounds and silences for the following round; Balance or other types grant a 4% shield and +10% base ATK for the next 3 rounds. Shield cap 10% max HP. Every Special banks 25% DEF penetration for the next normal Attack only.",
+          "rules": [
+            {
+              "when": "on_special",
+              "if": [
+                {
+                  "cond": "enemy_type_is",
+                  "value": "Attack"
+                }
+              ],
+              "do": [
+                {
+                  "op": "shield_pct",
+                  "value": 6,
+                  "of": "max_hp",
+                  "cap_max_hp_pct": 10
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "on_special",
+              "if": [
+                {
+                  "cond": "enemy_type_is",
+                  "value": "Defense"
+                }
+              ],
+              "do": [
+                {
+                  "op": "buff",
+                  "stat": "attack",
+                  "pct": 15,
+                  "turns": 3,
+                  "starts_next_round": true,
+                  "refresh_source": "zeta_overdrive"
+                },
+                {
+                  "op": "silence",
+                  "turns": 2
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "on_special",
+              "if": [
+                {
+                  "cond": "enemy_type_is",
+                  "value": "Stamina"
+                }
+              ],
+              "do": [
+                {
+                  "op": "buff",
+                  "stat": "attack",
+                  "pct": 15,
+                  "turns": 3,
+                  "starts_next_round": true,
+                  "refresh_source": "zeta_overdrive"
+                },
+                {
+                  "op": "silence",
+                  "turns": 2
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "on_special",
+              "if": [
+                {
+                  "cond": "enemy_type_not_in",
+                  "value": [
+                    "Attack",
+                    "Defense",
+                    "Stamina"
+                  ]
+                }
+              ],
+              "do": [
+                {
+                  "op": "shield_pct",
+                  "value": 4,
+                  "of": "max_hp",
+                  "cap_max_hp_pct": 10
+                },
+                {
+                  "op": "buff",
+                  "stat": "attack",
+                  "pct": 10,
+                  "turns": 3,
+                  "starts_next_round": true,
+                  "refresh_source": "zeta_overdrive"
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "on_special",
+              "do": [
+                {
+                  "op": "gain_counter",
+                  "name": "zeta_pierce",
+                  "amount": 1,
+                  "max": 1,
+                  "label": "Zeta Pierce"
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "passive",
+              "if": [
+                {
+                  "cond": "counter_at_least",
+                  "value": 1,
+                  "name": "zeta_pierce"
+                }
+              ],
+              "do": [
+                {
+                  "op": "attack_defense_pierce_pct",
+                  "value": 25
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "on_round_end",
+              "if": [
+                {
+                  "cond": "my_move_is",
+                  "value": "attack"
+                },
+                {
+                  "cond": "counter_at_least",
+                  "value": 1,
+                  "name": "zeta_pierce"
+                }
+              ],
+              "do": [
+                {
+                  "op": "reset_counter",
+                  "name": "zeta_pierce"
+                }
+              ],
+              "legacy_boss_omit": true
+            }
+          ]
+        },
+        {
+          "name": "Turbo Wing Guard",
+          "trigger": "on_take_damage",
+          "description": "Reduce ordinary incoming damage by 12%. Against Attack-type enemies, reflect 20% of actual HP damage taken.",
+          "rules": [
+            {
+              "when": "on_take_damage",
+              "do": [
+                {
+                  "op": "reduce_damage_pct",
+                  "value": 12
+                }
+              ]
+            },
+            {
+              "when": "on_take_damage",
+              "if": [
+                {
+                  "cond": "enemy_type_is",
+                  "value": "Attack"
+                }
+              ],
+              "do": [
+                {
+                  "op": "reflect_pct",
+                  "value": 20
+                }
+              ],
+              "legacy_boss_omit": true
+            }
+          ]
+        },
+        {
+          "name": "Turbo Wings",
+          "trigger": "setup",
+          "description": "Awakens at launch. HP cannot fall below 50% while awakened. On reaching the barrier, both players secretly choose 1 or 2: matching numbers disable the wings for the battle; different numbers keep them active. Does not prevent Ring Out or Spin Finish.",
+          "turbo_wings": true,
+          "rules": []
+        }
+      ]
+    },
+    "Stamina": {
+      "label": "Stamina Mode",
+      "spin_direction": "Dual",
+      "type": "Stamina",
+      "stats": {
+        "attack": 92,
+        "defense": 106,
+        "stamina": 117,
+        "special": 110,
+        "hp": 80
+      },
+      "special_move": {
+        "name": "Cho-Z Upper",
+        "description": "Spriggan extends its hidden crimson wings and delivers a massive, un-burstable upward strike that launches the enemy into the air!",
+        "hits": 3,
+        "damage_per_hit": 35,
+        "total_damage": 105,
+        "flavour_texts": [
+          "🛡️ **Hit 1** — The Cho-Z Wings lock into place!",
+          "💥 **Hit 2** — Spriggan slams the opponent's layer!",
+          "🔥 **Hit 3** — CHO-Z UPPER — ULTRA REBOUND FINISH!"
+        ]
+      },
+      "abilities": [
+        {
+          "name": "Zeta Overdrive",
+          "trigger": "on_special",
+          "description": "Cho-Z Upper adapts to enemy type: Attack grants a 6% max HP shield; Defense or Stamina grants +15% base ATK for the next 3 rounds and silences for the following round; Balance or other types grant a 4% shield and +10% base ATK for the next 3 rounds. Shield cap 10% max HP. Every Special banks 25% DEF penetration for the next normal Attack only.",
+          "rules": [
+            {
+              "when": "on_special",
+              "if": [
+                {
+                  "cond": "enemy_type_is",
+                  "value": "Attack"
+                }
+              ],
+              "do": [
+                {
+                  "op": "shield_pct",
+                  "value": 6,
+                  "of": "max_hp",
+                  "cap_max_hp_pct": 10
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "on_special",
+              "if": [
+                {
+                  "cond": "enemy_type_is",
+                  "value": "Defense"
+                }
+              ],
+              "do": [
+                {
+                  "op": "buff",
+                  "stat": "attack",
+                  "pct": 15,
+                  "turns": 3,
+                  "starts_next_round": true,
+                  "refresh_source": "zeta_overdrive"
+                },
+                {
+                  "op": "silence",
+                  "turns": 2
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "on_special",
+              "if": [
+                {
+                  "cond": "enemy_type_is",
+                  "value": "Stamina"
+                }
+              ],
+              "do": [
+                {
+                  "op": "buff",
+                  "stat": "attack",
+                  "pct": 15,
+                  "turns": 3,
+                  "starts_next_round": true,
+                  "refresh_source": "zeta_overdrive"
+                },
+                {
+                  "op": "silence",
+                  "turns": 2
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "on_special",
+              "if": [
+                {
+                  "cond": "enemy_type_not_in",
+                  "value": [
+                    "Attack",
+                    "Defense",
+                    "Stamina"
+                  ]
+                }
+              ],
+              "do": [
+                {
+                  "op": "shield_pct",
+                  "value": 4,
+                  "of": "max_hp",
+                  "cap_max_hp_pct": 10
+                },
+                {
+                  "op": "buff",
+                  "stat": "attack",
+                  "pct": 10,
+                  "turns": 3,
+                  "starts_next_round": true,
+                  "refresh_source": "zeta_overdrive"
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "on_special",
+              "do": [
+                {
+                  "op": "gain_counter",
+                  "name": "zeta_pierce",
+                  "amount": 1,
+                  "max": 1,
+                  "label": "Zeta Pierce"
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "passive",
+              "if": [
+                {
+                  "cond": "counter_at_least",
+                  "value": 1,
+                  "name": "zeta_pierce"
+                }
+              ],
+              "do": [
+                {
+                  "op": "attack_defense_pierce_pct",
+                  "value": 25
+                }
+              ],
+              "legacy_boss_omit": true
+            },
+            {
+              "when": "on_round_end",
+              "if": [
+                {
+                  "cond": "my_move_is",
+                  "value": "attack"
+                },
+                {
+                  "cond": "counter_at_least",
+                  "value": 1,
+                  "name": "zeta_pierce"
+                }
+              ],
+              "do": [
+                {
+                  "op": "reset_counter",
+                  "name": "zeta_pierce"
+                }
+              ],
+              "legacy_boss_omit": true
+            }
+          ]
+        },
+        {
+          "name": "Turbo Wing Guard",
+          "trigger": "on_take_damage",
+          "description": "Reduce ordinary incoming damage by 12%. Against Attack-type enemies, reflect 20% of actual HP damage taken.",
+          "rules": [
+            {
+              "when": "on_take_damage",
+              "do": [
+                {
+                  "op": "reduce_damage_pct",
+                  "value": 12
+                }
+              ]
+            },
+            {
+              "when": "on_take_damage",
+              "if": [
+                {
+                  "cond": "enemy_type_is",
+                  "value": "Attack"
+                }
+              ],
+              "do": [
+                {
+                  "op": "reflect_pct",
+                  "value": 20
+                }
+              ],
+              "legacy_boss_omit": true
+            }
+          ]
+        },
+        {
+          "name": "Turbo Wings",
+          "trigger": "setup",
+          "description": "Awakens at launch. HP cannot fall below 50% while awakened. On reaching the barrier, both players secretly choose 1 or 2: matching numbers disable the wings for the battle; different numbers keep them active. Does not prevent Ring Out or Spin Finish.",
+          "turbo_wings": true,
+          "rules": []
+        }
+      ]
+    }
   }
 }

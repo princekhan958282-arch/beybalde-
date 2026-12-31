@@ -287,8 +287,8 @@ def apply_recoil_hp(session, key: str, raw_recoil: float, logs: list[str], sourc
         return 0
     hp = session.hp
     before = int(hp.get(key, 0))
-    hp[key] = max(0, before - dmg)
-    actual = before - hp[key]
+    from .combat_rules import commit_hp_damage
+    actual = commit_hp_damage(session, key, dmg)
     if actual > 0:
         bname = (session.blades.get(key) or {}).get("name", "Bey")
         logs.append(f"💥 **{source}** — **{bname}** takes **{actual}** self-recoil damage!")
@@ -309,8 +309,8 @@ def true_frost_reflect(session, defender_key: str, attacker_key: str, raw_dmg: i
     reflect = max(1, math.ceil(raw_dmg * TRUE_FROST_REFLECT_PCT))
     hp = session.hp
     before = int(hp.get(attacker_key, 0))
-    hp[attacker_key] = max(0, before - reflect)
-    actual = before - hp[attacker_key]
+    from .combat_rules import commit_hp_damage
+    actual = commit_hp_damage(session, attacker_key, reflect)
     if actual > 0:
         attacker_name = (session.blades.get(attacker_key) or {}).get("name", "Opponent")
         logs.append(
@@ -492,8 +492,8 @@ def resolve_special(
     # Apply damage to defender & immediately check KO before any recovery
     hp = session.hp
     before_def_hp = int(hp.get(okey, 0))
-    hp[okey] = max(0, before_def_hp - total_dmg)
-    actual_dmg = before_def_hp - hp[okey]
+    from .combat_rules import commit_hp_damage
+    actual_dmg = commit_hp_damage(session, okey, total_dmg)
 
     # Awakened finisher self-recoil (20% raw -> 14% effective after 30% reduction)
     if is_awakened and finisher_dmg > 0:

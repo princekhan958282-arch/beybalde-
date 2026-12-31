@@ -202,7 +202,8 @@ def mark(session, actor, token, logs):
             if phoenix:
                 phoenix.terminal(actor, damage, logs)
             else:
-                session.hp[actor] = max(0, session.hp[actor] - damage)
+                from .combat_rules import commit_hp_damage
+                commit_hp_damage(session, actor, damage)
             logs.append(f"⚡ **Purity Judgment** — {damage} true damage!")
 
 

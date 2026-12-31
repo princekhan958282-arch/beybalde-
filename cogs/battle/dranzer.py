@@ -248,7 +248,8 @@ class DranzerRuntime:
         """A final hit, burn or reflection: defensive hooks only, no recursion."""
         if not mitigated: damage = self.mitigate(key, 'terminal', damage, logs)
         damage = self.receive(key, damage, logs)
-        self.s.hp[key], actual = damage_hp(self.s.hp[key], damage)
+        from .combat_rules import commit_hp_damage
+        actual = commit_hp_damage(self.s, key, damage)
         self.after_incoming(key, logs)
         return actual
 

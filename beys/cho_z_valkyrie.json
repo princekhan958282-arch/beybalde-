@@ -101,6 +101,13 @@
           "legacy_boss_omit": true
         }
       ]
+    },
+    {
+      "name": "Turbo Wings",
+      "trigger": "setup",
+      "description": "Awakens at launch. HP cannot fall below 50% while awakened. On reaching the barrier, both players secretly choose 1 or 2: matching numbers disable the wings for the battle; different numbers keep them active. Does not prevent Ring Out or Spin Finish.",
+      "turbo_wings": true,
+      "rules": []
     }
   ],
   "main_frame": {
