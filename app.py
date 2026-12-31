@@ -501,6 +501,10 @@ class BeybladeBot(commands.Bot):
         error: commands.CommandError,
     ) -> None:
         """Global error handler — keeps tracebacks out of chat."""
+        if (isinstance(error, (commands.CommandOnCooldown, commands.MaxConcurrencyReached))
+                and getattr(ctx.command, "cog_name", None) == "Marketplace"):
+            # Do not turn marketplace command spam into outgoing messages/log spam.
+            return
         if isinstance(error, commands.MissingRequiredArgument):
             await ctx.send(
                 f"❌ Missing argument: `{error.param.name}`\n"

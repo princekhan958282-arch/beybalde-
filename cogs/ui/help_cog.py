@@ -196,8 +196,8 @@ COMMAND_DATA = {
         (";forfeit",        "Surrender your current ongoing battle"),
     ],
     "marketplace": [
-        (";buybey <id>",    "Purchase a Beyblade listed by another player"),
-        (";sellbey <bey>",  "List your Beyblade for sale on the marketplace"),
+        (";buybey @seller <bey>", "Purchase a Beyblade listed by another player"),
+        (";sellbey <bey> <price>", "List a Bey; caps: Common 100k, Rare 250k, Epic 1M, Legendary 5M, Mythic 20M, Ultimate 50M, Exclusive 100M. Over-cap listing: 24h market timeout."),
         (";marketplace",    "Browse all active player listings"),
         ("/trade",          "Offer a 1-for-1 blade swap, no typing"),
         (';trade @user "Mine" "Theirs"', "Same swap from the prefix side"),

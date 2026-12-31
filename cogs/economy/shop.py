@@ -15,7 +15,9 @@ Commands
 
 from __future__ import annotations
 
+import asyncio
 import copy
+import time
 import json
 import logging
 import random
@@ -27,10 +29,11 @@ from discord import ui
 
 from utils.database import (
     get_user, update_user, load_beyblades, mutate_user, mutate_users,
-    bump_shop_rewards_revision,
+    bump_shop_rewards_revision, load_users,
 )
 from utils.availability import obtainable
 from utils.embeds import RARITY_EMOJIS
+from utils import marketplace_guard as MG
 
 logger = logging.getLogger("beyblade_bot.shop")
 
@@ -1464,8 +1467,7 @@ class BoosterCog(commands.Cog, name="Booster"):
 #    ;buybey <seller @> <bey name> — purchase a listed Bey
 # ══════════════════════════════════════════════════════════════════════════════
 
-MARKETPLACE_FEE = 0.05   # 5 % transaction fee taken from seller
-MARKETPLACE_MIN = 100    # minimum listing price
+MARKETPLACE_MIN = MG.MIN_PRICE
 
 
 class MarketplaceCog(commands.Cog, name="Marketplace"):
@@ -1473,6 +1475,58 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
 
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
+        self._market_snapshot = []
+        self._market_snapshot_at = 0.0
+        self._market_generation = 0
+        self._market_lock = asyncio.Lock()
+
+    def _invalidate_market(self):
+        self._market_generation += 1
+        self._market_snapshot_at = 0.0
+
+    async def cog_load(self):
+        # One launch sweep of registered profiles, never Discord's full member list.
+        try:
+            users = await asyncio.to_thread(load_users)
+            for uid, profile in users.items():
+                if not MG.needs_cleanup(profile):
+                    continue
+                try:
+                    restored, pending = await mutate_user(int(uid), MG.cleanup, touch=False)
+                    if pending:
+                        logger.warning("Marketplace cleanup: %s escrow recovery pending for %s", pending, uid)
+                    if restored:
+                        logger.info("Marketplace cleanup: returned %s listing(s) for %s", restored, uid)
+                except Exception:
+                    logger.exception("Marketplace cleanup failed for %s; invalid prices remain blocked", uid)
+        except Exception:
+            logger.exception("Marketplace startup scan failed; invalid prices remain blocked")
+
+    async def _listings(self):
+        # One shared short-lived snapshot for all guilds; concurrent requests
+        # coalesce instead of walking the guild and creating profiles.
+        async with self._market_lock:
+            if self._market_snapshot_at and time.monotonic() - self._market_snapshot_at < 30:
+                return self._market_snapshot
+            generation = self._market_generation
+            users = await asyncio.to_thread(load_users)
+            result = []
+            for uid, profile in users.items():
+                try:
+                    uid = int(uid)
+                except (ValueError, TypeError):
+                    continue
+                if MG.restricted(profile):
+                    continue
+                for listing in profile.get("marketplace_listings") or []:
+                    if MG.valid_price(listing):
+                        result.append((uid, {"bey_name": listing["bey_name"],
+                                                   "price": MG.parse_price(listing["price"])}))
+            self._market_snapshot = result
+            if generation == self._market_generation:
+                self._market_snapshot_at = time.monotonic()
+            return result
+
 
     # ── ;sellbey <bey name> <price> ───────────────────────────────────────────
 
@@ -1483,28 +1537,42 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
             "Example:\n"
             "  ;sellbey Dynamite Belial 8000\n\n"
             "A 5% marketplace fee is taken from the sale price when it sells.\n"
+            "Maximum 10 active listings. " + MG.PRICE_RULES + "\n"
             "You cannot list your currently equipped Bey.\n"
             "Use `;cancellisting <bey name>` to pull the listing."
         ),
         brief="List a Bey for sale 🏷️",
     )
+    @commands.cooldown(1, 5, commands.BucketType.user)
+    @commands.max_concurrency(1, per=commands.BucketType.user, wait=False)
     async def sellbey(self, ctx: commands.Context, *, args: str) -> None:
         # Parse last token as price, rest as bey name
         parts = args.rsplit(" ", 1)
-        if len(parts) != 2 or not parts[1].isdigit():
+        if len(parts) != 2 or MG.parse_price(parts[1]) is None:
             return await ctx.send(
                 "❌ Usage: `;sellbey <bey name> <price>`\n"
                 "Example: `;sellbey Dynamite Belial 8000`"
             )
         bey_name_input = parts[0].strip()
-        price          = int(parts[1])
+        price = MG.parse_price(parts[1])
+        cap = MG.price_cap(bey_name_input)
+
+        if price > cap:
+            def penalize(current):
+                MG.restrict(current)
+                return MG.timeout_message(current)
+            message = await mutate_user(ctx.author.id, penalize)
+            self._invalidate_market()
+            return await ctx.send(f"❌ Maximum listing price for this Bey is **{MG.format_price(cap)} coins**.\n" + message)
 
         if price < MARKETPLACE_MIN:
             return await ctx.send(
-                f"❌ Minimum listing price is **{MARKETPLACE_MIN:,} coins**."
+                f"❌ Minimum listing price is **{MG.format_price(MARKETPLACE_MIN)} coins**."
             )
 
         profile   = await get_user(ctx.author.id)
+        if MG.restricted(profile):
+            return await ctx.send(MG.timeout_message(profile))
         # Reconciliation normalizes both legacy dictionary and string copies.
         inventory = [e["name"] for e in profile.get("bey_instances", [])]
 
@@ -1536,6 +1604,10 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
 
         from utils.bey_components import detach_bey
         def create_listing(current):
+            if MG.restricted(current):
+                raise ValueError(MG.timeout_message(current))
+            if len(current.get("marketplace_listings") or []) >= MG.MAX_LISTINGS:
+                raise ValueError(f"Maximum {MG.MAX_LISTINGS} active listings. Cancel one before listing another.")
             cur_count = sum(1 for e in current.get("bey_instances", [])
                             if e["name"].casefold() == match.casefold())
             slot_num = is_equipped_in_deck(current, name=match)
@@ -1548,15 +1620,17 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
             listings.append({"bey_name": match, "price": price,
                              "listed_at": datetime.now(timezone.utc).isoformat(),
                              "component_bundle": bundle})
+            bump_shop_rewards_revision(current)
         try:
             await mutate_user(ctx.author.id, create_listing)
         except ValueError as exc:
             return await ctx.send(f"❌ {exc}")
 
-        fee = int(price * MARKETPLACE_FEE)
+        self._invalidate_market()
+        fee = price // 20
         await ctx.send(
-            f"🏷️ **{match}** listed for **{price:,} coins**!\n"
-            f"You'll receive **{price - fee:,} coins** after the 5% fee when it sells.\n"
+            f"🏷️ **{match}** listed for **{MG.format_price(price)} coins**!\n"
+            f"You'll receive **{MG.format_price(price - fee)} coins** after the 5% fee when it sells.\n"
             f"Use `;cancellisting {match}` to remove the listing."
         )
 
@@ -1568,6 +1642,7 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
         help="Cancel your marketplace listing for a Bey and return it to your inventory.\n\nExample: ;cancellisting Dynamite Belial",
         brief="Cancel a Bey listing ❌",
     )
+    @commands.cooldown(1, 3, commands.BucketType.user)
     async def cancellisting(self, ctx: commands.Context, *, bey_name: str) -> None:
         profile  = await get_user(ctx.author.id)
         listings = profile.get("marketplace_listings", [])
@@ -1578,22 +1653,19 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
                 f"❌ No active listing found for **{bey_name}**."
             )
 
-        from utils.bey_components import attach_bey
         def cancel(current):
             listing = next((l for l in current.get("marketplace_listings", [])
                             if l["bey_name"].casefold() == bey_name.casefold()), None)
             if not listing:
                 raise ValueError("Listing is no longer available.")
-            if listing.get("component_bundle"):
-                attach_bey(current, listing["component_bundle"])
-            else:
-                current.setdefault("inventory", []).append(listing["bey_name"])
-            current["marketplace_listings"].remove(listing)
+            MG.restore_listing(current, listing)
+            bump_shop_rewards_revision(current)
         try:
             await mutate_user(ctx.author.id, cancel)
         except ValueError as exc:
             return await ctx.send(f"❌ {exc}")
 
+        self._invalidate_market()
         await ctx.send(
             f"↩️ Listing for **{match['bey_name']}** cancelled.\n"
             f"It's been returned to your inventory."
@@ -1610,25 +1682,32 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
         ),
         brief="Browse the player marketplace 🏪",
     )
+    @commands.guild_only()
+    @commands.cooldown(1, 10, commands.BucketType.user)
+    @commands.max_concurrency(1, per=commands.BucketType.user, wait=False)
     async def marketplace(self, ctx: commands.Context) -> None:
+        profile = await get_user(ctx.author.id)
+        if MG.restricted(profile):
+            return await ctx.send(MG.timeout_message(profile))
         all_listings: list[tuple[discord.Member, dict]] = []
-
-        # guild.members only contains cached members; fetch_members ensures complete coverage.
-        # Requires the server Members Intent to be enabled in the bot's configuration.
-        async for member in ctx.guild.fetch_members(limit=None):
-            if member.bot:
-                continue
-            profile  = await get_user(member.id)
-            listings = profile.get("marketplace_listings")
-            if not listings:
-                continue
-            for listing in listings:
+        members = {}
+        for uid, listing in await self._listings():
+            if uid not in members:
+                member = ctx.guild.get_member(uid)
+                if member is None and not ctx.guild.chunked:
+                    try:
+                        member = await ctx.guild.fetch_member(uid)
+                    except discord.HTTPException:
+                        member = None
+                members[uid] = member
+            member = members[uid]
+            if member is not None and not member.bot:
                 all_listings.append((member, listing))
 
         if not all_listings:
             return await ctx.send(
                 "🏪 The marketplace is empty right now.\n"
-                "List your own Beys with `;sellbey <bey name> <price>`!"
+                "List your own Beys with `;sellbey <bey name> <price>`!\n" + MG.PRICE_RULES
             )
 
         # Sort cheapest first
@@ -1645,7 +1724,7 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
                 description=(
                     "Beys listed for sale by other players.\n"
                     "`;buybey @seller <bey name>` to purchase.\n"
-                    "──────────────────────────────────────"
+                    + MG.PRICE_RULES + "\n──────────────────────────────────────"
                 ),
                 color=discord.Color.purple(),
             )
@@ -1654,7 +1733,7 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
                 rarity      = bey_data.get("rarity", "Common")
                 r_emoji     = RARITY_EMOJIS.get(rarity, "⚪")
                 embed.add_field(
-                    name=f"{r_emoji} {listing['bey_name']} — **{listing['price']:,} coins**",
+                    name=f"{r_emoji} {listing['bey_name']} — **{MG.format_price(listing['price'])} coins**",
                     value=f"Seller: {seller.display_name} | Rarity: {rarity}",
                     inline=False,
                 )
@@ -1678,6 +1757,8 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
         ),
         brief="Buy a Bey from another player 🛒",
     )
+    @commands.cooldown(1, 5, commands.BucketType.user)
+    @commands.max_concurrency(1, per=commands.BucketType.user, wait=False)
     async def buybey(self, ctx: commands.Context, seller: discord.Member, *, bey_name: str) -> None:
         if seller.id == ctx.author.id:
             return await ctx.send("❌ You can't buy your own listing!")
@@ -1692,6 +1773,10 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
         def complete_sale(profiles: dict[str, dict]) -> dict:
             seller_profile = profiles[str(seller.id)]
             buyer_profile = profiles[str(ctx.author.id)]
+            if MG.restricted(buyer_profile):
+                raise SaleRejected(MG.timeout_message(buyer_profile))
+            if MG.restricted(seller_profile):
+                raise SaleRejected("seller_restricted")
             listings = seller_profile.get("marketplace_listings", [])
             listing = next(
                 (item for item in listings
@@ -1701,16 +1786,16 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
             if listing is None:
                 raise SaleRejected("sold")
 
-            price = int(listing.get("price", 0))
+            price = MG.parse_price(listing.get("price"))
             buyer_coins = int(buyer_profile.get("coins", 0))
-            if price < MARKETPLACE_MIN:
+            if not MG.valid_price(listing):
                 raise SaleRejected("invalid")
             if buyer_coins < price:
                 raise SaleRejected(f"coins:{price}:{buyer_coins}")
             if not _inv_can_add(buyer_profile):
                 raise SaleRejected("full")
 
-            fee = int(price * MARKETPLACE_FEE)
+            fee = price // 20
             payout = price - fee
             listings.remove(listing)
             seller_profile["marketplace_listings"] = listings
@@ -1724,6 +1809,8 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
                     raise SaleRejected(f"components:{exc}") from exc
             else:
                 buyer_profile.setdefault("inventory", []).append(listing["bey_name"])
+            bump_shop_rewards_revision(seller_profile)
+            bump_shop_rewards_revision(buyer_profile)
             return {"listing": dict(listing), "price": price, "payout": payout}
 
         try:
@@ -1732,7 +1819,9 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
             )
         except SaleRejected as exc:
             reason = str(exc)
-            if reason == "sold":
+            if reason.startswith("🛑"):
+                return await ctx.send(reason)
+            if reason in ("sold", "seller_restricted"):
                 return await ctx.send(
                     f"❌ **{bey_name}** is no longer available. Check `;marketplace`."
                 )
@@ -1744,14 +1833,15 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
                 _, price_text, coins_text = reason.split(":")
                 price, buyer_coins = int(price_text), int(coins_text)
                 return await ctx.send(
-                    f"❌ This Bey costs **{price:,} coins** but you only have "
-                    f"**{buyer_coins:,}**. Short by **{price - buyer_coins:,} coins**."
+                    f"❌ This Bey costs **{MG.format_price(price)} coins** but you only have "
+                    f"**{MG.format_price(buyer_coins)}**. Short by **{MG.format_price(price - buyer_coins)} coins**."
                 )
             if reason.startswith("components:"):
                 return await ctx.send(f"❌ {reason.split(':', 1)[1]}")
             logger.error("Rejected invalid marketplace listing from seller %s", seller.id)
             return await ctx.send("❌ This listing is invalid and cannot be purchased.")
 
+        self._invalidate_market()
         listing = sale["listing"]
         price = sale["price"]
         seller_payout = sale["payout"]
@@ -1764,9 +1854,9 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
             title="🤝 Marketplace Sale!",
             description=(
                 f"{ctx.author.mention} bought {r_emoji} **{listing['bey_name']}** "
-                f"from {seller.mention} for **{price:,} coins**!\n\n"
-                f"💰 {ctx.author.display_name} paid: **{price:,} coins**\n"
-                f"💸 {seller.display_name} received: **{seller_payout:,} coins** *(after 5% fee)*"
+                f"from {seller.mention} for **{MG.format_price(price)} coins**!\n\n"
+                f"💰 {ctx.author.display_name} paid: **{MG.format_price(price)} coins**\n"
+                f"💸 {seller.display_name} received: **{MG.format_price(seller_payout)} coins** *(after 5% fee)*"
             ),
             color=discord.Color.green(),
         )
