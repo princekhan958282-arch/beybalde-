@@ -17,11 +17,14 @@ way `;giveavatar` and `blade:` already are, rather than a dropdown of names.
 
 from __future__ import annotations
 
+import logging
 from typing import Optional
 
 import discord
 
 from . import redeem as R
+
+log = logging.getLogger(__name__)
 
 
 class _AddModal(discord.ui.Modal):
@@ -50,6 +53,63 @@ class _AddModal(discord.ui.Modal):
         self.view_ref.rewards.extend(rewards)
         self.view_ref.note_line = f"✅ Added {R.describe(rewards)}."
         await self.view_ref.refresh(interaction)
+
+
+class _BeyRewardModal(discord.ui.Modal, title="Add a Beyblade gift"):
+    """Choose name, starting level, amount and (admin only) Corruption together."""
+
+    def __init__(self, view: "CodeBuilderView") -> None:
+        super().__init__()
+        self.view_ref = view
+        self.name = discord.ui.TextInput(placeholder="e.g. Dranzer", max_length=100)
+        self.level = discord.ui.TextInput(default="1", max_length=3)
+        self.add_item(discord.ui.Label(text="Beyblade name or ID", component=self.name))
+        self.add_item(discord.ui.Label(text="Bey level (1–100)", component=self.level))
+        self.quantity = None
+        self.corruption = None
+        if view.can_issue_corruption:
+            self.quantity = discord.ui.TextInput(default="1", max_length=4)
+            self.add_item(discord.ui.Label(text="Quantity (1–2000)", component=self.quantity))
+            from utils import corruption_awards as CA
+            self.corruption = discord.ui.Select(
+                placeholder="Choose Corruption level", min_values=1, max_values=1,
+                options=[discord.SelectOption(label=label, value=key, default=key == CA.NORMAL)
+                         for key, label in CA.choices()])
+            self.add_item(discord.ui.Label(text="Corruption level", component=self.corruption))
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        view = self.view_ref
+        if not await view.guard(interaction):
+            return
+        name = str(self.name.value or "").strip()
+        level = str(self.level.value or "").strip()
+        if not name or any(delimiter in name for delimiter in ("@", "#", "*", ",")):
+            return await interaction.response.send_message(
+                "❌ Use only the Beyblade name or ID here.", ephemeral=True)
+        if not level.isascii() or not level.isdecimal() or not 1 <= int(level) <= 100:
+            return await interaction.response.send_message(
+                "❌ Bey level must be from 1 to 100.", ephemeral=True)
+        spec = f"blade:{name}@{level}"
+        if self.corruption is not None:
+            if not view.can_issue_corruption:
+                return await interaction.response.send_message(
+                    "🔒 Admin access is required.", ephemeral=True)
+            from utils import corruption_awards as CA
+            spec += f"#{self.corruption.values[0] if self.corruption.values else CA.NORMAL}"
+            spec += f"*{str(self.quantity.value or '').strip()}"
+        rewards, error = R.parse_rewards(spec, max_rarity=view.max_rarity,
+                                         allow_corruption=view.can_issue_corruption)
+        if not error:
+            try:
+                R.validate_bey_quantities(view.rewards + rewards,
+                                          allow_bulk=view.can_issue_corruption)
+            except ValueError as exc:
+                error = str(exc)
+        if error:
+            return await interaction.response.send_message(f"❌ {error}", ephemeral=True)
+        view.rewards.extend(rewards)
+        view.note_line = f"✅ Added {R.describe(rewards)}."
+        await view.refresh(interaction)
 
 
 class _CardModal(discord.ui.Modal):
@@ -100,6 +160,7 @@ class _BeyLevelModal(discord.ui.Modal, title="Set gift Bey level"):
     def __init__(self, view: "CodeBuilderView", current_level: int = 1) -> None:
         super().__init__()
         self.view_ref = view
+        self.reward = next((r for r in reversed(view.rewards) if r.get("kind") == "blade"), None)
         self.level = discord.ui.TextInput(
             label="Bey level (1-100)",
             placeholder="e.g. 75",
@@ -110,15 +171,17 @@ class _BeyLevelModal(discord.ui.Modal, title="Set gift Bey level"):
         self.add_item(self.level)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
+        if not await self.view_ref.guard(interaction):
+            return
         raw = str(self.level.value or "").strip()
         if not raw.isdigit() or not 1 <= int(raw) <= 100:
             return await interaction.response.send_message(
                 "❌ Bey level must be a number from 1 to 100.", ephemeral=True)
         blade = next((r for r in reversed(self.view_ref.rewards)
                       if r.get("kind") == "blade"), None)
-        if blade is None:
+        if blade is None or blade is not self.reward:
             return await interaction.response.send_message(
-                "❌ Add a Beyblade reward first, then set its level.", ephemeral=True)
+                "❌ That Bey reward changed. Open the level picker again.", ephemeral=True)
         blade["level"] = int(raw)
         self.view_ref.note_line = (
             f"🎚️ **{blade['value']}** gift level set to **Lv.{int(raw)}**.")
@@ -172,6 +235,8 @@ class _MetaModal(discord.ui.Modal, title="Code details"):
         self.add_item(self.note)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
+        if not await self.view_ref.guard(interaction):
+            return
         uses_raw = str(self.uses.value or "").strip()
         days_raw = str(self.days.value or "").strip()
         self.view_ref.uses = int(uses_raw) if uses_raw.isdigit() else 0
@@ -192,8 +257,9 @@ class RewardKindSelect(discord.ui.Select):
     ]
 
     def __init__(self, view: "CodeBuilderView") -> None:
-        options = [discord.SelectOption(label=label, value=kind)
-                   for kind, label, _f, _p in self.KINDS]
+        options = [discord.SelectOption(
+            label="🌀 Beyblade (quantity / Corruption)" if kind == "blade" and view.can_issue_corruption else label,
+            value=kind) for kind, label, _f, _p in self.KINDS]
         options.append(discord.SelectOption(label="🐉 Bit Beast", value="bitbeast"))
         if not getattr(view, "max_rarity", None):
             options.append(discord.SelectOption(label="👹 Boss bey copy", value="bossbey"))
@@ -204,6 +270,8 @@ class RewardKindSelect(discord.ui.Select):
         if not await self.view_ref.guard(interaction):
             return
         kind = self.values[0]
+        if kind == "blade":
+            return await interaction.response.send_modal(_BeyRewardModal(self.view_ref))
         if kind == "bossbey":
             return await interaction.response.send_modal(_BossBeyModal(self.view_ref))
         if kind == 'avatar':
@@ -222,8 +290,9 @@ class _BeyCorruptionSelect(discord.ui.Select):
         from utils import corruption_awards as CA
         self.view_ref = view
         self.reward = reward
-        chosen = reward.get("corruption") or CA.NORMAL
-        super().__init__(placeholder="Corruption form for last Bey (optional)", row=2,
+        chosen = (reward or {}).get("corruption") or CA.NORMAL
+        super().__init__(placeholder=("Corruption form for last Bey" if reward else "Corruption — add a Beyblade first"),
+                         disabled=reward is None, row=2,
                          options=[discord.SelectOption(label=label, value=key, default=key == chosen)
                                   for key, label in CA.choices()])
 
@@ -233,7 +302,7 @@ class _BeyCorruptionSelect(discord.ui.Select):
         if not self.view_ref.can_issue_corruption:
             return await interaction.response.send_message("Corruption rewards are available only through /admin.", ephemeral=True)
         latest = next((r for r in reversed(self.view_ref.rewards) if r.get("kind") == "blade"), None)
-        if latest is not self.reward:
+        if latest is None or latest is not self.reward:
             return await interaction.response.send_message("That reward selection changed. Pick its form again.", ephemeral=True)
         from utils import corruption_awards as CA
         from utils.character_registry import REGISTRY
@@ -262,6 +331,7 @@ class CodeBuilderView(discord.ui.View):
         self.days = 0
         self.note = ""
         self.note_line = ""
+        self._created = False
         self.rebuild()
 
     @property
@@ -274,10 +344,13 @@ class CodeBuilderView(discord.ui.View):
     async def guard(self, interaction: discord.Interaction) -> bool:
         from cogs.admin import actions as A
         allowed = (
-            A.is_staff(interaction.user)
+            A.is_owner(interaction.user) or A.is_staff(interaction.user)
             if self.scope == "staff" or self.max_rarity
-            else A.is_admin(interaction.user)
+            else A.is_owner(interaction.user)
         )
+        if self._created:
+            await interaction.response.send_message("This code is already created.", ephemeral=True)
+            return False
         if interaction.user.id != self.invoker_id or not allowed:
             await interaction.response.send_message("That panel isn't yours.",
                                                     ephemeral=True)
@@ -290,15 +363,17 @@ class CodeBuilderView(discord.ui.View):
         for item in (self.bey_level, self.details, self.clear_rewards, self.create_code_btn):
             self.add_item(item)
         blade = next((r for r in reversed(self.rewards) if r.get("kind") == "blade"), None)
-        if self.can_issue_corruption and blade is not None:
+        if self.can_issue_corruption:
             self.add_item(_BeyCorruptionSelect(self, blade))
 
     def embed(self) -> discord.Embed:
         e = discord.Embed(title="🎟️  Build a gift code", colour=0x9B59B6)
         if self.max_rarity:
             e.description = f"Tier limit: up to **{self.max_rarity}** only."
+        elif self.can_issue_corruption:
+            e.description = "Choose **Beyblade** to select its level, quantity (up to 2,000), and Corruption form."
         e.add_field(name="Rewards so far",
-                    value=R.describe(self.rewards) if self.rewards
+                    value=R.describe(self.rewards)[:1024] if self.rewards
                     else "none yet — pick one below",
                     inline=False)
         e.add_field(name="Uses", value=("unlimited" if not self.uses else str(self.uses)),
@@ -313,13 +388,21 @@ class CodeBuilderView(discord.ui.View):
 
     async def refresh(self, interaction: discord.Interaction) -> None:
         self.rebuild()
+        await self.deliver(interaction, self.embed())
+
+    async def deliver(self, interaction: discord.Interaction, embed: discord.Embed) -> None:
+        """Do not hide a successful selection or minted code after a failed edit."""
         try:
             if interaction.response.is_done():
-                await interaction.edit_original_response(embed=self.embed(), view=self)
+                await interaction.edit_original_response(embed=embed, view=self)
             else:
-                await interaction.response.edit_message(embed=self.embed(), view=self)
-        except Exception:                                    # noqa: BLE001
-            pass
+                await interaction.response.edit_message(embed=embed, view=self)
+        except discord.HTTPException:
+            log.warning("Gift-code panel edit failed; sending a private replacement", exc_info=True)
+            if interaction.response.is_done():
+                await interaction.followup.send(embed=embed, view=self, ephemeral=True)
+            else:
+                await interaction.response.send_message(embed=embed, view=self, ephemeral=True)
 
     async def on_timeout(self) -> None:
         for child in self.children:
@@ -369,6 +452,7 @@ class CodeBuilderView(discord.ui.View):
         except ValueError as exc:
             self.note_line = f"❌ {exc}"
             return await self.refresh(interaction)
+        self._created = True
         e = discord.Embed(
             title="🎟️  Code created", colour=0x2ECC71,
             description=f"## `{R._pretty(key)}`\n\n{R.describe(entry['rewards'])}")
@@ -384,10 +468,6 @@ class CodeBuilderView(discord.ui.View):
         for child in self.children:
             child.disabled = True
         try:
-            if interaction.response.is_done():
-                await interaction.edit_original_response(embed=e, view=self)
-            else:
-                await interaction.response.edit_message(embed=e, view=self)
-        except Exception:                                    # noqa: BLE001
-            pass
-        self.stop()
+            await self.deliver(interaction, e)
+        finally:
+            self.stop()

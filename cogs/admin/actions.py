@@ -1144,7 +1144,7 @@ async def _t_ban(ctx: ActionCtx) -> Result:
 #  🎟️  Codes
 # ══════════════════════════════════════════════════════════════════════════════
 
-@register("code_create", "Create a redeem code",
+@register("code_create", "Create a code (advanced text)",
           "type a spec: coins:5000 blade:Name@LEVEL avatar:Name bitbeast:Name bossbey:Name uses:100 days:7",
           "codes", needs=("text",), staff_allowed=True)
 async def _code_create(ctx: ActionCtx) -> Result:
@@ -1193,7 +1193,7 @@ async def _code_create(ctx: ActionCtx) -> Result:
     return Result(embed=e)
 
 
-@register("code_builder", "Build a code (picker)",
+@register("code_builder", "Create a gift code (picker)",
           "pick rewards from a menu instead of typing a spec",
           "codes", staff_allowed=True)
 async def _code_builder(ctx: ActionCtx) -> Result:
