@@ -135,14 +135,16 @@ class Originals(unittest.TestCase):
         blade = get_beyblade(boss_info.REGISTRY['lionheart']['name'])
         s.blades[P] = blade
         dealt, taken = s.ability._fire('on_take_damage', P, E, blade, 'attack', 'loss', 100, 0, [])
-        self.assertEqual((dealt, taken), (94, 45))
-        self.assertEqual(s.ability.counters[(P, 'lionheart_reprisal')], 22)
+        self.assertEqual((dealt, taken), (92, 55))
+        self.assertNotIn((P, 'lionheart_reprisal'), s.ability.counters)
+        s.ability.commit_damage_received(P, E, blade, 'attack', 'loss', dealt, [])
+        self.assertEqual(s.ability.counters[(P, 'lionheart_reprisal')], 27)
         dealt, _ = s.ability._fire('on_special', P, E, blade, 'special', 'win', 100, 0, [])
-        self.assertEqual(dealt, 122)
+        self.assertEqual(dealt, 127)
         self.assertEqual(s.ability.counters[(P, 'lionheart_reprisal')], 0)
         s.hp[P] = 500
         s.ability._fire('passive', P, E, blade, 'attack', 'win', 0, 0, [])
-        self.assertEqual(s.hp[P], 700)
+        self.assertEqual(s.hp[P], 800)
 
 
 class Encounters(unittest.IsolatedAsyncioTestCase):

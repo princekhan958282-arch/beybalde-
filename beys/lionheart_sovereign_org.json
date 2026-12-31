@@ -15,7 +15,7 @@
   "abilities": [
     {
       "name": "Mane of Iron",
-      "description": "Incoming hits build resistance: 6% per plate, up to 5 plates (30%). Reflect 45 damage when hit.",
+      "description": "Incoming hits build armor: 8% damage resistance per plate, maximum 5 plates (40%). Reflect 45 damage plus 10% of actual HP damage taken on every landed hit.",
       "trigger": "passive",
       "chain": [],
       "passive_dmg_reduction": 30,
@@ -27,7 +27,7 @@
             {
               "op": "stacking_resist",
               "name": "lionheart_plates",
-              "per_stack": 6,
+              "per_stack": 8,
               "max": 5
             },
             {
@@ -35,26 +35,38 @@
               "value": 45
             }
           ]
+        },
+        {
+          "when": "on_take_damage",
+          "do": [
+            {
+              "op": "reflect_pct",
+              "value": 10
+            }
+          ],
+          "legacy_boss_omit": true
         }
       ]
     },
     {
       "name": "Pride's Reprisal",
-      "description": "Each incoming hit banks 22 bonus damage for your next Special, up to 520.",
+      "description": "Banks 30% of actual HP damage received from enemy Attacks and Specials for the next Special, up to 900. No energy is banked from blocked or dodged hits.",
       "trigger": "passive",
       "chain": [],
       "special_bonus_damage": 22,
       "rules": [
         {
-          "when": "on_take_damage",
+          "when": "on_damage_received",
           "do": [
             {
               "op": "gain_counter",
               "name": "lionheart_reprisal",
-              "amount": 22,
-              "max": 520
+              "max": 900,
+              "damage_pct": 30,
+              "label": "Stored damage"
             }
-          ]
+          ],
+          "legacy_boss_omit": true
         },
         {
           "when": "on_special",
@@ -70,7 +82,7 @@
     },
     {
       "name": "Heart of the Pride",
-      "description": "Once per battle below 55% HP, restore 20% maximum HP and gain 35% damage resistance for 4 turns.",
+      "description": "Once per battle below 55% HP, restore 30% maximum HP and gain 35% damage resistance for 4 turns.",
       "trigger": "passive",
       "chain": [],
       "rules": [
@@ -86,7 +98,7 @@
           "do": [
             {
               "op": "heal_pct",
-              "value": 20
+              "value": 30
             },
             {
               "op": "reduce_damage_pct_turns",
@@ -100,7 +112,7 @@
   ],
   "special_move": {
     "name": "HEART OF THE PRIDE",
-    "description": "Every plate it is still wearing answers at once, and the stadium goes quiet under it.",
+    "description": "Every plate answers at once. Deals base true damage plus up to 900 bonus damage stored by Pride’s Reprisal.",
     "hits": 1,
     "damage_per_hit": 153,
     "total_damage": 153,
@@ -126,7 +138,7 @@
   },
   "ability": {
     "name": "Mane of Iron",
-    "description": "Incoming hits build resistance: 6% per plate, up to 5 plates (30%). Reflect 45 damage when hit.",
+    "description": "Incoming hits build armor: 8% damage resistance per plate, maximum 5 plates (40%). Reflect 45 damage plus 10% of actual HP damage taken on every landed hit.",
     "trigger": "passive",
     "chain": [],
     "passive_dmg_reduction": 30,
@@ -138,7 +150,7 @@
           {
             "op": "stacking_resist",
             "name": "lionheart_plates",
-            "per_stack": 6,
+            "per_stack": 8,
             "max": 5
           },
           {
@@ -146,6 +158,16 @@
             "value": 45
           }
         ]
+      },
+      {
+        "when": "on_take_damage",
+        "do": [
+          {
+            "op": "reflect_pct",
+            "value": 10
+          }
+        ],
+        "legacy_boss_omit": true
       }
     ]
   },
