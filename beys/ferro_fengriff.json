@@ -16,9 +16,10 @@
   "ability": {
     "name": "Wolf Fang Attack",
     "trigger": "passive",
-    "description": "Uses four aggressive blades for upper attacks and smash attacks. Designed to knock opponents off balance and out of the stadium. Fast and fun to use, but not known for great stamina or defense.",
-    "passive_atk_bonus": 8,
-    "knockout_chance_bonus": 0.1
+    "description": "Wolf Fang Attack grants +18 ATK, 15% extra damage on Attack and Special, and retains its 10% knockout chance bonus.",
+    "passive_atk_bonus": 18,
+    "knockout_chance_bonus": 0.1,
+    "smash_dmg_amp_pct": 0.15
   },
   "special_move": {
     "name": "Fenrir Fang",
@@ -34,9 +35,10 @@
     {
       "name": "Wolf Fang Attack",
       "trigger": "passive",
-      "description": "Uses four aggressive blades for upper attacks and smash attacks. Designed to knock opponents off balance and out of the stadium. Fast and fun to use, but not known for great stamina or defense.",
-      "passive_atk_bonus": 8,
-      "knockout_chance_bonus": 0.1
+      "description": "Wolf Fang Attack grants +18 ATK, 15% extra damage on Attack and Special, and retains its 10% knockout chance bonus.",
+      "passive_atk_bonus": 18,
+      "knockout_chance_bonus": 0.1,
+      "smash_dmg_amp_pct": 0.15
     }
   ],
   "spin_direction": "Right",

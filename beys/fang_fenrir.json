@@ -16,9 +16,10 @@
   "ability": {
     "name": "Wolf Fang Assault",
     "trigger": "passive",
-    "description": "Fang Fenrir uses sharp upper-attack blades designed to lift opponents and knock them off balance. Its aggressive shape focuses on fast, hard-hitting attacks.",
-    "passive_atk_bonus": 8,
-    "upper_attack_lift_chance": 0.15
+    "description": "Wolf Fang Assault grants +18 ATK and reduces stamina costs by 10%. Its upper-attack effect is retained.",
+    "passive_atk_bonus": 18,
+    "upper_attack_lift_chance": 0.15,
+    "stamina_drain_reduction_pct": 0.1
   },
   "special_move": {
     "name": "Fenrir Fang",
@@ -34,9 +35,10 @@
     {
       "name": "Wolf Fang Assault",
       "trigger": "passive",
-      "description": "Fang Fenrir uses sharp upper-attack blades designed to lift opponents and knock them off balance. Its aggressive shape focuses on fast, hard-hitting attacks.",
-      "passive_atk_bonus": 8,
-      "upper_attack_lift_chance": 0.15
+      "description": "Wolf Fang Assault grants +18 ATK and reduces stamina costs by 10%. Its upper-attack effect is retained.",
+      "passive_atk_bonus": 18,
+      "upper_attack_lift_chance": 0.15,
+      "stamina_drain_reduction_pct": 0.1
     }
   ],
   "spin_direction": "Right",

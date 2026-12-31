@@ -16,21 +16,21 @@
   "ability": {
     "name": "Soul Hunt",
     "trigger": "on_attack_win",
-    "description": "Each Attack win steals 0.5 Stamina from the enemy and heals 25 HP. Every 3 successful hunts: +25 ATK for 3 turns and apply 2 Burn stacks (15 dmg/stack/turn for 3 turns). If the stamina steal empties the enemy's stamina pool, Hollow Deathscyther executes them for 45 true damage.",
-    "heal_per_drain": 25,
+    "description": "Each Attack win steals 1 Stamina from the enemy and heals 45 HP. Every 3 successful hunts: +25 ATK for 3 turns and apply 2 Burn stacks (15 dmg/stack/turn for 3 turns). If the stamina steal empties the enemy's stamina pool, Hollow Deathscyther executes them for 45 true damage.",
+    "heal_per_drain": 45,
     "streak_threshold": 3,
     "streak_attack_boost": 25,
     "streak_attack_duration": 3,
     "streak_burn_stacks": 2,
     "streak_burn_dmg": 15,
     "streak_burn_duration": 3,
-    "stamina_steal": 0.5,
+    "stamina_steal": 1.0,
     "scythe_execute_true_dmg": 45,
     "chain": [
       {
         "condition": "always",
         "effect": "heal_pct",
-        "value": 0.0214,
+        "value": 0.0385,
         "once": false
       },
       {
@@ -58,21 +58,21 @@
     {
       "name": "Soul Hunt",
       "trigger": "on_attack_win",
-      "description": "Each Attack win steals 0.5 Stamina from the enemy and heals 25 HP. Every 3 successful hunts: +25 ATK for 3 turns and apply 2 Burn stacks (15 dmg/stack/turn for 3 turns). If the stamina steal empties the enemy's stamina pool, Hollow Deathscyther executes them for 45 true damage.",
-      "heal_per_drain": 25,
+      "description": "Each Attack win steals 1 Stamina from the enemy and heals 45 HP. Every 3 successful hunts: +25 ATK for 3 turns and apply 2 Burn stacks (15 dmg/stack/turn for 3 turns). If the stamina steal empties the enemy's stamina pool, Hollow Deathscyther executes them for 45 true damage.",
+      "heal_per_drain": 45,
       "streak_threshold": 3,
       "streak_attack_boost": 25,
       "streak_attack_duration": 3,
       "streak_burn_stacks": 2,
       "streak_burn_dmg": 15,
       "streak_burn_duration": 3,
-      "stamina_steal": 0.5,
+      "stamina_steal": 1.0,
       "scythe_execute_true_dmg": 45,
       "chain": [
         {
           "condition": "always",
           "effect": "heal_pct",
-          "value": 0.0214,
+          "value": 0.0385,
           "once": false
         },
         {

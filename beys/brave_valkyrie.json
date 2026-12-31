@@ -16,16 +16,16 @@
   "ability": {
     "name": "Last Stand",
     "trigger": "passive",
-    "description": "When HP falls below 40%, Attack and Special damage are increased by 40%. Also heals 20 HP the first time this threshold is crossed.",
-    "hp_threshold": 0.4,
-    "damage_boost": 0.4,
-    "once_heal": 20,
+    "description": "When HP falls below 50%, Attack and Special damage increase by 50%. Heal 60 HP once per battle when the threshold is crossed.",
+    "hp_threshold": 0.5,
+    "damage_boost": 0.5,
+    "once_heal": 60,
     "chain": [
       {
         "condition": "hp_below",
-        "threshold": 0.4,
+        "threshold": 0.5,
         "effect": "heal_pct",
-        "value": 0.0286,
+        "value": 0.0857,
         "once": true
       }
     ]
@@ -46,16 +46,16 @@
     {
       "name": "Last Stand",
       "trigger": "passive",
-      "description": "When HP falls below 40%, Attack and Special damage are increased by 40%. Also heals 20 HP the first time this threshold is crossed.",
-      "hp_threshold": 0.4,
-      "damage_boost": 0.4,
-      "once_heal": 20,
+      "description": "When HP falls below 50%, Attack and Special damage increase by 50%. Heal 60 HP once per battle when the threshold is crossed.",
+      "hp_threshold": 0.5,
+      "damage_boost": 0.5,
+      "once_heal": 60,
       "chain": [
         {
           "condition": "hp_below",
-          "threshold": 0.4,
+          "threshold": 0.5,
           "effect": "heal_pct",
-          "value": 0.0286,
+          "value": 0.0857,
           "once": true
         }
       ]

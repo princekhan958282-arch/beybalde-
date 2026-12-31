@@ -16,10 +16,10 @@
   "ability": {
     "name": "Time Shift",
     "trigger": "passive",
-    "description": "Alter Cognite can switch between Attack Mode (aggressive movement and stronger hits) and Stamina Mode (better balance and longer spin time) to adapt to different opponents.",
-    "mode_atk_bonus": 12,
-    "mode_stamina_bonus": 12,
-    "stamina_drain_reduction_pct": 0.12
+    "description": "Time Shift raises its Attack-mode bonus to +18 ATK, Stamina-mode bonus to +20 Stamina, and reduces stamina costs by 18%.",
+    "mode_atk_bonus": 18,
+    "mode_stamina_bonus": 20,
+    "stamina_drain_reduction_pct": 0.18
   },
   "special_move": {
     "name": "Cognite Dive",
@@ -35,10 +35,10 @@
     {
       "name": "Time Shift",
       "trigger": "passive",
-      "description": "Alter Cognite can switch between Attack Mode (aggressive movement and stronger hits) and Stamina Mode (better balance and longer spin time) to adapt to different opponents.",
-      "mode_atk_bonus": 12,
-      "mode_stamina_bonus": 12,
-      "stamina_drain_reduction_pct": 0.12
+      "description": "Time Shift raises its Attack-mode bonus to +18 ATK, Stamina-mode bonus to +20 Stamina, and reduces stamina costs by 18%.",
+      "mode_atk_bonus": 18,
+      "mode_stamina_bonus": 20,
+      "stamina_drain_reduction_pct": 0.18
     }
   ],
   "spin_direction": "Right",

@@ -16,7 +16,7 @@
   "ability": {
     "name": "Stardust Driver / Galaxy Nova",
     "trigger": "on_special",
-    "description": "Pegasus flies into space to channel cosmic energy, combining with the constellation to attack the opponent in a swirling energy blast. Special Move deals bonus cosmic damage with a 40% crit chance for +40 bonus damage.",
+    "description": "Galaxy Nova grants +25 ATK throughout the battle and 15% reduced stamina costs, retaining its cosmic Special bonus.",
     "special_crit_chance": 0.4,
     "special_crit_bonus": 40,
     "chain": [
@@ -28,7 +28,9 @@
         "once": false,
         "_note": "Galaxy Nova: +30% damage amp on special activation"
       }
-    ]
+    ],
+    "passive_atk_bonus": 25,
+    "stamina_drain_reduction_pct": 0.15
   },
   "special_move": {
     "name": "Starblast Attack",
@@ -46,7 +48,7 @@
     {
       "name": "Stardust Driver / Galaxy Nova",
       "trigger": "on_special",
-      "description": "Pegasus flies into space to channel cosmic energy, combining with the constellation to attack the opponent in a swirling energy blast. Special Move deals bonus cosmic damage with a 40% crit chance for +40 bonus damage.",
+      "description": "Galaxy Nova grants +25 ATK throughout the battle and 15% reduced stamina costs, retaining its cosmic Special bonus.",
       "special_crit_chance": 0.4,
       "special_crit_bonus": 40,
       "chain": [
@@ -58,7 +60,9 @@
           "once": false,
           "_note": "Galaxy Nova: +30% damage amp on special activation"
         }
-      ]
+      ],
+      "passive_atk_bonus": 25,
+      "stamina_drain_reduction_pct": 0.15
     }
   ],
   "spin_direction": "Right",
