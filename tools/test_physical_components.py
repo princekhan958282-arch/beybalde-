@@ -237,6 +237,31 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(DB,'USER_STORE',UserStore(self.store.db_path,str(Path(self.temp.name)/'users.json'))):
             self.assertEqual(await DB.get_user(1),p)
 
+    async def test_trade_invalidates_both_stale_profile_snapshots(self):
+        a, b = await DB.get_user(1), await DB.get_user(2)
+        member = lambda uid: SimpleNamespace(id=uid, display_name=str(uid))
+        trade = TradeView(SimpleNamespace(release=lambda *args: None), member(1), member(2))
+        trade.offers = {1: 'Dranzer', 2: 'Draciel F'}
+        with patch('cogs.extras.trade._log_trade'):
+            await trade.complete_trade()
+        self.assertTrue(trade.finished)
+        for uid, stale in ((1, a), (2, b)):
+            with self.assertRaisesRegex(ValueError, 'Stale shop rewards'):
+                await DB.update_user(uid, stale)
+        new_a, new_b = await DB.get_user(1), await DB.get_user(2)
+        self.assertFalse(ids(new_a) & ids(new_b))
+        self.assertEqual(ids(new_a) | ids(new_b), ids(a) | ids(b))
+
+    async def test_trade_locks_offers_during_settlement(self):
+        member = lambda uid: SimpleNamespace(id=uid, display_name=str(uid))
+        trade = TradeView(SimpleNamespace(release=lambda *args: None), member(1), member(2))
+        trade.offers = {1: 'Dranzer', 2: 'Draciel F'}
+        trade.accepted = {1, 2}
+        trade.processing = True
+        self.assertFalse(trade.set_offer(1, 'Victory Valkyrie'))
+        self.assertEqual(trade.offers[1], 'Dranzer')
+        self.assertEqual(trade.accepted, {1, 2})
+
     async def test_actual_trade_command_moves_copy_and_components(self):
         a,b=await DB.get_user(1),await DB.get_user(2)
         union=ids(a)|ids(b)

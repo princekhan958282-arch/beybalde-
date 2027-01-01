@@ -3,12 +3,16 @@ import asyncio
 import logging
 import time
 from uuid import uuid4
+from weakref import WeakValueDictionary
 
 import discord
 from discord.ext import commands, tasks
 from . import avatar_collection as AC, avatar_config as C, avatar_progress as AP
 
 log = logging.getLogger(__name__)
+# Command delivery and recovery can see the same pending reward concurrently.
+# Weak references avoid accumulating a lock for every reward ever issued.
+_delivery_locks = WeakValueDictionary()
 
 
 def enqueue(profile, aid, *, reward_id=None, sell_value=None, channel_id=None, now=None,
@@ -84,10 +88,22 @@ class RewardView(discord.ui.View):
                 custom_id=f"avatar_reward:{reward['id']}:{choice}")
             async def callback(interaction, choice=choice):
                 from utils.database import mutate_user
-                result = await mutate_user(self.owner, lambda p: decide(p, self.reward['id'], choice))
+                # A database queue may exceed Discord's interaction deadline.
+                # Acknowledge first, then save and edit the original message.
+                await interaction.response.defer()
+                try:
+                    result = await mutate_user(self.owner, lambda p: decide(p, self.reward['id'], choice))
+                except AP.PurchaseError as exc:
+                    return await interaction.followup.send(str(exc), ephemeral=True)
+                except Exception:
+                    log.exception("Could not save avatar reward decision %s", self.reward['id'])
+                    return await interaction.followup.send(
+                        "Could not confirm the decision. Check ;avatarrewards or ;myavatars before retrying.",
+                        ephemeral=True,
+                    )
                 for child in self.children:
                     child.disabled = True
-                await interaction.response.edit_message(
+                await interaction.edit_original_response(
                     embed=discord.Embed(title=f"Avatar {result['state']}", colour=0x2ECC71,
                         description=f"{result['name']} · " + (
                             f"{result['sell_value']:,} Beycoins awarded." if result['state'] == 'sell'
@@ -107,22 +123,38 @@ class RewardView(discord.ui.View):
 async def present(bot, owner, reward, destination=None):
     """Send or reattach a saved decision; failures leave it recoverable."""
     from utils.database import get_user, mutate_user
-    if destination is None:
-        if reward.get('channel_id'):
-            destination = bot.get_channel(int(reward['channel_id'])) or await bot.fetch_channel(int(reward['channel_id']))
-        else:
-            user = bot.get_user(owner) or await bot.fetch_user(owner)
-            destination = user.dm_channel or await user.create_dm()
-    view = RewardView(owner, reward)
-    if reward.get('message_id'):
-        bot.add_view(view, message_id=int(reward['message_id']))
-        return
-    profile = await get_user(owner)
-    message = await destination.send(content=f'<@{owner}>', embed=reward_embed(profile, reward), view=view)
-    def record(p):
-        row = p['avatar_rewards'][reward['id']]
-        row.update(message_id=message.id, channel_id=message.channel.id)
-    await mutate_user(owner, record, touch=False)
+    key = (int(owner), str(reward['id']))
+    lock = _delivery_locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _delivery_locks[key] = lock
+    async with lock:
+        # Never trust the detached row passed by a command or a scan. A
+        # previous delivery may already have recorded its persistent view,
+        # or the player may have completed its Keep/Sell decision.
+        profile = await get_user(owner)
+        reward = profile.get('avatar_rewards', {}).get(key[1])
+        if not reward or reward['state'] != 'pending':
+            return
+        if time.time() >= reward['expires_at']:
+            # The recovery loop owns expiration and edits the recorded card.
+            return
+        view = RewardView(owner, reward)
+        if reward.get('message_id'):
+            bot.add_view(view, message_id=int(reward['message_id']))
+            return
+        if destination is None:
+            if reward.get('channel_id'):
+                destination = bot.get_channel(int(reward['channel_id'])) or await bot.fetch_channel(int(reward['channel_id']))
+            else:
+                user = bot.get_user(owner) or await bot.fetch_user(owner)
+                destination = user.dm_channel or await user.create_dm()
+        message = await destination.send(content=f'<@{owner}>', embed=reward_embed(profile, reward), view=view)
+        def record(p):
+            row = p.get('avatar_rewards', {}).get(key[1])
+            if row is not None:
+                row.update(message_id=message.id, channel_id=message.channel.id)
+        await mutate_user(owner, record, touch=False)
 
 
 class AvatarRewards(commands.Cog):
@@ -144,6 +176,13 @@ class AvatarRewards(commands.Cog):
         except Exception:
             log.exception('Avatar reward scan failed; retrying next interval')
             return
+        # Retain only pending attachments; finished rewards otherwise accumulate
+        # in memory throughout the life of a busy bot.
+        self.attached.intersection_update(
+            (uid, rid) for uid, profile in profiles.items()
+            for rid, reward in profile.get('avatar_rewards', {}).items()
+            if reward.get('state') == 'pending'
+        )
         for uid, profile in profiles.items():
             for rid, reward in profile.get('avatar_rewards', {}).items():
                 if reward['state'] != 'pending':

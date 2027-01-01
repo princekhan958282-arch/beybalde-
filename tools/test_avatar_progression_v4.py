@@ -1,4 +1,5 @@
 """V4 economy, transactional storage, feeding, recovery and battle regressions."""
+import asyncio
 import copy
 import os
 import tempfile
@@ -298,15 +299,56 @@ class RecoveryUITests(unittest.IsolatedAsyncioTestCase):
         except Exception:
             pass
 
+    async def test_concurrent_delivery_sends_one_reward_card(self):
+        r = await DB.mutate_user(101, lambda p: enqueue(p, AID))
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def send(**kwargs):
+            entered.set()
+            await release.wait()
+            return SimpleNamespace(id=123, channel=SimpleNamespace(id=456))
+        destination = SimpleNamespace(send=AsyncMock(side_effect=send))
+        bot = SimpleNamespace(add_view=Mock())
+        first = asyncio.create_task(present(bot, 101, r, destination))
+        await entered.wait()
+        second = asyncio.create_task(present(bot, 101, r, destination))
+        await asyncio.sleep(.05)
+        release.set()
+        await asyncio.gather(first, second)
+        destination.send.assert_awaited_once()
+
+    async def test_resolved_reward_never_presents_stale_pending_card(self):
+        r = await DB.mutate_user(101, lambda p: enqueue(p, AID))
+        await DB.mutate_user(101, lambda p: decide(p, r['id'], 'keep'))
+        destination = SimpleNamespace(send=AsyncMock(return_value=SimpleNamespace(id=123, channel=SimpleNamespace(id=456))))
+        await present(SimpleNamespace(), 101, r, destination)
+        destination.send.assert_not_awaited()
+
+    async def test_reward_acknowledges_before_database_save(self):
+        r = await DB.mutate_user(101, lambda p: enqueue(p, AID))
+        interaction = SimpleNamespace(response=SimpleNamespace(defer=AsyncMock()),
+                                      edit_original_response=AsyncMock(),
+                                      followup=SimpleNamespace(send=AsyncMock()))
+        original = DB.mutate_user
+        async def slow_save(*args, **kwargs):
+            interaction.response.defer.assert_awaited_once()
+            return await original(*args, **kwargs)
+        with patch.object(DB, 'mutate_user', side_effect=slow_save):
+            await RewardView(101, r).children[0].callback(interaction)
+        interaction.edit_original_response.assert_awaited_once()
+        self.assertEqual((await DB.get_user(101))['avatar_rewards'][r['id']]['state'], 'keep')
+
     async def test_reward_buttons_owner_keep_sell_and_double_click(self):
         r=await DB.mutate_user(101,lambda p:enqueue(p,AID,sell_value=10))
         view=RewardView(101,r)
         interaction=SimpleNamespace(user=SimpleNamespace(id=102),response=SimpleNamespace(
-            send_message=AsyncMock(),edit_message=AsyncMock()))
+            send_message=AsyncMock(),defer=AsyncMock()), edit_original_response=AsyncMock(),
+            followup=SimpleNamespace(send=AsyncMock()))
         self.assertFalse(await view.interaction_check(interaction))
         interaction.user.id=101
         self.assertTrue(await view.interaction_check(interaction))
         await view.children[1].callback(interaction)
+        interaction.response.defer.assert_awaited_once()
+        interaction.edit_original_response.assert_awaited_once()
         await view.children[0].callback(interaction)
         self.assertEqual((await DB.get_user(101))['coins'],10)
         self.assertTrue(all(c.disabled for c in view.children))

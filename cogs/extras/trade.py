@@ -27,7 +27,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from utils.availability import is_owner_bound
-from utils.database import get_user, load_beyblades, mutate_users
+from utils.database import get_user, load_beyblades, mutate_users, bump_shop_rewards_revision
 
 
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -163,7 +163,11 @@ class InventorySelect(discord.ui.Select):
                 ephemeral=True,
             )
 
-        self.picker.trade_view.set_offer(interaction.user.id, name)
+        # The shared panel may have started settlement while the profile loaded.
+        if not self.picker.trade_view.set_offer(interaction.user.id, name):
+            return await interaction.response.send_message(
+                "This trade is already closing.", ephemeral=True,
+            )
         await interaction.response.edit_message(
             content=f"✅ **{name}** added to your offer.",
             embed=None,
@@ -262,7 +266,7 @@ class InventoryPickerView(discord.ui.View):
                 ephemeral=True,
             )
             return False
-        if self.trade_view.finished:
+        if self.trade_view.finished or self.trade_view.processing:
             await interaction.response.send_message(
                 "This trade is already closed.",
                 ephemeral=True,
@@ -289,11 +293,14 @@ class TradeView(discord.ui.View):
     def is_trader(self, user_id: int) -> bool:
         return user_id in self.offers
 
-    def set_offer(self, user_id: int, name: str) -> None:
+    def set_offer(self, user_id: int, name: str) -> bool:
+        if self.finished or self.processing or not self.is_trader(user_id):
+            return False
         if self.offers.get(user_id) != name:
             self.offers[user_id] = name
             # Any offer change invalidates every previous approval.
             self.accepted.clear()
+        return True
 
     def status(self, user_id: int) -> str:
         return "✅ Accepted" if user_id in self.accepted else "⏳ Waiting"
@@ -428,6 +435,10 @@ class TradeView(discord.ui.View):
             b_bundle = detach_bey(b_prof, _item_name(b_item))
             attach_bey(a_prof, b_bundle)
             attach_bey(b_prof, a_bundle)
+            # A legacy detached profile fetched before the exchange must not
+            # restore the old inventory and duplicate the transferred copies.
+            bump_shop_rewards_revision(a_prof)
+            bump_shop_rewards_revision(b_prof)
 
         try:
             await mutate_users([a_id, b_id], exchange)
