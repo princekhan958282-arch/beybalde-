@@ -1,0 +1,127 @@
+{
+  "id": "avatar_s212",
+  "name": "Shasa Guten",
+  "rarity": "Blader",
+  "type": "balance",
+  "price": 0,
+  "description": "A composed team Blader who mixes resources and positioning.",
+  "image": "",
+  "limited": false,
+  "available_until": null,
+  "draw_chance": null,
+  "stats_always_on": true,
+  "anime_bey": "Giga Gaianon",
+  "theme": "Team composure",
+  "burst_season": 2,
+  "skills": [
+    {
+      "name": "Composed Launch",
+      "description": "During a Charge mirror, gain a 4% max HP shield capped at 9% and 10 gauge.",
+      "rules": [
+        {
+          "when": "on_mirror",
+          "do": [
+            {
+              "op": "shield_pct",
+              "value": 4,
+              "of": "max_hp",
+              "cap_max_hp_pct": 9
+            },
+            {
+              "op": "gain_gauge",
+              "value": 10
+            }
+          ],
+          "if": [
+            {
+              "cond": "my_move_is",
+              "value": "charge"
+            }
+          ]
+        }
+      ],
+      "energy_cost": 25
+    },
+    {
+      "name": "Gaianon Rotation",
+      "description": "On a Stamina win after two distinct moves, grant +15 ATK and restore 8 Stability.",
+      "rules": [
+        {
+          "when": "on_stamina_win",
+          "do": [
+            {
+              "op": "buff",
+              "value": 15,
+              "stat": "attack",
+              "turns": 2
+            },
+            {
+              "op": "gain_stability",
+              "value": 8
+            }
+          ],
+          "if": [
+            {
+              "cond": "move_variety_at_least",
+              "value": 2
+            }
+          ]
+        }
+      ],
+      "energy_cost": 50
+    },
+    {
+      "name": "Grounded Finish",
+      "description": "A Special against a Stamina type adds 28% DEF as damage and restores 2 battle stamina. Damage bonus applies to the first hit.",
+      "rules": [
+        {
+          "when": "on_special",
+          "do": [
+            {
+              "op": "bonus_damage_stat",
+              "value": 28,
+              "stat": "defense"
+            },
+            {
+              "op": "gain_stamina",
+              "value": 2
+            }
+          ],
+          "if": [
+            {
+              "cond": "enemy_type_is",
+              "value": "stamina"
+            }
+          ]
+        }
+      ],
+      "energy_cost": 75
+    }
+  ],
+  "bonuses": {
+    "attack_flat": 37,
+    "attack_percent": 0,
+    "defence_flat": 38,
+    "defence_percent": 0,
+    "stamina_flat": 44,
+    "stamina_percent": 0,
+    "stability_flat": 42,
+    "stability_percent": 0,
+    "charge_flat": 0,
+    "charge_percent": 0,
+    "special_move_flat": 0,
+    "special_move_percent": 0,
+    "crit_percent": 0,
+    "dodge_chance": 0,
+    "counter_chance": 0,
+    "multi_hit_power_double": false,
+    "multi_hit_extra_hits": false,
+    "resistance_damage_percent": 0,
+    "resistance_status_chance": 0,
+    "hp_flat": 87,
+    "hp_percent": 0
+  },
+  "generation": "Burst",
+  "_registry_order": 88,
+  "stat_bonus_cap": 0.8
+}

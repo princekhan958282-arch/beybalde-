@@ -1,0 +1,111 @@
+{
+  "id": "avatar_s115",
+  "name": "Gabe Brunai",
+  "rarity": "Blader",
+  "type": "defense",
+  "price": 0,
+  "description": "A heavy defender whose foundations support a powerful return.",
+  "image": "",
+  "limited": false,
+  "available_until": null,
+  "draw_chance": null,
+  "stats_always_on": true,
+  "anime_bey": "Gigant Gaia",
+  "theme": "Grounded stability",
+  "burst_season": 1,
+  "skills": [
+    {
+      "name": "Titan Footing",
+      "description": "At less than 40% Stability, restore 14 Stability on a Defense win.",
+      "rules": [
+        {
+          "when": "on_defense_win",
+          "do": [
+            {
+              "op": "gain_stability",
+              "value": 14
+            }
+          ],
+          "if": [
+            {
+              "cond": "stability_below_pct",
+              "value": 0.4
+            }
+          ]
+        }
+      ],
+      "energy_cost": 25
+    },
+    {
+      "name": "Earth Plate",
+      "description": "A Stamina win gains a shield worth 5% max HP, capped at 11% max HP, and +12 DEF for 2 rounds.",
+      "rules": [
+        {
+          "when": "on_stamina_win",
+          "do": [
+            {
+              "op": "shield_pct",
+              "value": 5,
+              "of": "max_hp",
+              "cap_max_hp_pct": 11
+            },
+            {
+              "op": "buff",
+              "value": 12,
+              "stat": "defense",
+              "turns": 2
+            }
+          ]
+        }
+      ],
+      "energy_cost": 50
+    },
+    {
+      "name": "Gaia Uprising",
+      "description": "A Special adds 42% DEF as damage and restores 9 Stability. Damage bonus applies to the first hit.",
+      "rules": [
+        {
+          "when": "on_special",
+          "do": [
+            {
+              "op": "bonus_damage_stat",
+              "value": 42,
+              "stat": "defense"
+            },
+            {
+              "op": "gain_stability",
+              "value": 9
+            }
+          ]
+        }
+      ],
+      "energy_cost": 75
+    }
+  ],
+  "bonuses": {
+    "attack_flat": 31,
+    "attack_percent": 0,
+    "defence_flat": 51,
+    "defence_percent": 0,
+    "stamina_flat": 39,
+    "stamina_percent": 0,
+    "stability_flat": 43,
+    "stability_percent": 0,
+    "charge_flat": 0,
+    "charge_percent": 0,
+    "special_move_flat": 0,
+    "special_move_percent": 0,
+    "crit_percent": 0,
+    "dodge_chance": 0,
+    "counter_chance": 0,
+    "multi_hit_power_double": false,
+    "multi_hit_extra_hits": false,
+    "resistance_damage_percent": 0,
+    "resistance_status_chance": 0,
+    "hp_flat": 80,
+    "hp_percent": 0
+  },
+  "generation": "Burst",
+  "_registry_order": 73,
+  "stat_bonus_cap": 0.8
+}

@@ -109,11 +109,13 @@ PACK_POOL: dict[str, list[str]] = {
     # what stops the other four packs ever rolling an MLBB avatar, since every
     # pack filters candidates by this list before weights are applied.
     "mlbb":      ["MLBB"],
-    # The Season 1 banner — a closed pool of the eight School League bladers,
+    # Burst banners are closed pools of Bladers from their debut season,
     # exactly like MLBB. `_build_rarity_map` only groups rarities that are in
     # the pack's own pool, so listing `Blader` here and nowhere else is the
-    # whole of the containment: no other pack can reach one.
+    # initial containment: _pull_from_pool then filters the season.
     "season1":   ["Blader"],
+    "season2":   ["Blader"],
+    "season3":   ["Blader"],
     "original": ["Original Generation"],
     "bit_beast": ["Bit Beast"],
 }
@@ -126,6 +128,8 @@ PACK_GUARANTEE: dict[str, Optional[str]] = {
     "legendary": "Legendary",
     "mlbb":      "MLBB",
     "season1":   "Blader",
+    "season2":   "Blader",
+    "season3":   "Blader",
     "original": "Original Generation",
     "bit_beast": "Bit Beast",
 }
@@ -137,6 +141,8 @@ PACK_PRICE: dict[str, int] = {
     "legendary": 300_000,
     "mlbb":      450_000,
     "season1":   150_000,
+    "season2":   150_000,
+    "season3":   150_000,
     "original": 100_000,
     "bit_beast": 225_000,
 }
@@ -148,6 +154,8 @@ PACK_DISPLAY: dict[str, str] = {
     "legendary": "Legendary Pack",
     "mlbb":      "MLBB Pack",
     "season1":   "Beyblade Burst Season 1 Pack",
+    "season2":   "Beyblade Burst Evolution Pack",
+    "season3":   "Beyblade Burst Turbo Pack",
     "original": "Original Generation",
     "bit_beast": "Bit Beast",
 }
@@ -200,6 +208,8 @@ PACK_EMOJI: dict[str, str] = {
     "legendary": "🟡",
     "mlbb":      "🌟",
     "season1":   "🏫",
+    "season2":   "🌍",
+    "season3":   "⚡",
     "original": "🐉",
     "bit_beast": "🐉",
 }
@@ -248,11 +258,13 @@ PACK_RARITY_WEIGHT: dict[str, dict[str, int]] = {
     "mlbb": {
         "MLBB": 1000,
     },
-    # Season 1: eight bladers, one closed tier, equal odds. They are all the
+    # Season banners: one closed tier, equal odds within each season. They are all the
     # same power by design, so there is nothing to weight.
     "season1": {
         "Blader": 1000,
     },
+    "season2": {"Blader": 1000},
+    "season3": {"Blader": 1000},
     "original": {"Original Generation": 1000},
     "bit_beast": {"Bit Beast": 1000},
 }
@@ -268,6 +280,8 @@ PACK_PULLS: dict[str, int] = {
     "legendary": 2,
     "mlbb":      2,
     "season1":   1,
+    "season2":   1,
+    "season3":   1,
     "original": 1,
     "bit_beast": 1,
 }
@@ -289,6 +303,13 @@ def _pull_from_pool(
     - Otherwise, weighted random across the full pool using per-pack weights (slot 2).
     Returns None if no eligible avatars exist.
     """
+    season = {"season1": 1, "season2": 2, "season3": 3}.get(pack)
+    if season:
+        # Existing eight cards predate season metadata and belong to Season 1.
+        avatars_by_rarity = {
+            rarity: [av for av in cards if av.get("burst_season", 1) == season]
+            for rarity, cards in avatars_by_rarity.items()
+        }
     if exact_rarity is not None:
         candidates = avatars_by_rarity.get(exact_rarity, [])
         return random.choice(candidates) if candidates else None
@@ -349,7 +370,7 @@ class AvatarSkillsView(discord.ui.View):
             description=(
                 "Activate skills during battle. Start at 0 energy; gain 20 per round. One skill per round."
                 if av.get("active_battle_skills")
-                else "Activate skills during PvP/Story battles using the **Blader Skill** button (100⚡, lasts 2 rounds)."
+                else "Activate skills with the **Blader Skill** button. Each listed energy cost buys a 2-round skill window."
             ),
             color=RARITY_COLORS.get(rarity, 0xAAAAAA),
         )
@@ -535,7 +556,7 @@ class AvatarShop(commands.Cog, name="Avatar"):
             value=(
                 "`;avatarpacks` / `;apacks` — View packs & prices\n"
                 "`;buypack <type>` / `;bpack <type>` — Open a pack\n"
-                "Pack types: `common` • `rare` • `epic` • `legendary` • `original`"
+                "Pack types: `common` • `rare` • `epic` • `legendary` • `season1` • `season2` • `season3` • `original` • `bit_beast` • `mlbb`"
             ),
             inline=False,
         )
@@ -618,7 +639,7 @@ class AvatarShop(commands.Cog, name="Avatar"):
                 value=(
                     f"**Pulls:** {pulls}\n"
                     f"**Guarantee:** {guarantee}\n"
-                    f"**Pool:** {', '.join(pool)}\n"
+                    f"**Pool:** {', '.join(pool)}" + (f" · Season {pack_key[-1]}" if pack_key in ("season1", "season2", "season3") else "") + "\n"
                     f"**Manual sell value:** {refund} per avatar\n"
                     + ("**Price:** 50,000 first purchase; 100,000 thereafter\n**Purchase cooldown:** 48 hours\n" if pack_key == "original" else "")
                     + f"{last_line}"
@@ -646,7 +667,7 @@ class AvatarShop(commands.Cog, name="Avatar"):
     async def buy_pack(self, ctx: commands.Context, pack: str = "standard") -> None:
         """Open an avatar pack. Usage: ;buypack <common|rare|epic|legendary>"""
         pack = pack.lower()
-        pack = {"original_generation": "original", "og": "original", "bitbeast": "bit_beast", "bit beast": "bit_beast", "bit-beast": "bit_beast", "bit": "bit_beast", "bb": "bit_beast"}.get(pack, pack)
+        pack = {"evolution": "season2", "god": "season2", "turbo": "season3", "cho-z": "season3", "original_generation": "original", "og": "original", "bitbeast": "bit_beast", "bit beast": "bit_beast", "bit-beast": "bit_beast", "bit": "bit_beast", "bb": "bit_beast"}.get(pack, pack)
 
         if pack not in PACK_PRICE:
             valid = ", ".join(PACK_PRICE.keys())

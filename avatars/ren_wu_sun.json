@@ -1,0 +1,121 @@
+{
+  "id": "avatar_s209",
+  "name": "Ren Wu Sun",
+  "rarity": "Blader",
+  "type": "balance",
+  "price": 0,
+  "description": "A martial artist whose balanced technique flows from defense to attack.",
+  "image": "",
+  "limited": false,
+  "available_until": null,
+  "draw_chance": null,
+  "stats_always_on": true,
+  "anime_bey": "Shelter Regulus",
+  "theme": "Calm martial rhythm",
+  "burst_season": 2,
+  "skills": [
+    {
+      "name": "Regulus Form",
+      "description": "A Defense win restores 9 Stability and gives +16 ATK for 2 rounds.",
+      "rules": [
+        {
+          "when": "on_defense_win",
+          "do": [
+            {
+              "op": "gain_stability",
+              "value": 9
+            },
+            {
+              "op": "buff",
+              "value": 16,
+              "stat": "attack",
+              "turns": 2
+            }
+          ]
+        }
+      ],
+      "energy_cost": 25
+    },
+    {
+      "name": "Shelter Breathing",
+      "description": "A Stamina win while above 70% Stability cleanses one status and heals 4% max HP.",
+      "rules": [
+        {
+          "when": "on_stamina_win",
+          "do": [
+            {
+              "op": "cleanse",
+              "value": 1
+            },
+            {
+              "op": "heal_pct",
+              "value": 4
+            }
+          ],
+          "if": [
+            {
+              "cond": "stability_above_pct",
+              "value": 0.7
+            }
+          ]
+        }
+      ],
+      "energy_cost": 50
+    },
+    {
+      "name": "Lion Palm",
+      "description": "A Special adds 26% of DEF as damage and grants +20 ATK and +12 STM for 2 rounds. Damage bonus applies to the first hit.",
+      "rules": [
+        {
+          "when": "on_special",
+          "do": [
+            {
+              "op": "bonus_damage_stat",
+              "value": 26,
+              "stat": "defense"
+            },
+            {
+              "op": "buff",
+              "value": 20,
+              "stat": "attack",
+              "turns": 2
+            },
+            {
+              "op": "buff",
+              "value": 12,
+              "stat": "stamina",
+              "turns": 2
+            }
+          ]
+        }
+      ],
+      "energy_cost": 75
+    }
+  ],
+  "bonuses": {
+    "attack_flat": 40,
+    "attack_percent": 0,
+    "defence_flat": 45,
+    "defence_percent": 0,
+    "stamina_flat": 40,
+    "stamina_percent": 0,
+    "stability_flat": 37,
+    "stability_percent": 0,
+    "charge_flat": 0,
+    "charge_percent": 0,
+    "special_move_flat": 0,
+    "special_move_percent": 0,
+    "crit_percent": 0,
+    "dodge_chance": 0,
+    "counter_chance": 0,
+    "multi_hit_power_double": false,
+    "multi_hit_extra_hits": false,
+    "resistance_damage_percent": 0,
+    "resistance_status_chance": 0,
+    "hp_flat": 84,
+    "hp_percent": 0
+  },
+  "generation": "Burst",
+  "_registry_order": 85,
+  "stat_bonus_cap": 0.8
+}

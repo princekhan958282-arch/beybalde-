@@ -1,0 +1,120 @@
+{
+  "id": "avatar_s109",
+  "name": "Lui Shirosagi",
+  "rarity": "Blader",
+  "type": "attack",
+  "price": 0,
+  "description": "A fierce champion who turns left-spin contact into relentless pressure.",
+  "image": "",
+  "limited": false,
+  "available_until": null,
+  "draw_chance": null,
+  "stats_always_on": true,
+  "anime_bey": "Lost Longinus",
+  "theme": "Left-spin pressure",
+  "burst_season": 1,
+  "skills": [
+    {
+      "name": "Dragon Roar",
+      "description": "On an Attack win, deal 24% extra damage and knock 6 Stability from the opponent.",
+      "rules": [
+        {
+          "when": "on_attack_win",
+          "do": [
+            {
+              "op": "bonus_damage_pct",
+              "value": 24
+            },
+            {
+              "op": "enemy_lose_stability",
+              "value": 6
+            }
+          ]
+        }
+      ],
+      "energy_cost": 25
+    },
+    {
+      "name": "Reverse Fang",
+      "description": "While facing a right-spin Bey, Attack wins drain 1.5 enemy stamina without absorbing it and add 22 damage.",
+      "rules": [
+        {
+          "when": "on_attack_win",
+          "do": [
+            {
+              "op": "drain_stamina",
+              "value": 1.5,
+              "steal": false
+            },
+            {
+              "op": "bonus_damage",
+              "value": 22
+            }
+          ],
+          "if": [
+            {
+              "cond": "enemy_spin_is",
+              "value": "Right"
+            }
+          ]
+        }
+      ],
+      "energy_cost": 50
+    },
+    {
+      "name": "White Dragon Dominion",
+      "description": "Special against a foe below 45% HP adds 35% of your ATK as damage and lowers enemy DEF by 24 for 2 rounds. Damage bonus applies to the first hit.",
+      "rules": [
+        {
+          "when": "on_special",
+          "do": [
+            {
+              "op": "bonus_damage_stat",
+              "value": 35,
+              "stat": "attack"
+            },
+            {
+              "op": "enemy_debuff",
+              "value": 24,
+              "stat": "defense",
+              "turns": 2
+            }
+          ],
+          "if": [
+            {
+              "cond": "enemy_hp_below_pct",
+              "value": 0.45
+            }
+          ]
+        }
+      ],
+      "energy_cost": 75
+    }
+  ],
+  "bonuses": {
+    "attack_flat": 59,
+    "attack_percent": 0,
+    "defence_flat": 26,
+    "defence_percent": 0,
+    "stamina_flat": 32,
+    "stamina_percent": 0,
+    "stability_flat": 32,
+    "stability_percent": 0,
+    "charge_flat": 0,
+    "charge_percent": 0,
+    "special_move_flat": 0,
+    "special_move_percent": 0,
+    "crit_percent": 0,
+    "dodge_chance": 0,
+    "counter_chance": 0,
+    "multi_hit_power_double": false,
+    "multi_hit_extra_hits": false,
+    "resistance_damage_percent": 0,
+    "resistance_status_chance": 0,
+    "hp_flat": 60,
+    "hp_percent": 0
+  },
+  "generation": "Burst",
+  "_registry_order": 67,
+  "stat_bonus_cap": 0.8
+}

@@ -30,6 +30,7 @@ class RuleBridge:
             moves=moves, hp={}, max_hp=max(f.max_hp for f in fighters.values()),
             max_hp_per_player={k: f.max_hp for k, f in fighters.items()},
             blades={k: {'name': f.name, 'type': f.bey_type, 'abilities': [],
+                        'spin_direction': (f.ability_blade or {}).get('spin_direction', 'Right'),
                         'is_boss': getattr(f, 'is_boss', False),
                         'boss_only': getattr(f, 'is_boss', False),
                         'rarity': 'Boss' if getattr(f, 'is_boss', False) else (getattr(f, 'ability_blade', {}) or {}).get('rarity', ''),
@@ -170,6 +171,17 @@ class RuleBridge:
             damage, 0, self.logs)
         self.sync()
         return damage
+
+    def absorb(self, key, damage):
+        # Shared avatar-rule shields are ordinary HP shields, not immunity.
+        # The caller applies this only after dodge and before actual HP loss.
+        amount = self.context.status.get_shield(key)
+        if damage <= 0 or amount <= 0:
+            return damage
+        absorbed = self.context.status.absorb_shield(key, int(round(damage)))
+        if absorbed > 0:
+            self.logs.append(f"🛡️ Blader shield absorbed {absorbed} damage!")
+        return max(0, damage - absorbed)
 
     def end(self):
         for key, f in self.fighters.items():

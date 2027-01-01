@@ -366,7 +366,7 @@ class RecoveryUITests(unittest.IsolatedAsyncioTestCase):
         from cogs.avatar.avatar_shop import PACK_PRICE, ORIGINAL_PACK_FIRST_PRICE, DUPE_REFUND_RATE
         self.assertEqual(PACK_PRICE, {'common':50_000, 'rare':100_000, 'epic':175_000,
                                       'legendary':300_000, 'mlbb':450_000, 'season1':150_000,
-                                      'original':100_000, 'bit_beast':225_000})
+                                      'original':100_000, 'bit_beast':225_000, 'season2':150_000, 'season3':150_000})
         self.assertEqual(ORIGINAL_PACK_FIRST_PRICE, 50_000)
         self.assertTrue(all(0 < cost < 500_000 for cost in PACK_PRICE.values()))
         self.assertEqual(int(PACK_PRICE['mlbb'] * DUPE_REFUND_RATE['MLBB']), 90_000)
@@ -384,6 +384,22 @@ class RecoveryUITests(unittest.IsolatedAsyncioTestCase):
         p = await DB.get_user(101)
         self.assertEqual(p['coins'], 0)
         self.assertEqual(len(p['avatar_rewards']), 1)
+
+    async def test_evolution_and_turbo_pack_purchase(self):
+        from cogs.avatar.avatar_shop import AvatarShop, PACK_PRICE
+        from cogs.avatar.avatar_engine import avatar_engine
+        shop = AvatarShop(SimpleNamespace())
+        for season, alias in ((2,'evolution'),(3,'turbo')):
+            await DB.mutate_user(101,lambda p: p.update(coins=150_000,avatar_rewards={}))
+            ctx = SimpleNamespace(author=SimpleNamespace(id=101), message=SimpleNamespace(id=600+season),
+                                  channel=SimpleNamespace(id=456), send=AsyncMock())
+            with patch('cogs.avatar.avatar_rewards.present', AsyncMock()):
+                await shop.buy_pack.callback(shop, ctx, alias)
+            profile = await DB.get_user(101)
+            self.assertEqual(profile['coins'],0)
+            self.assertEqual(len(profile['avatar_rewards']),1)
+            reward=next(iter(profile['avatar_rewards'].values()))
+            self.assertEqual(avatar_engine.get_avatar(reward['avatar_id'])['burst_season'],season)
 
     async def test_pack_purchase_retry_and_keep_do_not_refund(self):
         from cogs.avatar.avatar_shop import AvatarShop, PACK_PRICE

@@ -99,8 +99,8 @@ class AvatarRosterTests(AvatarConnectionTests):
             self.assertEqual(actor.avatar_rule_stats['attack'],0)
 
     def test_complete_skill_roster(self):
-        self.assertEqual(len(CARDS), 63)
-        self.assertEqual(sum(len(a.get('skills', [])) for a in CARDS), 189)
+        self.assertEqual(len(CARDS), 104)
+        self.assertEqual(sum(len(a.get('skills', [])) for a in CARDS), 312)
         self.assertEqual(sum(len(a['skills']) for a in CARDS if a.get('active_battle_skills')), 54)
         for card in CARDS:
             for skill in card['skills']:
@@ -274,7 +274,7 @@ class AvatarRosterTests(AvatarConnectionTests):
 
 for card in CARDS:
     for slot,skill in enumerate(card.get('skills',[]),1):
-        if card.get('active_battle_skills'):continue
+        if card.get('active_battle_skills') or card.get('burst_season'):continue
         async def test(self, card=card,slot=slot,skill=skill):
             await (self.bonus_skill(card,slot,skill) if skill.get('bonuses')
                    else self.rule_skill(card,slot,skill))

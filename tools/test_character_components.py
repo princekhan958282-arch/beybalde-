@@ -54,6 +54,8 @@ BIT_BEAST_AVATAR_ADDITIONS = {
     'avatar_og_tala': 'Tala',
 }
 
+BURST_BLADER_ADDITIONS = {'avatar_s109': 'Lui Shirosagi', 'avatar_s110': 'Xander Shakadera', 'avatar_s111': 'Zac Kaneguro', 'avatar_s112': 'Yugo Nansui', 'avatar_s113': 'Ukyo Ibuki', 'avatar_s114': 'Quon Limon', 'avatar_s115': 'Gabe Brunai', 'avatar_s116': 'Naoki Minamo', 'avatar_s117': 'Ben Azuki', 'avatar_s118': 'Jin Aizawa', 'avatar_s201': 'Free De La Hoya', 'avatar_s202': 'Silas Karlisle', 'avatar_s203': 'Cuza Ackermann', 'avatar_s204': 'Boa Alcazaba', 'avatar_s205': 'Joshua Burns', 'avatar_s206': 'Ghasem Madal', 'avatar_s207': 'Kurt Baratier', 'avatar_s208': 'Norman Tarver', 'avatar_s209': 'Ren Wu Sun', 'avatar_s210': 'Clio Delon', 'avatar_s211': 'Kit Lopez', 'avatar_s212': 'Shasa Guten', 'avatar_s213': 'Stan Hamburg', 'avatar_s214': 'Rickson Clay', 'avatar_s215': 'Ivan Zakovic', 'avatar_s301': 'Aiger Akabane', 'avatar_s302': 'Ranjiro Kiyama', 'avatar_s303': 'Fubuki Sumiye', 'avatar_s304': 'Phi', 'avatar_s305': 'Suoh Genji', 'avatar_s306': 'Hae-jin Oh', 'avatar_s307': 'Laban Vanot', 'avatar_s308': 'Xavier Bogard', 'avatar_s309': 'Kyle Hakim', 'avatar_s310': 'Evel Oxford', 'avatar_s311': 'Hyde', 'avatar_s312': 'Count Nightfell', 'avatar_s313': 'Koji Konda', 'avatar_s314': 'Toko Aoi', 'avatar_s315': 'Benimaru', 'avatar_s316': 'Jonji'}
+
 def digest(document):
     return hashlib.sha256(json.dumps(document, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
 
@@ -66,7 +68,7 @@ class MigrationTests(unittest.TestCase):
     def test_every_record_and_every_original_field_is_preserved(self):
         for kind, entries in (('bey', load_beys().values()), ('avatar', load_avatars()['avatars'])):
             baseline = BASELINE['beys' if kind == 'bey' else 'avatars']
-            additions = {**DRANZER_ADDITIONS, **OCTOBER_ADDITIONS, **BURST_ADDITIONS, **FOUR_BURST_ADDITIONS, **BOSS_ORIGINAL_ADDITIONS, 'BB164': 'Blast Jinnius', 'BB_MALPHAS': 'Crimson Malice Malphas', 'BB169': 'Galactic Astral', 'BB170': 'Prime Whisper', 'BB171': 'Eclipse Thunderbird', 'BB172': 'Cerberus', 'BB173': 'Diablo Fusion', 'wolborg_silver': 'Wolborg (ウルボーグ)', 'BB174': 'Soar Phoenix', 'BB175': 'Beat Tyranno'} if kind == 'bey' else BIT_BEAST_AVATAR_ADDITIONS
+            additions = {**DRANZER_ADDITIONS, **OCTOBER_ADDITIONS, **BURST_ADDITIONS, **FOUR_BURST_ADDITIONS, **BOSS_ORIGINAL_ADDITIONS, 'BB164': 'Blast Jinnius', 'BB_MALPHAS': 'Crimson Malice Malphas', 'BB169': 'Galactic Astral', 'BB170': 'Prime Whisper', 'BB171': 'Eclipse Thunderbird', 'BB172': 'Cerberus', 'BB173': 'Diablo Fusion', 'wolborg_silver': 'Wolborg (ウルボーグ)', 'BB174': 'Soar Phoenix', 'BB175': 'Beat Tyranno'} if kind == 'bey' else {**BIT_BEAST_AVATAR_ADDITIONS, **BURST_BLADER_ADDITIONS}
             self.assertEqual({v['id'] for v in entries}, set(baseline) | set(additions))
             for value in entries:
                 if value['id'] in additions:
@@ -96,7 +98,7 @@ class MigrationTests(unittest.TestCase):
                         self.assertEqual(avatar_hp_correction['previous_sha256'], expected_hash)
                         expected_hash = avatar_hp_correction['sha256']
                     self.assertEqual(digest({field: value[field] for field in expected['fields']}), expected_hash)
-        for folder, number in (('beys', 178), ('avatars', 63), ('parts/disks', 196), ('parts/drivers', 195)):
+        for folder, number in (('beys', 178), ('avatars', 104), ('parts/disks', 196), ('parts/drivers', 195)):
             self.assertEqual(len(list((ROOT / folder).glob('*.json'))), number)
         for folder in ('beys', 'avatars'):
             self.assertFalse(any(p.is_dir() for p in (ROOT / folder).iterdir()))

@@ -1,0 +1,131 @@
+{
+  "id": "avatar_s315",
+  "name": "Benimaru",
+  "rarity": "Blader",
+  "type": "defense",
+  "price": 0,
+  "description": "A scrappy Wild Bey Gang member who strengthens the guard as battle continues.",
+  "image": "",
+  "limited": false,
+  "available_until": null,
+  "draw_chance": null,
+  "stats_always_on": true,
+  "anime_bey": "Shelter Regulus",
+  "theme": "Gang defense support",
+  "burst_season": 3,
+  "skills": [
+    {
+      "name": "Gang Formation",
+      "description": "A Defense mirror grants a 4% max HP shield capped at 8% and +13 STM for 2 rounds.",
+      "rules": [
+        {
+          "when": "on_mirror",
+          "do": [
+            {
+              "op": "shield_pct",
+              "value": 4,
+              "of": "max_hp",
+              "cap_max_hp_pct": 8
+            },
+            {
+              "op": "buff",
+              "value": 13,
+              "stat": "stamina",
+              "turns": 2
+            }
+          ],
+          "if": [
+            {
+              "cond": "my_move_is",
+              "value": "defense"
+            }
+          ]
+        }
+      ],
+      "energy_cost": 25
+    },
+    {
+      "name": "Rough Guard",
+      "description": "When below 40% stamina and using Defense, reduce incoming normal Attack damage by 18%.",
+      "rules": [
+        {
+          "when": "on_defend",
+          "do": [
+            {
+              "op": "reduce_damage_pct",
+              "value": 18
+            }
+          ],
+          "if": [
+            {
+              "cond": "stamina_below_pct",
+              "value": 0.4
+            },
+            {
+              "cond": "my_move_is",
+              "value": "defense"
+            },
+            {
+              "cond": "incoming_move_is",
+              "value": "attack"
+            }
+          ]
+        }
+      ],
+      "energy_cost": 50
+    },
+    {
+      "name": "Regulus Retort",
+      "description": "A Special following round 4 gains 31% DEF as damage and heals 4% max HP. Damage bonus applies to the first hit.",
+      "rules": [
+        {
+          "when": "on_special",
+          "do": [
+            {
+              "op": "bonus_damage_stat",
+              "value": 31,
+              "stat": "defense"
+            },
+            {
+              "op": "heal_pct",
+              "value": 4
+            }
+          ],
+          "if": [
+            {
+              "cond": "round_at_least",
+              "value": 4
+            }
+          ]
+        }
+      ],
+      "energy_cost": 75
+    }
+  ],
+  "bonuses": {
+    "attack_flat": 31,
+    "attack_percent": 0,
+    "defence_flat": 44,
+    "defence_percent": 0,
+    "stamina_flat": 39,
+    "stamina_percent": 0,
+    "stability_flat": 38,
+    "stability_percent": 0,
+    "charge_flat": 0,
+    "charge_percent": 0,
+    "special_move_flat": 0,
+    "special_move_percent": 0,
+    "crit_percent": 0,
+    "dodge_chance": 0,
+    "counter_chance": 0,
+    "multi_hit_power_double": false,
+    "multi_hit_extra_hits": false,
+    "resistance_damage_percent": 0,
+    "resistance_status_chance": 0,
+    "hp_flat": 80,
+    "hp_percent": 0
+  },
+  "generation": "Burst",
+  "_registry_order": 106,
+  "stat_bonus_cap": 0.8
+}

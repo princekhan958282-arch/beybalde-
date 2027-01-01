@@ -298,6 +298,7 @@ def _avatar_embed() -> discord.Embed:
                 f"{slot1_txt}\n"
                 + ("Slot 2: Random from pool\n" if PACK_PULLS.get(key, 2) > 1 else "")
                 + f"Pool: *{', '.join(PACK_POOL[key])}*"
+                + (f" · Season {key[-1]}" if key in ('season1', 'season2', 'season3') else '')
                 + ("\nNo duplicate refunds • 48-hour purchase cooldown" if key == "original" else "")
             ),
             inline=False,

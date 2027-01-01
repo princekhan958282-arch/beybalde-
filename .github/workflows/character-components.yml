@@ -114,6 +114,7 @@ jobs:
           python -m unittest tests.test_bulk_gift_codes tools.test_code_avatar_progression
           python -m unittest tools.test_avatar_no_hp tools.test_avatar_bonus_caps
           python tools/test_avatar_roster.py
+          python -m unittest tools.test_burst_blader_roster
           python -m unittest tools.test_avatar_progression
           python -m unittest tools.test_avatar_action_menu
           python -m unittest tools.test_avatar_skill_display

@@ -103,7 +103,7 @@ TABLE = [
 
 SKILL_NAMES = {c["id"]: [s["name"] for s in c["skills"]]
                for c in avatar_engine.get_all_avatars()
-               if c.get("rarity") == "Blader"}
+               if c.get("rarity") == "Blader" and c.get("school_league_bey")}
 ALL_SKILLS = [n for names in SKILL_NAMES.values() for n in names]
 
 
@@ -149,7 +149,7 @@ async def suite() -> None:
     # ── 1. the cards ─────────────────────────────────────────────────────────
     print("\n── 1. eight cards, and the statline you specified ──────────────")
     bladers = [a for a in avatar_engine.get_all_avatars()
-               if a.get("rarity") == "Blader"]
+               if a.get("rarity") == "Blader" and a.get("school_league_bey")]
     check("there are eight of them", len(bladers) == 8, len(bladers))
     check("in the order given, with the names given",
           [a["id"] for a in bladers] == [t[0] for t in TABLE]
@@ -439,7 +439,7 @@ async def suite() -> None:
             ids[a["id"]] += 1
     check("...and the Season 1 pack can roll nothing else",
           set(got) == {"Blader"}, dict(got))
-    check("all eight are reachable from it", len(ids) == 8, len(ids))
+    check("all eighteen Season 1 cards are reachable from it", len(ids) == 18, len(ids))
     check("it pulls once, not twice", SHOP.PACK_PULLS["season1"] == 1)
     check("`;avatarpacks` no longer claims every pack gives two",
           "Each pack gives **2 avatars**" not in

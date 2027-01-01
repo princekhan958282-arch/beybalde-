@@ -11,7 +11,8 @@ BONUS_NAMES = {
     'hp': 'HP',
 }
 PERCENT_OPS = {'crit_chance', 'bonus_damage_pct', 'bonus_damage_stat',
-               'ignore_defense', 'reduce_damage_pct'}
+               'ignore_defense', 'reduce_damage_pct', 'heal_pct', 'shield_pct', 'reflect_pct',
+               'enemy_debuff_pct'}
 FIXED_OPS = {'gain_stack', 'spend_stacks', 'set_counter', 'prime_crit',
              'add_counter', 'consume_counter', 'reset_counter'}
 
@@ -87,10 +88,10 @@ def skill_description(card, slot, level):
                 value = op.get(key)
                 if not isinstance(value, (int, float)) or isinstance(value, bool):
                     continue
-                percent = op.get('op') in PERCENT_OPS or key == 'pct'
+                percent = op.get('op') in PERCENT_OPS or key == 'pct' or (op.get('op') == 'damage_boost' and key == 'scale')
                 old, new = value, scaled_op[key]
                 # Rule percentage operations use whole percentages in value.
-                if key == 'pct':
+                if key == 'pct' or (op.get('op') == 'damage_boost' and key == 'scale'):
                     old, new = old * 100, new * 100
                 replacements[(float(old), percent)] = number(new)
     # One pass avoids replacing an already-scaled value again. Durations,
