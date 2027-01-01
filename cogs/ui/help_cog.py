@@ -345,9 +345,7 @@ COMMAND_DATA = {
         (";reportchannel",              "[Staff] Where /bugs and /suggest land"),
         (";avatarpacks  or  ;apacks",   "View packs and their prices"),
         (";buypack mlbb",              "🌟 MLBB banner — 450,000 coins, MLBB avatars only"),
-        (";buypack season1",           "🏫 Beyblade Burst Season 1 — 150,000 coins, available to everyone"),
-        (";buypack season2",           "🌍 Evolution — 150,000 coins, one Season 2 Blader"),
-        (";buypack season3",           "⚡ Turbo — 150,000 coins, one Season 3 Blader"),
+        (";buypack burst",             "🌀 Beyblade Burst Pack — 150,000 coins, one Blader from Burst, Evolution or Turbo"),
         # Battle skills
         (";avatarskill <1-3>  or  ;askill", "Pick the ONE skill you fight with (25/50/75⚡ of 100)"),
         (";energyrefill  or  ;erefill", "⚡ Refill energy now for 🪙 40,000 — or wait, +25 every 5 min"),

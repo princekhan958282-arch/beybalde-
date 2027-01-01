@@ -178,19 +178,24 @@ class BurstRosterTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(variant['bonuses']['hp_percent'],0)
             self.assertGreater(variant['bonuses']['attack_flat'], base['bonuses']['attack_flat'])
 
-    def test_closed_season_pools(self):
+    def test_combined_burst_pool(self):
         shop=SHOP.AvatarShop(SimpleNamespace())
         rarity=shop._build_rarity_map(['Blader'])
-        for season,cnt in ((1,18),(2,17),(3,20)):
-            pack=f'season{season}'
-            chosen=set()
-            with patch.object(SHOP.random,'choice',side_effect=lambda values: chosen.update(a['id'] for a in values) or values[0]):
-                picked=SHOP._pull_from_pool(pack,SHOP.PACK_POOL[pack],rarity,SHOP.PACK_GUARANTEE[pack])
-            self.assertEqual(picked.get('burst_season',1),season)
-            self.assertEqual(len(chosen),cnt)
-            self.assertEqual(SHOP.PACK_PRICE[pack],150000)
-            self.assertEqual(SHOP.PACK_PULLS[pack],1)
-            self.assertTrue(all(avatar_engine.get_avatar(a).get('burst_season',1)==season for a in chosen))
+        chosen=[]
+        pack='burst'
+        with patch.object(SHOP.random,'choice',side_effect=lambda values: chosen.extend(values) or values[0]):
+            picked=SHOP._pull_from_pool(pack,SHOP.PACK_POOL[pack],rarity,SHOP.PACK_GUARANTEE[pack])
+        self.assertEqual(picked['rarity'],'Blader')
+        self.assertEqual(len(chosen),55)
+        self.assertEqual(len({a['id'] for a in chosen}),55)
+        self.assertEqual(Counter(a.get('burst_season',1) for a in chosen), {1:18,2:17,3:20})
+        self.assertEqual(SHOP.PACK_PRICE[pack],150000)
+        self.assertEqual(SHOP.PACK_DISPLAY[pack],'Beyblade Burst Pack')
+        self.assertEqual(SHOP.PACK_PULLS[pack],1)
+        self.assertNotIn(pack,SHOP.PACK_REQUIRES)
+        for old in ('season1','season2','season3'):
+            for table in (SHOP.PACK_POOL,SHOP.PACK_DISPLAY,SHOP.PACK_PRICE,SHOP.PACK_PULLS,SHOP.PACK_GUARANTEE):
+                self.assertNotIn(old,table)
         for pack in ('common','rare','epic','legendary','mlbb','bit_beast','original'):
             self.assertNotIn('Blader',SHOP.PACK_POOL[pack])
 

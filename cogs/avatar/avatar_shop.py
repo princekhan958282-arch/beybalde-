@@ -109,13 +109,8 @@ PACK_POOL: dict[str, list[str]] = {
     # what stops the other four packs ever rolling an MLBB avatar, since every
     # pack filters candidates by this list before weights are applied.
     "mlbb":      ["MLBB"],
-    # Burst banners are closed pools of Bladers from their debut season,
-    # exactly like MLBB. `_build_rarity_map` only groups rarities that are in
-    # the pack's own pool, so listing `Blader` here and nowhere else is the
-    # initial containment: _pull_from_pool then filters the season.
-    "season1":   ["Blader"],
-    "season2":   ["Blader"],
-    "season3":   ["Blader"],
+    # One closed Burst banner: all three seasons, one Blader per pull.
+    "burst":     ["Blader"],
     "original": ["Original Generation"],
     "bit_beast": ["Bit Beast"],
 }
@@ -127,9 +122,7 @@ PACK_GUARANTEE: dict[str, Optional[str]] = {
     "epic":      "Epic",
     "legendary": "Legendary",
     "mlbb":      "MLBB",
-    "season1":   "Blader",
-    "season2":   "Blader",
-    "season3":   "Blader",
+    "burst":     "Blader",
     "original": "Original Generation",
     "bit_beast": "Bit Beast",
 }
@@ -140,9 +133,7 @@ PACK_PRICE: dict[str, int] = {
     "epic":      175_000,
     "legendary": 300_000,
     "mlbb":      450_000,
-    "season1":   150_000,
-    "season2":   150_000,
-    "season3":   150_000,
+    "burst":     150_000,
     "original": 100_000,
     "bit_beast": 225_000,
 }
@@ -153,9 +144,7 @@ PACK_DISPLAY: dict[str, str] = {
     "epic":      "Epic Pack",
     "legendary": "Legendary Pack",
     "mlbb":      "MLBB Pack",
-    "season1":   "Beyblade Burst Season 1 Pack",
-    "season2":   "Beyblade Burst Evolution Pack",
-    "season3":   "Beyblade Burst Turbo Pack",
+    "burst":     "Beyblade Burst Pack",
     "original": "Original Generation",
     "bit_beast": "Bit Beast",
 }
@@ -181,8 +170,7 @@ DUPE_REFUND_RATE: dict[str, float] = {
     # At 20% the worst case is 180,000 back on 450,000 spent, so a bad
     # pull still hurts without ever paying.
     "MLBB":      0.20,   # 20%
-    # 20% of 150,000 = 30,000. Eight cards on a closed banner means duplicates
-    # arrive quickly, and the refund is what stops a late pack feeling wasted.
+    # 20% of 150,000 = 30,000. The manual sell value remains unchanged.
     "Blader":    0.20,
     "Original Generation": 0.0,
     "Bit Beast": 0.20,
@@ -207,9 +195,7 @@ PACK_EMOJI: dict[str, str] = {
     "epic":      "🟣",
     "legendary": "🟡",
     "mlbb":      "🌟",
-    "season1":   "🏫",
-    "season2":   "🌍",
-    "season3":   "⚡",
+    "burst":     "🌀",
     "original": "🐉",
     "bit_beast": "🐉",
 }
@@ -258,13 +244,8 @@ PACK_RARITY_WEIGHT: dict[str, dict[str, int]] = {
     "mlbb": {
         "MLBB": 1000,
     },
-    # Season banners: one closed tier, equal odds within each season. They are all the
-    # same power by design, so there is nothing to weight.
-    "season1": {
-        "Blader": 1000,
-    },
-    "season2": {"Blader": 1000},
-    "season3": {"Blader": 1000},
+    # A single closed banner with equal odds for each eligible Blader.
+    "burst": {"Blader": 1000},
     "original": {"Original Generation": 1000},
     "bit_beast": {"Bit Beast": 1000},
 }
@@ -279,9 +260,7 @@ PACK_PULLS: dict[str, int] = {
     "epic":      2,
     "legendary": 2,
     "mlbb":      2,
-    "season1":   1,
-    "season2":   1,
-    "season3":   1,
+    "burst":     1,
     "original": 1,
     "bit_beast": 1,
 }
@@ -303,13 +282,12 @@ def _pull_from_pool(
     - Otherwise, weighted random across the full pool using per-pack weights (slot 2).
     Returns None if no eligible avatars exist.
     """
-    season = {"season1": 1, "season2": 2, "season3": 3}.get(pack)
-    if season:
-        # Existing eight cards predate season metadata and belong to Season 1.
-        avatars_by_rarity = {
-            rarity: [av for av in cards if av.get("burst_season", 1) == season]
-            for rarity, cards in avatars_by_rarity.items()
-        }
+    if pack == "burst":
+        # Existing eight Blader cards predate season metadata and belong to Burst.
+        avatars_by_rarity = {"Blader": [
+            av for av in avatars_by_rarity.get("Blader", [])
+            if av.get("rarity") == "Blader" and av.get("burst_season", 1) in (1, 2, 3)
+        ]}
     if exact_rarity is not None:
         candidates = avatars_by_rarity.get(exact_rarity, [])
         return random.choice(candidates) if candidates else None
@@ -556,7 +534,7 @@ class AvatarShop(commands.Cog, name="Avatar"):
             value=(
                 "`;avatarpacks` / `;apacks` — View packs & prices\n"
                 "`;buypack <type>` / `;bpack <type>` — Open a pack\n"
-                "Pack types: `common` • `rare` • `epic` • `legendary` • `season1` • `season2` • `season3` • `original` • `bit_beast` • `mlbb`"
+                "Pack types: `common` • `rare` • `epic` • `legendary` • `burst` • `original` • `bit_beast` • `mlbb`"
             ),
             inline=False,
         )
@@ -639,7 +617,7 @@ class AvatarShop(commands.Cog, name="Avatar"):
                 value=(
                     f"**Pulls:** {pulls}\n"
                     f"**Guarantee:** {guarantee}\n"
-                    f"**Pool:** {', '.join(pool)}" + (f" · Season {pack_key[-1]}" if pack_key in ("season1", "season2", "season3") else "") + "\n"
+                    f"**Pool:** {', '.join(pool)}" + (" · Burst, Evolution & Turbo" if pack_key == "burst" else "") + "\n"
                     f"**Manual sell value:** {refund} per avatar\n"
                     + ("**Price:** 50,000 first purchase; 100,000 thereafter\n**Purchase cooldown:** 48 hours\n" if pack_key == "original" else "")
                     + f"{last_line}"
@@ -666,8 +644,8 @@ class AvatarShop(commands.Cog, name="Avatar"):
     @commands.max_concurrency(1, per=commands.BucketType.user, wait=False)
     async def buy_pack(self, ctx: commands.Context, pack: str = "standard") -> None:
         """Open an avatar pack. Usage: ;buypack <common|rare|epic|legendary>"""
-        pack = pack.lower()
-        pack = {"evolution": "season2", "god": "season2", "turbo": "season3", "cho-z": "season3", "original_generation": "original", "og": "original", "bitbeast": "bit_beast", "bit beast": "bit_beast", "bit-beast": "bit_beast", "bit": "bit_beast", "bb": "bit_beast"}.get(pack, pack)
+        pack = pack.strip().lower()
+        pack = {"season1": "burst", "season2": "burst", "season3": "burst", "evolution": "burst", "god": "burst", "turbo": "burst", "cho-z": "burst", "beyblade_burst": "burst", "beybladeburst": "burst", "burst_pack": "burst", "original_generation": "original", "og": "original", "bitbeast": "bit_beast", "bit beast": "bit_beast", "bit-beast": "bit_beast", "bit": "bit_beast", "bb": "bit_beast"}.get(pack, pack)
 
         if pack not in PACK_PRICE:
             valid = ", ".join(PACK_PRICE.keys())
