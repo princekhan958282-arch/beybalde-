@@ -129,14 +129,14 @@ async def build(card, slot, reverse, level, rule):
 
 class BurstRosterTests(unittest.IsolatedAsyncioTestCase):
     def test_roster_unique(self):
-        self.assertEqual(Counter(a['burst_season'] for a in NEW), {1:10,2:15,3:16})
-        self.assertEqual(len(NEW),41)
+        self.assertEqual(Counter(a['burst_season'] for a in NEW), {1:10,2:17,3:20})
+        self.assertEqual(len(NEW),47)
         names = set()
         signatures = {signature(s) for a in avatar_engine.get_all_avatars()
                       if not a.get('burst_season') for s in a.get('skills', []) if s.get('rules')}
         for card in NEW:
             self.assertEqual(len(card['skills']),3)
-            if card['burst_season'] in (1, 2):
+            if card['burst_season'] in (1, 2) and card['id'] not in ('avatar_s216', 'avatar_s217'):
                 self.assertTrue(card['image'], card['name'])
             if card['image']:
                 from utils.avatar_info_card import _art
@@ -156,12 +156,32 @@ class BurstRosterTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn(rule['when'],TRIGGERS)
                     self.assertTrue(rule['do'])
                 self.assertTrue(skill_description(card,slot,5))
-        self.assertEqual(len(names),123)
+        self.assertEqual(len(names),141)
+
+    def test_upgraded_character_forms(self):
+        variants = {
+            'avatar_s216': 'avatar_s108',
+            'avatar_s217': 'avatar_s108',
+            'avatar_s317': next(a['id'] for a in avatar_engine.get_all_avatars() if a['name'] == 'Valt Aoi'),
+            'avatar_s318': 'avatar_s217',
+            'avatar_s319': 'avatar_s109',
+            'avatar_s320': 'avatar_s201',
+        }
+        for variant_id, base_id in variants.items():
+            variant, base = avatar_engine.get_avatar(variant_id), avatar_engine.get_avatar(base_id)
+            self.assertNotEqual(variant['id'], base['id'])
+            for stat in ('attack', 'defence', 'stamina', 'stability'):
+                for kind in ('flat', 'percent'):
+                    field = f'{stat}_{kind}'
+                    self.assertGreaterEqual(variant['bonuses'][field], base['bonuses'][field], (variant['name'],field))
+            self.assertGreater(variant['bonuses']['hp_flat'], base['bonuses']['hp_flat'])
+            self.assertEqual(variant['bonuses']['hp_percent'],0)
+            self.assertGreater(variant['bonuses']['attack_flat'], base['bonuses']['attack_flat'])
 
     def test_closed_season_pools(self):
         shop=SHOP.AvatarShop(SimpleNamespace())
         rarity=shop._build_rarity_map(['Blader'])
-        for season,cnt in ((1,18),(2,15),(3,16)):
+        for season,cnt in ((1,18),(2,17),(3,20)):
             pack=f'season{season}'
             chosen=set()
             with patch.object(SHOP.random,'choice',side_effect=lambda values: chosen.update(a['id'] for a in values) or values[0]):
@@ -209,7 +229,7 @@ class BurstRosterTests(unittest.IsolatedAsyncioTestCase):
                             await round_trace(s,key,other,'charge','charge')
                             await round_trace(s,key,other,'charge','charge')
                             self.assertEqual(s.ability._avatar_rules_for(key),[])
-        self.assertEqual(fired,246)
+        self.assertEqual(fired,282)
         print('Real skill activations with observed changes:',fired)
 
     async def test_all_legacy_boss_skill_rules_execute(self):
@@ -245,7 +265,7 @@ class BurstRosterTests(unittest.IsolatedAsyncioTestCase):
                         AI.resolve(actor,foe,mine,reply)
                     self.assertIn(rule['when'],hits)
                     total+=1
-        self.assertEqual(total,123)
+        self.assertEqual(total,141)
         print('Legacy boss ability activations:',total)
 
     def test_legacy_compatible_spin_and_shields(self):

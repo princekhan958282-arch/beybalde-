@@ -1,6 +1,6 @@
 # Burst through Turbo – new Bladers
 
-Playable additions for the named competitive cast. The existing eight Season 1 cards remain unchanged. All 25 new Season 1 and 2 portraits supplied by the owner are stored in assets/avatars to avoid expiring Discord CDN links; the Season 3 portraits are pending. Missing art uses the normal fallback. All skills use the standard two-round, energy-based Blader skill window (25/50/75 energy); authored skills are original game mechanics inspired by the characters, not verbatim anime attacks.
+Playable additions for the named competitive cast. The existing eight Season 1 cards remain unchanged. All 25 new Season 1 and 2 portraits supplied by the owner are stored in assets/avatars to avoid expiring Discord CDN links; Red Eye, Shu Kurenai (Evolution), and the Season 3 portraits are pending. Missing art uses the normal fallback. All skills use the standard two-round, energy-based Blader skill window (25/50/75 energy); authored skills are original game mechanics inspired by the characters, not verbatim anime attacks.
 
 Character references: [Burst](https://beybladewiki.com/anime/burst), [Evolution](https://beybladewiki.com/anime/burst-evolution), [Turbo](https://beybladewiki.com/anime/burst-turbo), [official franchise](https://burst.beyblade.com/).
 
@@ -31,6 +31,8 @@ Character references: [Burst](https://beybladewiki.com/anime/burst), [Evolution]
 |2|Stan Hamburg|avatar_s213|Resolute guard|Nova Brace, Nepstrius Stand, Last Line|
 |2|Rickson Clay|avatar_s214|Clever conservation|Clay Strategy, Serpent Rhythm, Jormungand Surge|
 |2|Ivan Zakovic|avatar_s215|Technical launch coaching|Veteran Read, Steady Launch, Captain’s Technical Finish|
+|2|Red Eye|avatar_s216|Dual-spin pressure and ruthless counterattacks|Crimson Gaze, Requiem Counter, Scarlet Requiem|
+|2|Shu Kurenai (Evolution)|avatar_s217|Disciplined anticipation|Legend Insight, Twin Spin Discipline, Legendary Reversal|
 |3|Aiger Akabane|avatar_s301|Resonance and recovery|Achilles Resonance, Z Balance, Turbo Breaker Bond|
 |3|Ranjiro Kiyama|avatar_s302|Wild gang endurance|Captain Charge, Crash Recovery, Ragnaruk Cyclone|
 |3|Fubuki Sumiye|avatar_s303|Methodical defense|Emperor Guard, Forneus Discipline, Emperor Drift|
@@ -47,3 +49,7 @@ Character references: [Burst](https://beybladewiki.com/anime/burst), [Evolution]
 |3|Toko Aoi|avatar_s314|Rising rookie|Little Brother Courage, Spiral Rhythm, Treptune Ascend|
 |3|Benimaru|avatar_s315|Gang defense support|Gang Formation, Rough Guard, Regulus Retort|
 |3|Jonji|avatar_s316|Unpredictable timing|Hidden Tempo, False Opening, Mask Unbound|
+|3|Valt Aoi (Turbo)|avatar_s317|High-speed comeback|Wonder Momentum, Champion’s Rally, Turbo Valkyrie Rush|
+|3|Shu Kurenai (Turbo)|avatar_s318|Perfect balance and tactical control|Zeta Reading, Perfect Rotation, Spriggan Triad|
+|3|Lui Shirosagi (Turbo)|avatar_s319|Savage dragon pressure|Bloody Upper, Dragon’s Defiance, Longinus Cataclysm|
+|3|Free De La Hoya (Turbo)|avatar_s320|Absorption and endurance|Geist Absorption, Fafnir’s Recovery, Geist Resonance|
