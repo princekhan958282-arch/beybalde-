@@ -13,7 +13,7 @@ Reward spec is a comma-separated string so one code can grant several things:
 
     coins:5000              → Beycoins
     casino:2000             → casino coins
-    blade:Dranzer           → a Beyblade at level 1\n    blade:Dranzer@75        → a Beyblade starting at level 75
+    blade:Dranzer           → a Beyblade at level 1\n    blade:Dranzer@75        → a Beyblade starting at level 75\n    blade:Dranzer@75#MC*20  → 20 Lv.75 MC Beys (admin only)
     premium:pro             → a 7-day premium pass
     coins:5000,casino:1000  → both
 
@@ -38,6 +38,7 @@ MASTER_ID = 956773141265391676
 # One mistyped zero shouldn't be able to mint a trillion coins into an economy
 # whose entire supply is ~41M.
 MAX_REWARD_AMOUNT = 10_000_000
+MAX_BEY_REWARD_QUANTITY = 2_000
 
 BEY_RARITIES_UP_TO_ULTIMATE: frozenset[str] = frozenset({
     "common", "uncommon", "rare", "epic", "legendary", "limited", "mythic", "ultimate",
@@ -130,6 +131,35 @@ def _parse_card_reward(value: str, *, kind: str, cards: list[dict],
             "level": level, "stars": stars}, None
 
 
+def bey_quantity(raw=1) -> int:
+    """Bound and validate quantity before int conversion (including saved codes)."""
+    if isinstance(raw, bool):
+        raise ValueError("Bey quantity must be from 1 to 2,000.")
+    text = str(raw).strip()
+    if not text.isascii() or not text.isdecimal() or len(text) > 4:
+        raise ValueError("Bey quantity must be from 1 to 2,000.")
+    quantity = int(text)
+    if not 1 <= quantity <= MAX_BEY_REWARD_QUANTITY:
+        raise ValueError("Bey quantity must be from 1 to 2,000.")
+    return quantity
+
+
+def validate_bey_quantities(rewards, *, allow_bulk=True) -> int:
+    total = 0
+    for reward in rewards:
+        if reward.get("kind") != "blade":
+            if "quantity" in reward:
+                raise ValueError("Quantity is only supported for normal Beyblade rewards.")
+            continue
+        count = bey_quantity(reward.get("quantity", 1))
+        if count > 1 and not allow_bulk:
+            raise ValueError("Bulk Beyblade rewards are available only through /admin.")
+        total += count
+        if total > MAX_BEY_REWARD_QUANTITY:
+            raise ValueError("A code can grant at most 2,000 Beyblades per redemption.")
+    return total
+
+
 def parse_rewards(spec: str, *,
                   max_rarity: Optional[str] = None,
                   allow_corruption: bool = False) -> tuple[Optional[list[dict]], Optional[str]]:
@@ -157,6 +187,15 @@ def parse_rewards(spec: str, *,
         elif kind in ("blade", "bey", "beyblade"):
             from utils import corruption_awards as CA
             corruption = None
+            quantity = 1
+            if "*" in value:
+                value, raw_quantity = value.rsplit("*", 1)
+                try:
+                    quantity = bey_quantity(raw_quantity)
+                except ValueError as exc:
+                    return None, str(exc)
+                if quantity > 1 and (not allow_corruption or max_rarity):
+                    return None, "🔒 Bulk Beyblade rewards are available only through /admin."
             if "#" in value:
                 if not allow_corruption or max_rarity:
                     return None, "🔒 Corruption rewards are available only through /admin."
@@ -173,13 +212,16 @@ def parse_rewards(spec: str, *,
                 if not level_text.isdigit() or not 1 <= int(level_text) <= 100:
                     return None, f"`{part}` level must be from 1 to 100."
                 value, level = blade_value.strip(), int(level_text)
-            blade = fuzzy_find_beyblade(value) if value.strip() else None
+            from utils.character_registry import REGISTRY
+            blade = (REGISTRY.find_bey(value) or fuzzy_find_beyblade(value)) if value.strip() else None
             if blade is None:
                 return None, f"No Beyblade matching **{value}**."
             cap_err = check_reward_rarity_cap("blade", blade, max_rarity)
             if cap_err:
                 return None, cap_err
             reward = {"kind": "blade", "value": blade["name"], "level": level}
+            if quantity != 1:
+                reward["quantity"] = quantity
             if corruption:
                 try:
                     reward["corruption"] = CA.validate(blade, corruption)
@@ -278,6 +320,10 @@ def parse_rewards(spec: str, *,
 
     if not rewards:
         return None, "No rewards given."
+    try:
+        validate_bey_quantities(rewards, allow_bulk=allow_corruption and not max_rarity)
+    except ValueError as exc:
+        return None, str(exc)
     return rewards, None
 
 
@@ -296,7 +342,9 @@ def describe(rewards: list[dict]) -> str:
             level = max(1, min(100, int(r.get("level", 1) or 1)))
             from utils import corruption_awards as CA
             form = f" · {CA.label(r['corruption'])}" if r.get("corruption") else ""
-            bits.append(f"🌀 **{r['value']}** (Lv.{level}{form})")
+            count = bey_quantity(r.get("quantity", 1))
+            copies = f" ×{count:,}" if count > 1 else ""
+            bits.append(f"🌀 **{r['value']}**{copies} (Lv.{level}{form})")
         elif r["kind"] == "premium":
             bits.append(f"👑 {casino_premium.PACKS[r['value']]['display']} pass")
         elif r["kind"] == "avatar":
@@ -309,9 +357,91 @@ def describe(rewards: list[dict]) -> str:
     return " · ".join(bits)
 
 
+class BeyRewardRefused(ValueError):
+    """A Bey batch was refused before any part of this claim was committed."""
+
+
+async def _grant_bey_batch(user_id, rewards, *, allow_corruption):
+    """Grant all official Beys in one profile transaction; no partial batch.
+
+    Reconcile once after the entire append rather than once per physical copy.
+    Existing per-species XP, equipped copies, default parts and Corruption
+    instance identity are preserved.
+    """
+    from utils import bey_levels as BL, corruption_awards as CA
+    from utils.bey_components import reconcile
+    from utils.character_registry import REGISTRY
+    from utils.database import bump_shop_rewards_revision
+    from utils.inventory import free
+
+    try:
+        total = validate_bey_quantities(rewards)
+        batches = []
+        for index, r in enumerate(rewards):
+            if r["kind"] != "blade":
+                continue
+            count = bey_quantity(r.get("quantity", 1))
+            level = max(1, min(100, int(r.get("level", 1) or 1)))
+            form = None
+            blade = REGISTRY.find_bey(r["value"])
+            if not blade:
+                raise ValueError(f"That Beyblade ({r['value']}) is no longer available.")
+            if "corruption" in r:
+                if not allow_corruption:
+                    raise ValueError("That Corruption reward was not authorized.")
+                form = CA.validate(blade, r["corruption"], recipient=user_id)
+                if not form:
+                    raise ValueError("Invalid Corruption reward.")
+            batches.append((index, blade, count, level, form))
+    except (ValueError, TypeError) as exc:
+        raise BeyRewardRefused(str(exc)) from exc
+    if not batches:
+        return {}
+
+    def apply(profile):
+        if free(profile) < total:
+            raise BeyRewardRefused(
+                f"This code needs {total:,} free Bey slots; you have {free(profile):,}. "
+                "Use `;beyslots` or free up space and redeem again. Your code was not used.")
+        inventory = profile.setdefault("inventory", [])
+        first = len(inventory)
+        for _, blade, count, level, _ in batches:
+            name = blade["name"]
+            inventory.extend([name] * count)
+            if profile.get("active_beyblade") is None:
+                profile["active_beyblade"] = name
+            progress = BL.entry_for(profile, name)
+            progress["xp"] = max(int(progress.get("xp", 0) or 0), BL.xp_for_level(level))
+        reconcile(profile)
+        cursor = first
+        lines = {}
+        for index, blade, count, level, form in batches:
+            name = blade["name"]
+            entries = profile["bey_instances"][cursor:cursor + count]
+            if len(entries) != count or any(entry["name"] != name for entry in entries):
+                raise BeyRewardRefused("Could not identify every new Bey copy. No reward was claimed.")
+            if form:
+                try:
+                    CA.validate(blade, form, recipient=user_id)
+                    for entry in entries:
+                        CA.apply_award_to_new_instance(profile, entry["instance_id"], blade, form)
+                except ValueError as exc:
+                    raise BeyRewardRefused(str(exc)) from exc
+            cursor += count
+            suffix = f" · {CA.label(form)}" if form else ""
+            copies = f" ×{count:,}" if count > 1 else ""
+            lines[index] = f"🌀 **{name}**{copies} (Lv.{level}{suffix}) added to your collection"
+        bump_shop_rewards_revision(profile)
+        return lines
+
+    return await mutate_user(user_id, apply)
+
+
 async def grant(user_id: int, rewards: list[dict], *, source=None, channel_id=None,
                 allow_corruption: bool = False) -> list[str]:
     """Apply rewards. Returns human-readable lines of what landed."""
+    # Capacity refusal occurs before any other reward or wallet mutation.
+    bey_lines = await _grant_bey_batch(user_id, rewards, allow_corruption=allow_corruption)
     got = []
     # Coins are accumulated as a delta and applied at the end through
     # `mutate_user`, NOT held as a profile snapshot. A snapshot taken here
@@ -338,59 +468,7 @@ async def grant(user_id: int, rewards: list[dict], *, source=None, channel_id=No
             await mutate_user(user_id, lambda p, v=val: xmas_core.grant_presents(p, v))
             got.append(f"🎁 **+{val:,}** Mystery Present Box(es)")
         elif r["kind"] == "blade":
-            # Inventory and level progress are one transaction.  The old path
-            # first persisted the inventory, then wrote XP in a second
-            # mutation.  Besides leaving a crash/concurrent-read window where
-            # the new Bey looked level 1, it meant the feature was only wired
-            # as "set an XP number later" rather than creating a complete
-            # owned-Bey record.  Initialising progress in the same profile
-            # write makes the real stats pipeline immediately see the chosen
-            # level and its IVs.
-            from utils import bey_levels as BL
-            from utils.inventory import can_add
-
-            level = max(1, min(100, int(r.get("level", 1) or 1)))
-            if "corruption" in r:
-                from utils import corruption_awards as CA
-                from utils.character_registry import REGISTRY
-                if not allow_corruption:
-                    got.append("🔒 Corruption reward was not authorized. Tell an admin.")
-                    continue
-                try:
-                    iid = await mutate_user(user_id, lambda p: CA.grant(
-                        p, REGISTRY.find_bey(r["value"]), r["corruption"], recipient=user_id, level=level))
-                except ValueError as exc:
-                    got.append(f"❌ **{r['value']}** could not be granted: {exc}")
-                    continue
-                if iid:
-                    got.append(f"🌀 **{r['value']}** (Lv.{level} · {CA.label(r['corruption'])}) added to your collection")
-                else:
-                    got.append(f"🎒 **{r['value']}** could not be added — your inventory is full (`;beyslots`)")
-                continue
-
-            def add_levelled_bey(profile: dict) -> bool:
-                if not can_add(profile):
-                    return False
-                profile.setdefault("inventory", []).append(r["value"])
-                if profile.get("active_beyblade") is None:
-                    profile["active_beyblade"] = r["value"]
-                progress = BL.entry_for(profile, r["value"])
-                # Progress is currently stored per Bey name, while duplicate
-                # inventory entries are allowed.  A later Lv.1 duplicate must
-                # not reset an already-trained (or earlier gifted) copy.
-                progress["xp"] = max(
-                    int(progress.get("xp", 0) or 0),
-                    BL.xp_for_level(level),
-                )
-                return True
-
-            if await mutate_user(user_id, add_levelled_bey):
-                got.append(f"🌀 **{r['value']}** (Lv.{level}) added to your collection")
-            else:
-                # Say so. Announcing a blade that was never granted is worse
-                # than refusing it — the code is spent either way.
-                got.append(f"🎒 **{r['value']}** could not be added — your "
-                           f"inventory is full (`;beyslots`)")
+            got.append(bey_lines[reward_index])
         elif r["kind"] == "premium":
             try:
                 await casino_premium.grant_premium(user_id, r["value"])
@@ -432,13 +510,15 @@ def create_code(rewards: list[dict], uses: int, days: int, note: str,
     `cogs/codes/builder.py` mint identically-shaped entries — neither can
     drift from the other because there is only one implementation.
     """
+    from types import SimpleNamespace
+    from cogs.admin.actions import is_owner
+    admin_award = allow_corruption and is_owner(SimpleNamespace(id=created_by))
+    validate_bey_quantities(rewards, allow_bulk=admin_award)
     corruption_rewards = [r for r in rewards if "corruption" in r]
     if corruption_rewards:
-        from types import SimpleNamespace
-        from cogs.admin.actions import is_owner
         from utils import corruption_awards as CA
         from utils.character_registry import REGISTRY
-        if not allow_corruption or not is_owner(SimpleNamespace(id=created_by)):
+        if not admin_award:
             raise ValueError("Corruption rewards are available only through /admin.")
         for reward in corruption_rewards:
             if reward.get("kind") != "blade" or not CA.validate(REGISTRY.find_bey(reward["value"]), reward["corruption"]):
@@ -491,6 +571,7 @@ class RedeemCog(commands.Cog, name="Codes"):
         rewards = None
         note    = ""
         corruption_authorized = False
+        claim_time = None
         with redeem_lock:
             data  = _load()
             entry = data["codes"].get(key)
@@ -515,6 +596,7 @@ class RedeemCog(commands.Cog, name="Codes"):
                 from utils import corruption_awards as CA
                 from utils.character_registry import REGISTRY
                 try:
+                    validate_bey_quantities(entry["rewards"])
                     for reward in entry["rewards"]:
                         if "corruption" in reward:
                             if not corruption_authorized or reward.get("kind") != "blade":
@@ -524,7 +606,8 @@ class RedeemCog(commands.Cog, name="Codes"):
                 except ValueError as exc:
                     error = f"❌ {exc}"
                 if error is None:
-                    entry.setdefault("claimed_by", {})[uid] = time.time()
+                    claim_time = time.time()
+                    entry.setdefault("claimed_by", {})[uid] = claim_time
                     save(REDEEM_PATH, data)
                     rewards = entry["rewards"]
                     note    = entry.get("note", "")
@@ -532,8 +615,20 @@ class RedeemCog(commands.Cog, name="Codes"):
         if error:
             return await ctx.send(error)
 
-        lines = await grant(ctx.author.id, rewards, source=code, channel_id=ctx.channel.id,
-                            allow_corruption=corruption_authorized)
+        try:
+            lines = await grant(ctx.author.id, rewards, source=code, channel_id=ctx.channel.id,
+                                allow_corruption=corruption_authorized)
+        except BeyRewardRefused as exc:
+            # Only this specific pre-commit refusal permits a retry. Never
+            # release a reservation after an uncertain DB write or other rewards.
+            with redeem_lock:
+                data = _load()
+                current = data["codes"].get(key)
+                claims = current.get("claimed_by", {}) if current else {}
+                if claims.get(uid) == claim_time:
+                    claims.pop(uid, None)
+                    save(REDEEM_PATH, data)
+            return await ctx.send(f"❌ {exc}")
 
         e = discord.Embed(
             title="🎟️  Code Redeemed!",

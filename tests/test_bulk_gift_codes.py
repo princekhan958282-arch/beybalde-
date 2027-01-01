@@ -1,0 +1,175 @@
+"""The admin picker, serialized Discord modal and 2,000-copy redemption path."""
+import asyncio
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from cogs.admin import actions as A, panel as AP
+from cogs.codes import builder as B, code_store as CS, redeem as R
+from utils import bey_levels as BL, database as DB, corruption_progress as CP
+from utils.bey_components import _ledger
+from utils.userstore import UserStore
+
+
+class GiftCodeTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = UserStore(str(Path(tmp.name) / "users.db"))
+        self.store.ensure_ready()
+        self.addCleanup(self.store.close)
+        patches = [
+            patch.object(DB, "USER_STORE", self.store),
+            patch.object(A, "_state_cache", {"staff_users": [810001], "corruption_users": []}),
+            patch.object(R, "REDEEM_PATH", str(Path(tmp.name) / "codes.json")),
+            patch.object(CS, "REDEEM_PATH", str(Path(tmp.name) / "codes.json")),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.admin = SimpleNamespace(id=A.MASTER_ID, roles=[])
+        self.staff = SimpleNamespace(id=810001, roles=[])
+        self.player = SimpleNamespace(id=810002, roles=[], mention="<@810002>")
+        self.ctx = SimpleNamespace(author=self.player, channel=SimpleNamespace(id=5), send=AsyncMock())
+
+    def interaction(self, user=None):
+        return SimpleNamespace(user=user or self.admin, response=SimpleNamespace(
+            send_message=AsyncMock(), edit_message=AsyncMock(), send_modal=AsyncMock(),
+            defer=AsyncMock(), is_done=lambda: False),
+            edit_original_response=AsyncMock(), followup=SimpleNamespace(send=AsyncMock()))
+
+    async def open_builder(self, user=None, scope="admin"):
+        user = user or self.admin
+        result = await A.run("code_builder", A.ActionCtx(invoker=user, invoker_id=user.id), scope=scope)
+        self.assertTrue(result.ok)
+        view = result.view
+        reward_picker = next(c for c in view.children if isinstance(c, B.RewardKindSelect))
+        reward_picker._values = ["blade"]
+        it = self.interaction(user)
+        await reward_picker.callback(it)
+        return view, it.response.send_modal.call_args.args[0]
+
+    async def redeem(self, key):
+        return await R.RedeemCog.redeem.callback(R.RedeemCog(None), self.ctx, key)
+
+    def mint(self, spec, uses=1):
+        rewards, err = R.parse_rewards(spec, allow_corruption=True)
+        self.assertIsNone(err)
+        return R.create_code(rewards, uses, 0, "", self.admin.id, allow_corruption=True)[0]
+
+    async def test_actual_admin_picker_modals_show_form_and_quantity(self):
+        self.assertEqual(AP.AdminSpec().actions("codes", self.admin)[0].key, "code_builder")
+        view, modal = await self.open_builder()
+        initial = next(c for c in view.children if isinstance(c, B._BeyCorruptionSelect))
+        self.assertTrue(initial.disabled)
+        payload = modal.to_dict()
+        self.assertEqual([x["label"] for x in payload["components"]],
+                         ["Beyblade name or ID", "Bey level (1–100)", "Quantity (1–2000)", "Corruption level"])
+        opts = payload["components"][-1]["component"]["options"]
+        self.assertIn("CS_TURBO", [x["value"] for x in opts])
+        modal.name._value = "Dranzer"
+        modal.level._value = "75"
+        modal.quantity._value = "20"
+        modal.corruption._values = ["CS_TURBO"]
+        await modal.on_submit(self.interaction())
+        expected, err = R.parse_rewards("blade:Dranzer@75#CS_TURBO*20", allow_corruption=True)
+        self.assertIsNone(err)
+        self.assertEqual(view.rewards, expected)
+        self.assertIn("×20", view.embed().fields[0].value)
+        self.assertFalse(next(c for c in view.children if isinstance(c, B._BeyCorruptionSelect)).disabled)
+        await view.create_code_btn.callback(self.interaction())
+        self.assertEqual(len(R._load()["codes"]), 1)
+        await view.create_code_btn.callback(self.interaction())
+        self.assertEqual(len(R._load()["codes"]), 1)
+
+    async def test_staff_and_role_only_cannot_access_admin_choices_or_bulk(self):
+        for user in (self.staff, self.admin):
+            view, modal = await self.open_builder(user, scope="staff")
+            self.assertIsNone(modal.quantity)
+            self.assertIsNone(modal.corruption)
+            self.assertFalse(any(isinstance(c, B._BeyCorruptionSelect) for c in view.children))
+            self.assertNotIn("Corruption", str(modal.to_dict()))
+            for spec in ("blade:Dranzer*20", "blade:Dranzer#MC*20"):
+                result = await A.run("code_create", A.ActionCtx(invoker=user, invoker_id=user.id, text=spec), scope="staff")
+                self.assertFalse(result.ok)
+        role_user = SimpleNamespace(id=810009, roles=[SimpleNamespace(name=A.ADMIN_ROLE)])
+        result = await A.run("code_builder", A.ActionCtx(invoker=role_user, invoker_id=role_user.id))
+        self.assertFalse(result.ok)
+        rewards, _ = R.parse_rewards("blade:Dranzer*10", allow_corruption=True)
+        with self.assertRaises(ValueError):
+            R.create_code(rewards, 1, 0, "", self.staff.id, allow_corruption=True)
+
+    async def test_quantity_validation_and_modal_total_limit(self):
+        for spec in ("blade:Dranzer*0", "blade:Dranzer*-1", "blade:Dranzer*2001",
+                     "blade:Dranzer*" + "9" * 6000, "blade:Dranzer*1001,blade:Draciel F*1000"):
+            self.assertIsNotNone(R.parse_rewards(spec, allow_corruption=True)[1], spec[:80])
+        self.assertIsNotNone(R.parse_rewards("blade:Bloody Longinus#MC*2", allow_corruption=True)[1])
+        view, modal = await self.open_builder()
+        view.rewards, _ = R.parse_rewards("blade:Dranzer*1999", allow_corruption=True)
+        modal.name._value = "Dranzer"
+        modal.level._value = "1"
+        modal.quantity._value = "2"
+        it = self.interaction()
+        await modal.on_submit(it)
+        self.assertIn("2,000", it.response.send_message.call_args.args[0])
+        self.assertEqual(len(view.rewards), 1)
+
+    async def test_real_2000_corrupted_beys_and_existing_instance_preserved(self):
+        original = DB.add_beyblade_instance_to_inventory(self.player.id, "Dranzer")
+        await DB.mutate_user(self.player.id, lambda p: p.__setitem__("inventory_slots_bought", 1800))
+        stale = await DB.get_user(self.player.id)
+        key = self.mint("blade:Dranzer@100#MC*2000")
+        started = time.monotonic()
+        await self.redeem(key)
+        elapsed = time.monotonic() - started
+        profile = await DB.get_user(self.player.id)
+        self.assertEqual(len(profile["inventory"]), 2001)
+        self.assertEqual(len(profile[CP.KEY]), 2000)
+        self.assertIsNone(CP.owned_record(profile, original))
+        self.assertEqual(len({e["instance_id"] for e in profile["bey_instances"]}), 2001)
+        self.assertEqual(len(_ledger(profile)), 4002)
+        self.assertEqual({CP.form(r).code for r in profile[CP.KEY].values()}, {"MC"})
+        self.assertTrue(all(CP.ready(r) for r in profile[CP.KEY].values()))
+        self.assertEqual(BL.level_from_xp(BL.entry_for(profile, "Dranzer")["xp"]), 100)
+        self.assertIn("×2,000", self.ctx.send.call_args.kwargs["embed"].description)
+        self.assertIn(str(self.player.id), R._load()["codes"][key]["claimed_by"])
+        with self.assertRaisesRegex(ValueError, "Stale shop rewards"):
+            await DB.update_user(self.player.id, stale)
+        await self.redeem(key)
+        self.assertEqual(len((await DB.get_user(self.player.id))["inventory"]), 2001)
+        print(f"2,000 physical MC Beys, full redeem: {elapsed:.3f}s")
+
+    async def test_capacity_refusal_no_coins_or_beys_no_claim_then_retry(self):
+        await DB.mutate_user(self.player.id, lambda p: p.update(
+            inventory=["Dranzer"] * 199, active_beyblade="Dranzer", coins=100))
+        key = self.mint("coins:500,blade:Dranzer*2,blade:Draciel F#CS*2")
+        await self.redeem(key)
+        self.assertIn("free Bey slots", self.ctx.send.call_args.args[0])
+        self.assertEqual(R._load()["codes"][key]["claimed_by"], {})
+        profile = await DB.get_user(self.player.id)
+        self.assertEqual(len(profile["inventory"]), 199)
+        self.assertEqual(profile["coins"], 100)
+        await DB.mutate_user(self.player.id, lambda p: p.__setitem__("inventory_slots_bought", 5))
+        await asyncio.gather(self.redeem(key), self.redeem(key))
+        profile = await DB.get_user(self.player.id)
+        self.assertEqual(len(profile["inventory"]), 203)
+        self.assertEqual(profile["coins"], 600)
+        self.assertEqual(len(profile[CP.KEY]), 2)
+        self.assertEqual(len(R._load()["codes"][key]["claimed_by"]), 1)
+        self.assertEqual(profile["inventory"][-4:], ["Dranzer", "Dranzer", "Draciel F", "Draciel F"])
+
+    async def test_bulk_normal_2000(self):
+        await DB.mutate_user(self.player.id, lambda p: p.__setitem__("inventory_slots_bought", 1800))
+        key = self.mint("blade:Dranzer*2000")
+        await self.redeem(key)
+        p = await DB.get_user(self.player.id)
+        self.assertEqual(len(p["inventory"]), 2000)
+        self.assertEqual(len(_ledger(p)), 4000)
+        self.assertFalse(p.get(CP.KEY))
+
+
+if __name__ == "__main__":
+    unittest.main()

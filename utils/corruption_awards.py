@@ -83,6 +83,18 @@ def grant(profile, blade, chosen, *, recipient, level=1, now=None):
         profile["active_beyblade"] = name
     reconcile(profile)
     iid = profile["bey_instances"][-1]["instance_id"]
+    apply_award_to_new_instance(profile, iid, canonical, key, now=now)
+    progress = BL.entry_for(profile, name)
+    progress["xp"] = max(int(progress.get("xp", 0) or 0), BL.xp_for_level(level))
+    return iid
+
+
+def apply_award_to_new_instance(profile, iid, canonical, key, *, now=None):
+    """Apply a validated earned form to a newly allocated physical instance.
+
+    Used only by authorized award transactions after their inventory append
+    and reconciliation. Never use this to modify an existing fused copy.
+    """
     now = time.time() if now is None else now
     state, created = P.begin_fusion(profile, iid, canonical["id"], now=now)
     if not created:
@@ -95,6 +107,3 @@ def grant(profile, blade, chosen, *, recipient, level=1, now=None):
     # A direct award is not a delayed fusion: no misleading fusion-complete DM.
     state[P.FUSION_NOTICE_STATUS] = "admin_award"
     profile[P.REVISION] = int(profile.get(P.REVISION, 0) or 0) + 1
-    progress = BL.entry_for(profile, name)
-    progress["xp"] = max(int(progress.get("xp", 0) or 0), BL.xp_for_level(level))
-    return iid

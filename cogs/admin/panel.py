@@ -85,7 +85,12 @@ class _StaffPanelSpec(K.PanelSpec):
         return A.categories_for(user, scope=self.scope)
 
     def actions(self, category: str, user):
-        return [_as_panel_action(a) for a in A.actions_in(category, user, scope=self.scope)]
+        actions = A.actions_in(category, user, scope=self.scope)
+        if category == "codes":
+            # The visual builder is the primary route; the old free-text
+            # spec remains available as an explicitly advanced option.
+            actions.sort(key=lambda action: action.key != "code_builder")
+        return [_as_panel_action(a) for a in actions]
 
     def intro(self, panel) -> str:
         n = sum(len(A.actions_in(k, panel.invoker, scope=self.scope)) for k in A.CATEGORY_ORDER)
