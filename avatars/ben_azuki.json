@@ -5,7 +5,7 @@
   "type": "attack",
   "price": 0,
   "description": "A stubborn brawler who fights harder after a setback.",
-  "image": "",
+  "image": "assets/avatars/ben_azuki.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

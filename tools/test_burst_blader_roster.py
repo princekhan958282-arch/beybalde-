@@ -3,6 +3,7 @@ import copy
 import math
 import unittest
 from collections import Counter
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -135,7 +136,13 @@ class BurstRosterTests(unittest.IsolatedAsyncioTestCase):
                       if not a.get('burst_season') for s in a.get('skills', []) if s.get('rules')}
         for card in NEW:
             self.assertEqual(len(card['skills']),3)
-            self.assertEqual(card['image'],'')
+            if card['burst_season'] == 1:
+                self.assertTrue(card['image'], card['name'])
+            if card['image']:
+                from utils.avatar_info_card import _art
+                if not card['image'].startswith(('https://', 'http://')):
+                    self.assertTrue((Path(__file__).resolve().parents[1] / card['image']).is_file())
+                    self.assertIsNotNone(_art(card['image']), card['name'])
             self.assertEqual(card['rarity'],'Blader')
             self.assertEqual(card['bonuses']['hp_percent'],0)
             for slot,skill in enumerate(card['skills'],1):

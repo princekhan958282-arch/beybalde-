@@ -5,7 +5,7 @@
   "type": "attack",
   "price": 0,
   "description": "A disciplined powerhouse whose sword style rewards a steady stance.",
-  "image": "",
+  "image": "assets/avatars/xander_shakadera.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

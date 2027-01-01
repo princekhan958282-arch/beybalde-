@@ -5,7 +5,7 @@
   "type": "stamina",
   "price": 0,
   "description": "A calculating competitor who gains value from measured reserves.",
-  "image": "",
+  "image": "assets/avatars/naoki_minamo.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

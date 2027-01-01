@@ -5,7 +5,7 @@
   "type": "stamina",
   "price": 0,
   "description": "An entertainer who turns sustained performance into an explosive finale.",
-  "image": "",
+  "image": "assets/avatars/zac_kaneguro.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

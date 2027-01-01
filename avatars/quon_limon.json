@@ -5,7 +5,7 @@
   "type": "balance",
   "price": 0,
   "description": "A free-roaming Blader who rewards varied play.",
-  "image": "",
+  "image": "assets/avatars/quon_limon.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

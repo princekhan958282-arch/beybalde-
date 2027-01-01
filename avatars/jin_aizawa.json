@@ -5,7 +5,7 @@
   "type": "stamina",
   "price": 0,
   "description": "A patient spinner who traps opponents in an attrition game.",
-  "image": "",
+  "image": "assets/avatars/jin_aizawa.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

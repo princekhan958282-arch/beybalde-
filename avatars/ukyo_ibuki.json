@@ -5,7 +5,7 @@
   "type": "defense",
   "price": 0,
   "description": "A quiet tactician who attacks from unexpected angles.",
-  "image": "",
+  "image": "assets/avatars/ukyo_ibuki.png",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

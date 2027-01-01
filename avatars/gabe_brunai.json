@@ -5,7 +5,7 @@
   "type": "defense",
   "price": 0,
   "description": "A heavy defender whose foundations support a powerful return.",
-  "image": "",
+  "image": "assets/avatars/gabe_brunai.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,
