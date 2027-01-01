@@ -259,9 +259,11 @@ def format_bonuses_summary(bonuses: dict) -> str:
             lines.append(f"• **{label}**: {formatted}")
 
     if bonuses.get("multi_hit_power_double"):
-        lines.append("• **Multi-Hit**: Double damage per hit")
+        from .avatar_engine import MULTI_HIT_DAMAGE_MULT
+        lines.append(f"• **Multi-Hit**: +{(MULTI_HIT_DAMAGE_MULT - 1) * 100:g}% damage per hit")
     if bonuses.get("multi_hit_extra_hits"):
-        lines.append("• **Multi-Hit**: Extra hits added")
+        from .avatar_engine import MULTI_HIT_EXTRA_HITS
+        lines.append(f"• **Multi-Hit**: +{MULTI_HIT_EXTRA_HITS} hits")
 
     return "\n".join(lines) if lines else "No stat bonuses."
 

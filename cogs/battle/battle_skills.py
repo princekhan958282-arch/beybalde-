@@ -515,21 +515,28 @@ class BattleSkillManager:
             if i <= len(skills):
                 raw = skills[i - 1]
                 default_cost = 25 if i == 1 else (50 if i == 2 else 75)
-                authored_cost = raw.get("energy_cost")
-                if i == 3 and authored_cost in (75, 100):
-                    cost = authored_cost
-                elif authored_cost in (25, 50, 75, 100):
-                    cost = authored_cost
-                else:
-                    cost = default_cost
+                authored_cost = raw.get("energy_cost", raw.get("cost"))
+                # Original Generation deliberately uses 40/60/100. Accept any
+                # valid authored energy cost instead of dropping it to 25/50.
+                cost = (authored_cost if isinstance(authored_cost, int)
+                        and not isinstance(authored_cost, bool)
+                        and 1 <= authored_cost <= MAX_ENERGY else default_cost)
                 if veyrath.paired(self.s, key, card):
                     cost = math.ceil(cost / 2)
 
+                description = raw.get("description", "A signature blader ability.")
+                levels = card.get("_skill_levels", [])
+                if i <= len(levels) and levels[i - 1] > 1:
+                    from cogs.avatar.avatar_engine import avatar_engine
+                    from cogs.avatar.avatar_skill_display import skill_description
+                    base = avatar_engine.get_avatar(card.get("id", ""))
+                    if base:
+                        description = skill_description(base, i, levels[i - 1])
                 out.append({
                     "slot": i,
                     "name": raw.get("name", f"Blader Skill {i}"),
                     "cost": cost,
-                    "description": raw.get("description", "A signature blader ability."),
+                    "description": description,
                     "raw": raw,
                     "type": "blader",
                 })
@@ -948,8 +955,9 @@ class BattleSkillManager:
         self.split_success.clear()
         self.action_cutter.clear()
 
-        # Apply Blader and Bit Beast skills activated for this round
-        for key, st in self.states.items():
+        # A skill may initialize a target's state (e.g. Tala's energy sap
+        # in legacy boss battles). Iterate a snapshot, not the live mapping.
+        for key, st in list(self.states.items()):
             other = self.enemy(key)
             moves = getattr(self.s, "moves", {}) or {}
             move = moves.get(key)
@@ -990,7 +998,7 @@ class BattleSkillManager:
                     from cogs.avatar import avatar_config as C
                     levels = card.get('_skill_levels', [])
                     steps = levels[slot - 1] - 1 if slot <= len(levels) else 0
-                    if steps:
+                    if steps and card.get('active_battle_skills'):
                         self.put(key, 'skill_empower', C.EMPOWER_ROUNDS,
                                  attack=C.EMPOWER_PERCENT_STEP * steps,
                                  defense=C.EMPOWER_PERCENT_STEP * steps)
@@ -1130,7 +1138,7 @@ class BattleSkillManager:
             turns = max(1, int(raw.get("turns", 1)))
             self.put(key, "tactical_mitigate", turns, pct=float(raw.get("damage_reduction", 0.35)))
             self._signature_damage(key, other, int(raw.get("damage", 490)), "Blitzkrieg Lockdown", logs)
-            self._drain_stamina(other, float(raw.get("stamina_drain_pct", 0.12)), key)
+            self._drain_stamina(other, float(raw.get("stamina_drain_pct", 0.12)), key, steal=False)
             self._apply_wolborg_chill(other, raw, logs)
         elif eff_type == "sub_zero_command_novae_rog":
             total = int(raw.get("total_damage", 820))
@@ -1326,7 +1334,19 @@ class BattleSkillManager:
 
     def _signature_damage(self, key: str, other: str, amount: int, label: str, logs: list[str]) -> int:
         from .combat_rules import commit_hp_damage
-        actual = commit_hp_damage(self.s, other, max(0, int(amount)))
+        from .avatar_combat import guard_lethal
+        status = getattr(self.s, "status", None)
+        damage = max(0, int(amount))
+        if self.s.hp.get(other, 0) <= 0:
+            return 0
+        if status and status.is_invulnerable(other):
+            logs.append(f"🛡️ **{label}** — blocked by invulnerability!")
+            return 0
+        if status:
+            damage -= status.absorb_shield(other, damage)
+        damage, protection_logs = guard_lethal(self.s, other, damage)
+        logs.extend(protection_logs)
+        actual = commit_hp_damage(self.s, other, damage)
         logs.append(f"❄️ **{label}** — {actual} damage!")
         return actual
 
@@ -1338,7 +1358,7 @@ class BattleSkillManager:
         st.blader_energy = max(0, st.blader_energy - max(0, amount))
         st.bit_beast_energy = max(0, st.bit_beast_energy - max(0, amount))
 
-    def _drain_stamina(self, target: str, pct: float, owner: str) -> float:
+    def _drain_stamina(self, target: str, pct: float, owner: str, *, steal=True) -> float:
         from .unknown_org import active as divine_immune
         if divine_immune(self.s, target):
             return 0.0
@@ -1348,7 +1368,7 @@ class BattleSkillManager:
         before = max(0.0, float(sm.stamina.get(target, 0.0)))
         drained = round(before * max(0.0, min(1.0, pct)), 2)
         sm.stamina[target] = max(0.0, before - drained)
-        if self.s.hp.get(owner, 0) > 0:
+        if steal and self.s.hp.get(owner, 0) > 0:
             sm.stamina[owner] = min(sm.cap_for(owner), float(sm.stamina.get(owner, 0.0)) + drained)
         return drained
 
@@ -1739,8 +1759,8 @@ class BattleSkillManager:
 
     def _revert_blader_skill_window(self, key: str, effect: dict, logs: Optional[list[str]] = None) -> None:
         """Revert a 2-round non-OG Blader skill window back to permanent card stats."""
-        npc_key = str(getattr(getattr(self.s, "npc_controller", None), "key", ""))
-        if hasattr(self.s, "avatar_skill_slots") and key != npc_key:
+        if hasattr(self.s, "avatar_skill_slots"):
+            # A selected and paid two-round window expires for NPCs as well.
             self.s.avatar_skill_slots[key] = 0
         self.sealed_bonus_snapshots.pop(key, None)
         self._adjust_stability_bonus(key, -int(effect.get("stability_bonus", 0) or 0))

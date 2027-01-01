@@ -38,6 +38,8 @@ def make_manager():
         players=[],
         npc_controller=None,
     )
+    from cogs.battle.status_manager import StatusManager
+    session.status = StatusManager(session)
     manager = BattleSkillManager(session, states={"npc": PlayerSkillState(), "player": PlayerSkillState()})
     # Keep healing observable without coupling these tests to HP scaling.
     manager.heal = lambda key, amount, logs, label: logs.append(f"{label} healed {amount}")

@@ -60,6 +60,7 @@ async def test_registry_pairing_private_picker_and_public_secrecy():
     assert [sk["energy_cost"] for sk in card["skills"]] == [25, 50, 100]
     assert [sk["cost"] for sk in mgr.get_blader_skills(A)] == [13, 25, 50]
     assert_sealed(card, build_avatar_embed(card, owned=True).to_dict())
+    s.moves = {A: None, B: None}
     picker = BladerSkillPicker(s, A)
     assert "13⚡" in picker.children[0].label
     assert card["skills"][0]["name"] in picker.children[0].label

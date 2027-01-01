@@ -15,7 +15,7 @@
   "skills": [
     {
       "name": "Spriggan Adaptation",
-      "description": "Reads your habit \u2014 whichever move you lean on, Spriggan is ready for it.",
+      "description": "Reads your habits: against an Attack habit, +8 Stability and 18% less incoming damage when defending; against a Defense habit, 25% partial Defense Pierce; against a Stamina habit, drain 1 stamina. Only while the skill is active.",
       "rules": [
         {
           "when": "passive",
@@ -42,7 +42,7 @@
           ],
           "do": [
             {
-              "op": "ignore_defense",
+              "op": "ignore_defense_pct",
               "value": 25
             }
           ]

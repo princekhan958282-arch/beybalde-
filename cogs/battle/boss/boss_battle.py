@@ -1082,7 +1082,6 @@ class BossView(discord.ui.View):
             return await interaction.response.send_message("Only the active player can select a skill now.",ephemeral=True)
         from .original_generation_adapter import project
         from ..type_gimmicks import TypeGimmickEngine
-        from ..original_generation import COSTS
         owner=f.active.id
         fighter=f.foe
         if fighter.avatar_card.get("normal_battle_only"):
@@ -1093,7 +1092,8 @@ class BossView(discord.ui.View):
         og=bridge.og
         picker=discord.ui.View(timeout=60)
         for slot,skill in enumerate(fighter.avatar_card['skills'],1):
-            button=discord.ui.Button(label=f"{skill['name']} · {COSTS[slot-1]}⚡"[:80],row=slot-1)
+            cost = og.get_blader_skills('b')[slot - 1]['cost']
+            button=discord.ui.Button(label=f"{skill['name']} · {cost}⚡"[:80],row=slot-1)
             button.disabled=og.reason('b',slot) is not None
             async def choose(i,slot=slot,skill=skill):
                 if i.user.id != owner or f.active.id != owner or f.foe is not fighter or fighter.combat_round+1 != round_no or self.busy or f.finished:
