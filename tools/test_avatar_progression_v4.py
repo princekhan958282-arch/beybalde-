@@ -401,6 +401,37 @@ class RecoveryUITests(unittest.IsolatedAsyncioTestCase):
             reward=next(iter(profile['avatar_rewards'].values()))
             self.assertEqual(avatar_engine.get_avatar(reward['avatar_id'])['burst_season'],season)
 
+    async def test_variant_equip_and_progression_remain_independent(self):
+        from cogs.avatar.avatar_shop import AvatarShop
+        shop=AvatarShop(SimpleNamespace())
+        ids=('avatar_s108','avatar_s216','avatar_s217','avatar_s318')
+        def setup(p):
+            for aid in ids:
+                AC.grant(p,aid)
+                AP._ensure(p,aid)['level']=5
+            old=avatar_engine.get_avatar(ids[0])
+            AP._ensure(p,ids[0])['skills'][AP.skill_slugs(old)[0]]=3
+        await DB.mutate_user(101,setup)
+        before=await DB.get_user(101)
+        self.assertIsNone(shop._resolve_avatar_query('shu'))
+        self.assertTrue(set((ids[0],ids[2],ids[3])).issubset({a['id'] for a in shop._ambiguous_matches('shu')}))
+        ctx=SimpleNamespace(author=SimpleNamespace(id=101),send=AsyncMock())
+        bonuses={}
+        for aid in ids:
+            card=avatar_engine.get_avatar(aid)
+            self.assertEqual(shop._resolve_avatar_query(aid)['id'],aid)
+            await shop.equip_blader.callback(shop,ctx,query=card['name'])
+            p=await DB.get_user(101)
+            self.assertEqual(p['equipped_avatar'],aid)
+            self.assertEqual(p['avatar']['cards'],before['avatar']['cards'])
+            bonuses[aid]=await avatar_engine.get_battle_bonuses(101,profile=p)
+        for aid in ids[1:]:
+            parent=ids[2] if aid==ids[3] else ids[0]
+            for value in (100,300,500):
+                for method in ('apply_attack_bonus','apply_defence_bonus','apply_stamina_bonus','apply_stability_bonus','apply_hp_bonus'):
+                    self.assertGreaterEqual(getattr(bonuses[aid],method)(value),getattr(bonuses[parent],method)(value),(aid,method,value))
+            self.assertGreater(bonuses[aid].apply_attack_bonus(300),bonuses[parent].apply_attack_bonus(300))
+
     async def test_pack_purchase_retry_and_keep_do_not_refund(self):
         from cogs.avatar.avatar_shop import AvatarShop, PACK_PRICE
         await DB.mutate_user(101,lambda p:p.update(coins=1000000))

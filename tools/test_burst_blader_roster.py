@@ -136,7 +136,7 @@ class BurstRosterTests(unittest.IsolatedAsyncioTestCase):
                       if not a.get('burst_season') for s in a.get('skills', []) if s.get('rules')}
         for card in NEW:
             self.assertEqual(len(card['skills']),3)
-            if card['burst_season'] in (1, 2) and card['id'] not in ('avatar_s216', 'avatar_s217'):
+            if card['burst_season'] in (1, 2):
                 self.assertTrue(card['image'], card['name'])
             if card['image']:
                 from utils.avatar_info_card import _art

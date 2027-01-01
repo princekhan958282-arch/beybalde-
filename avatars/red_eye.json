@@ -5,7 +5,7 @@
   "type": "balance",
   "price": 0,
   "description": "The masked blader who pursues overwhelming power with Spriggan Requiem.",
-  "image": "",
+  "image": "assets/avatars/red_eye.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,
