@@ -1172,12 +1172,14 @@ async def _code_create(ctx: ActionCtx) -> Result:
             spec_parts.append(token)
 
     rewards, err = parse_rewards(",".join(spec_parts), max_rarity=getattr(ctx, "max_rarity", None),
-                                 allow_corruption=may_issue_corruption(ctx))
+                                 allow_corruption=may_issue_corruption(ctx),
+                                 allow_new_blader_gifts=may_issue_corruption(ctx))
     if err:
         return Result.fail(f"❌ {err}")
 
     key, entry = create_code(rewards, uses, days, note, ctx.invoker_id,
-                             allow_corruption=may_issue_corruption(ctx))
+                             allow_corruption=may_issue_corruption(ctx),
+                             allow_new_blader_gifts=may_issue_corruption(ctx))
 
     e = _embed("🎟️  Code created", 0x2ECC71,
                f"## `{_pretty(key)}`\n\n{describe(rewards)}")

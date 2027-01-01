@@ -134,7 +134,8 @@ class _CardModal(discord.ui.Modal):
             return
         spec = (f"{self.kind}:{str(self.name.value or '').strip()}"
                 f"@{str(self.level.value or '').strip()}#{str(self.stars.value or '').strip()}")
-        rewards, err = R.parse_rewards(spec, max_rarity=getattr(self.view_ref, "max_rarity", None))
+        rewards, err = R.parse_rewards(spec, max_rarity=getattr(self.view_ref, "max_rarity", None),
+                                       allow_new_blader_gifts=getattr(self.view_ref, "can_issue_corruption", False))
         if err:
             return await interaction.response.send_message(f'❌ {err}', ephemeral=True)
         self.view_ref.rewards.extend(rewards)
@@ -258,7 +259,8 @@ class RewardKindSelect(discord.ui.Select):
 
     def __init__(self, view: "CodeBuilderView") -> None:
         options = [discord.SelectOption(
-            label="🌀 Beyblade (quantity / Corruption)" if kind == "blade" and view.can_issue_corruption else label,
+            label=("🌀 Beyblade (quantity / Corruption)" if kind == "blade" and view.can_issue_corruption
+                   else "🖼️ Avatar / Burst Blader" if kind == "avatar" and view.can_issue_corruption else label),
             value=kind) for kind, label, _f, _p in self.KINDS]
         options.append(discord.SelectOption(label="🐉 Bit Beast", value="bitbeast"))
         if not getattr(view, "max_rarity", None):
@@ -448,7 +450,8 @@ class CodeBuilderView(discord.ui.View):
 
         try:
             key, entry = R.create_code(self.rewards, self.uses, self.days, self.note,
-                                       self.invoker_id, allow_corruption=self.can_issue_corruption)
+                                       self.invoker_id, allow_corruption=self.can_issue_corruption,
+                                       allow_new_blader_gifts=self.can_issue_corruption)
         except ValueError as exc:
             self.note_line = f"❌ {exc}"
             return await self.refresh(interaction)

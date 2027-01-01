@@ -160,9 +160,27 @@ def validate_bey_quantities(rewards, *, allow_bulk=True) -> int:
     return total
 
 
+def validate_new_blader_gifts(rewards: list[dict], *, allow_new_blader_gifts: bool) -> None:
+    """Only admin-issued codes may mint new Burst/Evolution/Turbo Blader rewards.
+
+    Existing Bladers and ordinary staff gift-code rewards remain unchanged.
+    Validate both parsed and already-prepared reward lists before minting.
+    """
+    if allow_new_blader_gifts:
+        return
+    from cogs.avatar import avatar_engine
+    for reward in rewards:
+        if reward.get("kind") not in ("avatar", "bitbeast"):
+            continue
+        card = avatar_engine.get_avatar(reward.get("value"))
+        if card and card.get("rarity") == "Blader" and card.get("burst_season") in (1, 2, 3):
+            raise ValueError("New Burst Blader gifts are available only through /admin.")
+
+
 def parse_rewards(spec: str, *,
                   max_rarity: Optional[str] = None,
-                  allow_corruption: bool = False) -> tuple[Optional[list[dict]], Optional[str]]:
+                  allow_corruption: bool = False,
+                  allow_new_blader_gifts: bool = False) -> tuple[Optional[list[dict]], Optional[str]]:
     """'coins:5000,blade:Dranzer' -> [{'kind':..,'value':..}] or (None, error)."""
     rewards = []
     for part in (spec or "").split(","):
@@ -322,6 +340,7 @@ def parse_rewards(spec: str, *,
         return None, "No rewards given."
     try:
         validate_bey_quantities(rewards, allow_bulk=allow_corruption and not max_rarity)
+        validate_new_blader_gifts(rewards, allow_new_blader_gifts=allow_new_blader_gifts and not max_rarity)
     except ValueError as exc:
         return None, str(exc)
     return rewards, None
@@ -502,7 +521,8 @@ async def grant(user_id: int, rewards: list[dict], *, source=None, channel_id=No
 
 
 def create_code(rewards: list[dict], uses: int, days: int, note: str,
-                created_by: int, *, allow_corruption: bool = False) -> tuple[str, dict]:
+                created_by: int, *, allow_corruption: bool = False,
+                allow_new_blader_gifts: bool = False) -> tuple[str, dict]:
     """Mint a code from an already-validated reward list. Returns (key, entry).
 
     The one place that actually writes a new code, so the typed `;code
@@ -512,8 +532,10 @@ def create_code(rewards: list[dict], uses: int, days: int, note: str,
     """
     from types import SimpleNamespace
     from cogs.admin.actions import is_owner
-    admin_award = allow_corruption and is_owner(SimpleNamespace(id=created_by))
+    owner = is_owner(SimpleNamespace(id=created_by))
+    admin_award = allow_corruption and owner
     validate_bey_quantities(rewards, allow_bulk=admin_award)
+    validate_new_blader_gifts(rewards, allow_new_blader_gifts=allow_new_blader_gifts and owner)
     corruption_rewards = [r for r in rewards if "corruption" in r]
     if corruption_rewards:
         from utils import corruption_awards as CA
