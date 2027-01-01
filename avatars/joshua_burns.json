@@ -5,7 +5,7 @@
   "type": "defense",
   "price": 0,
   "description": "A showman who makes strong openings and theatrical counters.",
-  "image": "",
+  "image": "assets/avatars/joshua_burns.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

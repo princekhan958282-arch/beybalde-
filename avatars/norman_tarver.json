@@ -5,7 +5,7 @@
   "type": "balance",
   "price": 0,
   "description": "A former masked scout who can change the pace of a duel.",
-  "image": "",
+  "image": "assets/avatars/norman_tarver.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

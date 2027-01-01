@@ -1,6 +1,6 @@
 # Burst through Turbo – new Bladers
 
-Playable additions for the named competitive cast. The existing eight Season 1 cards remain unchanged. All ten new Season 1 portraits supplied by the owner are stored in assets/avatars to avoid expiring Discord CDN links; the Season 2/3 portraits are pending. Missing art uses the normal fallback. All skills use the standard two-round, energy-based Blader skill window (25/50/75 energy); authored skills are original game mechanics inspired by the characters, not verbatim anime attacks.
+Playable additions for the named competitive cast. The existing eight Season 1 cards remain unchanged. All 25 new Season 1 and 2 portraits supplied by the owner are stored in assets/avatars to avoid expiring Discord CDN links; the Season 3 portraits are pending. Missing art uses the normal fallback. All skills use the standard two-round, energy-based Blader skill window (25/50/75 energy); authored skills are original game mechanics inspired by the characters, not verbatim anime attacks.
 
 Character references: [Burst](https://beybladewiki.com/anime/burst), [Evolution](https://beybladewiki.com/anime/burst-evolution), [Turbo](https://beybladewiki.com/anime/burst-turbo), [official franchise](https://burst.beyblade.com/).
 

@@ -5,7 +5,7 @@
   "type": "stamina",
   "price": 0,
   "description": "A tactical club regular who searches for a sustainable path to victory.",
-  "image": "",
+  "image": "assets/avatars/rickson_clay.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

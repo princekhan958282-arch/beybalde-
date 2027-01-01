@@ -5,7 +5,7 @@
   "type": "stamina",
   "price": 0,
   "description": "A theatrical endurance specialist who capitalizes on a weakening opponent.",
-  "image": "",
+  "image": "assets/avatars/clio_delon.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

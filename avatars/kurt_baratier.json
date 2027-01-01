@@ -5,7 +5,7 @@
   "type": "attack",
   "price": 0,
   "description": "A hard launcher who wins by explosive acceleration.",
-  "image": "",
+  "image": "assets/avatars/kurt_baratier.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

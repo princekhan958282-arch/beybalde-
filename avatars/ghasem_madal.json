@@ -5,7 +5,7 @@
   "type": "stamina",
   "price": 0,
   "description": "A wide-orbit spinner built for reaching the late game.",
-  "image": "",
+  "image": "assets/avatars/ghasem_madal.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

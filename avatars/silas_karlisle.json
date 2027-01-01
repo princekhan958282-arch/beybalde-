@@ -5,7 +5,7 @@
   "type": "defense",
   "price": 0,
   "description": "A competitive counterfighter who uses rolling defense to set up punishment.",
-  "image": "",
+  "image": "assets/avatars/silas_karlisle.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

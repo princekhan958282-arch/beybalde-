@@ -5,7 +5,7 @@
   "type": "defense",
   "price": 0,
   "description": "A determined club fighter who absorbs a setback instead of rushing.",
-  "image": "",
+  "image": "assets/avatars/stan_hamburg.webp",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

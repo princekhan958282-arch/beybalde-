@@ -5,7 +5,7 @@
   "type": "balance",
   "price": 0,
   "description": "An acrobat whose timing rewards a changing move sequence.",
-  "image": "",
+  "image": "assets/avatars/cuza_ackermann.png",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

@@ -5,7 +5,7 @@
   "type": "balance",
   "price": 0,
   "description": "A former BC Sol Blader turned trainer, given a technical kit inspired by his coaching.",
-  "image": "",
+  "image": "assets/avatars/ivan_zakovic.webp",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

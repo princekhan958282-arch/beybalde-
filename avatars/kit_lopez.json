@@ -5,7 +5,7 @@
   "type": "stamina",
   "price": 0,
   "description": "An energetic junior who turns acceleration into sustained momentum.",
-  "image": "",
+  "image": "assets/avatars/kit_lopez.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

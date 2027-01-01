@@ -5,7 +5,7 @@
   "type": "defense",
   "price": 0,
   "description": "A defensive survivor who finds strength when cornered.",
-  "image": "",
+  "image": "assets/avatars/boa_alcazaba.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

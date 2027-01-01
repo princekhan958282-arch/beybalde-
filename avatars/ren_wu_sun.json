@@ -5,7 +5,7 @@
   "type": "balance",
   "price": 0,
   "description": "A martial artist whose balanced technique flows from defense to attack.",
-  "image": "",
+  "image": "assets/avatars/ren_wu_sun.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

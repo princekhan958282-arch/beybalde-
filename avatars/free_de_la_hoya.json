@@ -5,7 +5,7 @@
   "type": "stamina",
   "price": 0,
   "description": "A naturally gifted stamina specialist who wins by absorbing momentum.",
-  "image": "",
+  "image": "assets/avatars/free_de_la_hoya.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,
