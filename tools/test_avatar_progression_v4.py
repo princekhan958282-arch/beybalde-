@@ -365,7 +365,7 @@ class RecoveryUITests(unittest.IsolatedAsyncioTestCase):
     async def test_pack_price_schedule(self):
         from cogs.avatar.avatar_shop import PACK_PRICE, ORIGINAL_PACK_FIRST_PRICE, DUPE_REFUND_RATE
         self.assertEqual(PACK_PRICE, {'common':50_000, 'rare':100_000, 'epic':175_000,
-                                      'legendary':300_000, 'mlbb':450_000, 'season1':150_000,
+                                      'legendary':300_000, 'mlbb':450_000, 'burst':150_000,
                                       'original':100_000, 'bit_beast':225_000})
         self.assertEqual(ORIGINAL_PACK_FIRST_PRICE, 50_000)
         self.assertTrue(all(0 < cost < 500_000 for cost in PACK_PRICE.values()))
@@ -374,7 +374,7 @@ class RecoveryUITests(unittest.IsolatedAsyncioTestCase):
     async def test_season1_pack_open_without_story_clear(self):
         from cogs.avatar.avatar_shop import AvatarShop, PACK_PRICE
         from cogs.story import story_data as SD
-        await DB.mutate_user(101, lambda p: p.update(coins=PACK_PRICE['season1']))
+        await DB.mutate_user(101, lambda p: p.update(coins=PACK_PRICE['burst']))
         self.assertFalse(SD.season_complete(await DB.get_user(101), 1))
         shop = AvatarShop(SimpleNamespace())
         ctx = SimpleNamespace(author=SimpleNamespace(id=101), message=SimpleNamespace(id=124),
@@ -384,6 +384,76 @@ class RecoveryUITests(unittest.IsolatedAsyncioTestCase):
         p = await DB.get_user(101)
         self.assertEqual(p['coins'], 0)
         self.assertEqual(len(p['avatar_rewards']), 1)
+
+    async def test_all_burst_pack_aliases_purchase_the_same_pool(self):
+        from cogs.avatar.avatar_shop import AvatarShop, PACK_PRICE, PACK_DISPLAY
+        from cogs.avatar.avatar_engine import avatar_engine
+        shop = AvatarShop(SimpleNamespace())
+        for i, alias in enumerate(('burst','season1','season2','season3','evolution','god','turbo','cho-z','beyblade_burst')):
+            await DB.mutate_user(101,lambda p: p.update(coins=150_000,avatar_rewards={}))
+            ctx = SimpleNamespace(author=SimpleNamespace(id=101), message=SimpleNamespace(id=600+i),
+                                  channel=SimpleNamespace(id=456), send=AsyncMock())
+            candidates=[]
+            def choose(values):
+                candidates.extend(values)
+                return values[-1]
+            with patch('cogs.avatar.avatar_rewards.present', AsyncMock()), patch('cogs.avatar.avatar_shop.random.choice', side_effect=choose):
+                await shop.buy_pack.callback(shop, ctx, alias)
+            profile = await DB.get_user(101)
+            self.assertEqual(profile['coins'],0)
+            self.assertEqual(len(profile['avatar_rewards']),1)
+            reward=next(iter(profile['avatar_rewards'].values()))
+            self.assertEqual(avatar_engine.get_avatar(reward['avatar_id'])['rarity'],'Blader')
+            self.assertEqual(len(candidates),53)
+            self.assertEqual(reward['sell_value'],30000)
+        self.assertEqual(PACK_DISPLAY['burst'],'Beyblade Burst Pack')
+
+    async def test_combined_banner_is_displayed_once(self):
+        from cogs.avatar.avatar_shop import AvatarShop
+        from cogs.ui.main_shop import _avatar_embed
+        shop=AvatarShop(SimpleNamespace())
+        ctx=SimpleNamespace(author=SimpleNamespace(id=101),send=AsyncMock())
+        await shop.avatar_packs.callback(shop,ctx)
+        for embed in (ctx.send.call_args.kwargs['embed'],_avatar_embed()):
+            fields=[field for field in embed.fields if 'Beyblade Burst' in field.name]
+            self.assertEqual(len(fields),1)
+            field=fields[0]
+            self.assertIn('Beyblade Burst Pack',field.name)
+            self.assertIn('150,000',field.name)
+            for season in ('Burst','Evolution','Turbo'):
+                self.assertIn(season,field.value)
+            self.assertNotIn('Slot 2',field.value)
+
+    async def test_variant_equip_and_progression_remain_independent(self):
+        from cogs.avatar.avatar_shop import AvatarShop
+        shop=AvatarShop(SimpleNamespace())
+        ids=('avatar_s108','avatar_s216','avatar_s217','avatar_s318')
+        def setup(p):
+            for aid in ids:
+                AC.grant(p,aid)
+                AP._ensure(p,aid)['level']=5
+            old=avatar_engine.get_avatar(ids[0])
+            AP._ensure(p,ids[0])['skills'][AP.skill_slugs(old)[0]]=3
+        await DB.mutate_user(101,setup)
+        before=await DB.get_user(101)
+        self.assertIsNone(shop._resolve_avatar_query('shu'))
+        self.assertTrue(set((ids[0],ids[2],ids[3])).issubset({a['id'] for a in shop._ambiguous_matches('shu')}))
+        ctx=SimpleNamespace(author=SimpleNamespace(id=101),send=AsyncMock())
+        bonuses={}
+        for aid in ids:
+            card=avatar_engine.get_avatar(aid)
+            self.assertEqual(shop._resolve_avatar_query(aid)['id'],aid)
+            await shop.equip_blader.callback(shop,ctx,query=card['name'])
+            p=await DB.get_user(101)
+            self.assertEqual(p['equipped_avatar'],aid)
+            self.assertEqual(p['avatar']['cards'],before['avatar']['cards'])
+            bonuses[aid]=await avatar_engine.get_battle_bonuses(101,profile=p)
+        for aid in ids[1:]:
+            parent=ids[2] if aid==ids[3] else ids[0]
+            for value in (100,300,500):
+                for method in ('apply_attack_bonus','apply_defence_bonus','apply_stamina_bonus','apply_stability_bonus','apply_hp_bonus'):
+                    self.assertGreaterEqual(getattr(bonuses[aid],method)(value),getattr(bonuses[parent],method)(value),(aid,method,value))
+            self.assertGreater(bonuses[aid].apply_attack_bonus(300),bonuses[parent].apply_attack_bonus(300))
 
     async def test_pack_purchase_retry_and_keep_do_not_refund(self):
         from cogs.avatar.avatar_shop import AvatarShop, PACK_PRICE

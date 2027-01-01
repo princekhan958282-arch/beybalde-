@@ -1,0 +1,119 @@
+{
+  "id": "avatar_s207",
+  "name": "Kurt Baratier",
+  "rarity": "Blader",
+  "type": "attack",
+  "price": 0,
+  "description": "A hard launcher who wins by explosive acceleration.",
+  "image": "assets/avatars/kurt_baratier.jpg",
+  "limited": false,
+  "available_until": null,
+  "draw_chance": null,
+  "stats_always_on": true,
+  "anime_bey": "Boom Khalzar",
+  "theme": "Explosive openings",
+  "burst_season": 2,
+  "skills": [
+    {
+      "name": "Long Ripcord",
+      "description": "During rounds 1–3, Attack wins add 20 damage and 15 Special gauge.",
+      "rules": [
+        {
+          "when": "on_attack_win",
+          "do": [
+            {
+              "op": "bonus_damage",
+              "value": 20
+            },
+            {
+              "op": "gain_gauge",
+              "value": 15
+            }
+          ],
+          "if": [
+            {
+              "cond": "round_below",
+              "value": 4
+            }
+          ]
+        }
+      ],
+      "energy_cost": 25
+    },
+    {
+      "name": "Khalzar Rebound",
+      "description": "On an Attack loss, bank 50 extra damage and reduce enemy DEF by 14 for 2 rounds.",
+      "rules": [
+        {
+          "when": "on_attack_loss",
+          "do": [
+            {
+              "op": "prime_hit_bonus",
+              "value": 50
+            },
+            {
+              "op": "enemy_debuff",
+              "value": 14,
+              "stat": "defense",
+              "turns": 2
+            }
+          ]
+        }
+      ],
+      "energy_cost": 50
+    },
+    {
+      "name": "Thunder Trigger",
+      "description": "A Special against a foe below 50% Stability adds 36% ATK as damage and removes 9 more Stability. Damage bonus applies to the first hit.",
+      "rules": [
+        {
+          "when": "on_special",
+          "do": [
+            {
+              "op": "bonus_damage_stat",
+              "value": 36,
+              "stat": "attack"
+            },
+            {
+              "op": "enemy_lose_stability",
+              "value": 9
+            }
+          ],
+          "if": [
+            {
+              "cond": "enemy_stability_below_pct",
+              "value": 0.5
+            }
+          ]
+        }
+      ],
+      "energy_cost": 75
+    }
+  ],
+  "bonuses": {
+    "attack_flat": 54,
+    "attack_percent": 0,
+    "defence_flat": 29,
+    "defence_percent": 0,
+    "stamina_flat": 37,
+    "stamina_percent": 0,
+    "stability_flat": 29,
+    "stability_percent": 0,
+    "charge_flat": 0,
+    "charge_percent": 0,
+    "special_move_flat": 0,
+    "special_move_percent": 0,
+    "crit_percent": 0,
+    "dodge_chance": 0,
+    "counter_chance": 0,
+    "multi_hit_power_double": false,
+    "multi_hit_extra_hits": false,
+    "resistance_damage_percent": 0,
+    "resistance_status_chance": 0,
+    "hp_flat": 67,
+    "hp_percent": 0
+  },
+  "generation": "Burst",
+  "_registry_order": 83,
+  "stat_bonus_cap": 0.8
+}

@@ -1,0 +1,132 @@
+{
+  "id": "avatar_s206",
+  "name": "Ghasem Madal",
+  "rarity": "Blader",
+  "type": "stamina",
+  "price": 0,
+  "description": "A wide-orbit spinner built for reaching the late game.",
+  "image": "assets/avatars/ghasem_madal.jpg",
+  "limited": false,
+  "available_until": null,
+  "draw_chance": null,
+  "stats_always_on": true,
+  "anime_bey": "Maximum Garuda",
+  "theme": "Wide-layer endurance",
+  "burst_season": 2,
+  "skills": [
+    {
+      "name": "Golden Glide",
+      "description": "Above 65% stamina, a Stamina win heals 5% max HP and restores 7 Stability.",
+      "rules": [
+        {
+          "when": "on_stamina_win",
+          "do": [
+            {
+              "op": "heal_pct",
+              "value": 5
+            },
+            {
+              "op": "gain_stability",
+              "value": 7
+            }
+          ],
+          "if": [
+            {
+              "cond": "stamina_above_pct",
+              "value": 0.65
+            }
+          ]
+        }
+      ],
+      "energy_cost": 25
+    },
+    {
+      "name": "Maximum Orbit",
+      "description": "A Defense win below 40% stamina restores 3 battle stamina and grants +15 STM for 2 rounds.",
+      "rules": [
+        {
+          "when": "on_defense_win",
+          "do": [
+            {
+              "op": "gain_stamina",
+              "value": 3
+            },
+            {
+              "op": "buff",
+              "value": 15,
+              "stat": "stamina",
+              "turns": 2
+            }
+          ],
+          "if": [
+            {
+              "cond": "stamina_below_pct",
+              "value": 0.4
+            }
+          ]
+        }
+      ],
+      "energy_cost": 50
+    },
+    {
+      "name": "Sun Disc",
+      "description": "From round 6, a Special restores 6% max HP and grants +22 STM and +12 DEF for 2 rounds.",
+      "rules": [
+        {
+          "when": "on_special",
+          "do": [
+            {
+              "op": "heal_pct",
+              "value": 6
+            },
+            {
+              "op": "buff",
+              "value": 22,
+              "stat": "stamina",
+              "turns": 2
+            },
+            {
+              "op": "buff",
+              "value": 12,
+              "stat": "defense",
+              "turns": 2
+            }
+          ],
+          "if": [
+            {
+              "cond": "round_at_least",
+              "value": 6
+            }
+          ]
+        }
+      ],
+      "energy_cost": 75
+    }
+  ],
+  "bonuses": {
+    "attack_flat": 28,
+    "attack_percent": 0,
+    "defence_flat": 38,
+    "defence_percent": 0,
+    "stamina_flat": 58,
+    "stamina_percent": 0,
+    "stability_flat": 37,
+    "stability_percent": 0,
+    "charge_flat": 0,
+    "charge_percent": 0,
+    "special_move_flat": 0,
+    "special_move_percent": 0,
+    "crit_percent": 0,
+    "dodge_chance": 0,
+    "counter_chance": 0,
+    "multi_hit_power_double": false,
+    "multi_hit_extra_hits": false,
+    "resistance_damage_percent": 0,
+    "resistance_status_chance": 0,
+    "hp_flat": 107,
+    "hp_percent": 0
+  },
+  "generation": "Burst",
+  "_registry_order": 82,
+  "stat_bonus_cap": 0.8
+}

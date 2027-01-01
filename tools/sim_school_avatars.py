@@ -103,7 +103,7 @@ TABLE = [
 
 SKILL_NAMES = {c["id"]: [s["name"] for s in c["skills"]]
                for c in avatar_engine.get_all_avatars()
-               if c.get("rarity") == "Blader"}
+               if c.get("rarity") == "Blader" and c.get("school_league_bey")}
 ALL_SKILLS = [n for names in SKILL_NAMES.values() for n in names]
 
 
@@ -149,7 +149,7 @@ async def suite() -> None:
     # ── 1. the cards ─────────────────────────────────────────────────────────
     print("\n── 1. eight cards, and the statline you specified ──────────────")
     bladers = [a for a in avatar_engine.get_all_avatars()
-               if a.get("rarity") == "Blader"]
+               if a.get("rarity") == "Blader" and a.get("school_league_bey")]
     check("there are eight of them", len(bladers) == 8, len(bladers))
     check("in the order given, with the names given",
           [a["id"] for a in bladers] == [t[0] for t in TABLE]
@@ -429,18 +429,18 @@ async def suite() -> None:
         leaked[pack] = seen["Blader"]
     check("no existing pack can roll a Blader, over 30,000 pulls",
           not any(leaked.values()), leaked)
-    rm = shop._build_rarity_map(SHOP.PACK_POOL["season1"])
+    rm = shop._build_rarity_map(SHOP.PACK_POOL["burst"])
     got, ids = collections.Counter(), collections.Counter()
     for _ in range(3000):
-        a = SHOP._pull_from_pool("season1", SHOP.PACK_POOL["season1"], rm,
+        a = SHOP._pull_from_pool("burst", SHOP.PACK_POOL["burst"], rm,
                                  "Blader")
         if a:
             got[a["rarity"]] += 1
             ids[a["id"]] += 1
-    check("...and the Season 1 pack can roll nothing else",
+    check("...and the Burst pack can roll nothing else",
           set(got) == {"Blader"}, dict(got))
-    check("all eight are reachable from it", len(ids) == 8, len(ids))
-    check("it pulls once, not twice", SHOP.PACK_PULLS["season1"] == 1)
+    check("all 53 Burst through Turbo cards are reachable from it", len(ids) == 53, len(ids))
+    check("it pulls once, not twice", SHOP.PACK_PULLS["burst"] == 1)
     check("`;avatarpacks` no longer claims every pack gives two",
           "Each pack gives **2 avatars**" not in
           open(os.path.join(ROOT, "cogs", "avatar", "avatar_shop.py"),
@@ -551,8 +551,8 @@ async def suite() -> None:
     empty: dict = {}
     check("a fresh player has not completed Season 1",
           not SD.season_complete(empty))
-    check("the Season 1 pack has no story purchase gate",
-          "season1" not in SHOP.PACK_REQUIRES)
+    check("the Burst pack has no story purchase gate",
+          "burst" not in SHOP.PACK_REQUIRES)
     full = {}
     for n in range(1, 9):
         SD.record_clear(full, SD.NORMAL, n)
@@ -581,7 +581,7 @@ async def suite() -> None:
           "Blader" in SHOP.RARITY_ORDER
           and "Blader" in SHOP.DUPE_REFUND_RATE)
     check("a duplicate refunds like any other pull",
-          int(SHOP.PACK_PRICE["season1"]
+          int(SHOP.PACK_PRICE["burst"]
               * SHOP.DUPE_REFUND_RATE["Blader"]) == 30_000)
 
     # ── 12. nothing else moved ───────────────────────────────────────────────

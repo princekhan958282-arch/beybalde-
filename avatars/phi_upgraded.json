@@ -1,0 +1,139 @@
+{
+  "id": "avatar_s321",
+  "name": "Phi (Upgraded)",
+  "rarity": "Blader",
+  "type": "defense",
+  "price": 0,
+  "description": "Phi after claiming the power of Dread Phoenix. A stronger incarnation that converts broken defenses into crushing pressure.",
+  "image": "assets/avatars/phi_upgraded.webp",
+  "limited": false,
+  "available_until": null,
+  "draw_chance": null,
+  "stats_always_on": true,
+  "anime_bey": "Dread Phoenix",
+  "theme": "Dread armor and destructive resurgence",
+  "burst_season": 3,
+  "skills": [
+    {
+      "name": "Dread Armor",
+      "description": "On a Defense win against a foe below 60% Stability, gain a 6% max HP shield (10% cap) and remove 10 enemy Stability.",
+      "energy_cost": 25,
+      "rules": [
+        {
+          "when": "on_defense_win",
+          "if": [
+            {
+              "cond": "enemy_stability_below_pct",
+              "value": 0.6
+            }
+          ],
+          "do": [
+            {
+              "op": "shield_pct",
+              "value": 6,
+              "cap_max_hp_pct": 10
+            },
+            {
+              "op": "enemy_lose_stability",
+              "value": 10
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Phoenix Rebirth",
+      "description": "On a Defense loss below 60% HP, restore 4 battle stamina, grant +30 ATK and +26 DEF for 2 rounds.",
+      "energy_cost": 50,
+      "rules": [
+        {
+          "when": "on_defense_loss",
+          "if": [
+            {
+              "cond": "hp_below_pct",
+              "value": 0.6
+            }
+          ],
+          "do": [
+            {
+              "op": "gain_stamina",
+              "value": 4
+            },
+            {
+              "op": "buff",
+              "stat": "attack",
+              "value": 30,
+              "turns": 2
+            },
+            {
+              "op": "buff",
+              "stat": "defense",
+              "value": 26,
+              "turns": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Dread Phoenix Obliteration",
+      "description": "Special below 50% HP adds 45% DEF as damage, drains 2 enemy stamina without absorbing it, and lowers enemy DEF by 30 for 2 rounds. Damage bonus applies to the first hit.",
+      "energy_cost": 75,
+      "rules": [
+        {
+          "when": "on_special",
+          "if": [
+            {
+              "cond": "hp_below_pct",
+              "value": 0.5
+            }
+          ],
+          "do": [
+            {
+              "op": "bonus_damage_stat",
+              "value": 45,
+              "stat": "defense"
+            },
+            {
+              "op": "drain_stamina",
+              "value": 2,
+              "steal": false
+            },
+            {
+              "op": "enemy_debuff",
+              "stat": "defense",
+              "value": 30,
+              "turns": 2
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "bonuses": {
+    "attack_flat": 54,
+    "attack_percent": 0.15,
+    "defence_flat": 60,
+    "defence_percent": 0.18,
+    "stamina_flat": 40,
+    "stamina_percent": 0.08,
+    "stability_flat": 46,
+    "stability_percent": 0.1,
+    "charge_flat": 0,
+    "charge_percent": 0,
+    "special_move_flat": 0,
+    "special_move_percent": 0,
+    "crit_percent": 0,
+    "dodge_chance": 0,
+    "counter_chance": 0,
+    "multi_hit_power_double": false,
+    "multi_hit_extra_hits": false,
+    "resistance_damage_percent": 0,
+    "resistance_status_chance": 0,
+    "hp_flat": 90,
+    "hp_percent": 0
+  },
+  "generation": "Burst",
+  "_registry_order": 114,
+  "stat_bonus_cap": 0.8
+}

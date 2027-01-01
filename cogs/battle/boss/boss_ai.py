@@ -837,6 +837,11 @@ def resolve(a: Fighter, b: Fighter, move_a: str, move_b: str, *, simulate=False)
     # Final HP rounding and capped actual damage, before terminal counter.
     dmg_a, counter_b = bonus_bridge.incoming('a', 'b', dmg_a)
     dmg_b, counter_a = bonus_bridge.incoming('b', 'a', dmg_b)
+    if rule_bridge:
+        if not (move_b == MOVE_SPECIAL and b.special_true_damage):
+            dmg_a = rule_bridge.absorb('a', dmg_a)
+        if not (move_a == MOVE_SPECIAL and a.special_true_damage):
+            dmg_b = rule_bridge.absorb('b', dmg_b)
     # Mirror the PvP avatar layer: counter riders precede lethal protection.
     from ..combat_rules import damage_hp
     def final_damage(key, amount, already_final=False):

@@ -1,0 +1,128 @@
+{
+  "id": "avatar_s320",
+  "name": "Free De La Hoya (Turbo)",
+  "rarity": "Blader",
+  "type": "stamina",
+  "price": 0,
+  "description": "Free absorbs momentum, recovers resources and waits for the decisive opening.",
+  "image": "assets/avatars/free_de_la_hoya_turbo.jpg",
+  "limited": false,
+  "available_until": null,
+  "draw_chance": null,
+  "stats_always_on": true,
+  "anime_bey": "Geist Fafnir",
+  "theme": "Absorption and endurance",
+  "burst_season": 3,
+  "skills": [
+    {
+      "name": "Geist Absorption",
+      "description": "On an Attack mirror against opposite spin, steal 2 stamina and restore 8 Stability.",
+      "energy_cost": 25,
+      "rules": [
+        {
+          "when": "on_attack_mirror",
+          "do": [
+            {
+              "op": "drain_stamina",
+              "value": 2,
+              "steal": true
+            },
+            {
+              "op": "gain_stability",
+              "value": 8
+            }
+          ],
+          "if": [
+            {
+              "cond": "opposite_spin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Fafnir’s Recovery",
+      "description": "Win with Stamina below 45% stamina: restore 5% max HP and 3 battle stamina.",
+      "energy_cost": 50,
+      "rules": [
+        {
+          "when": "on_stamina_win",
+          "do": [
+            {
+              "op": "heal_pct",
+              "value": 5
+            },
+            {
+              "op": "gain_stamina",
+              "value": 3
+            }
+          ],
+          "if": [
+            {
+              "cond": "stamina_below_pct",
+              "value": 0.45
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Geist Resonance",
+      "description": "Special versus an enemy with more than 60% stamina adds 40% STM as damage, steals 2.5 stamina and restores 12 Stability. Damage bonus applies only to the first hit.",
+      "energy_cost": 75,
+      "rules": [
+        {
+          "when": "on_special",
+          "do": [
+            {
+              "op": "bonus_damage_stat",
+              "value": 40,
+              "stat": "stamina"
+            },
+            {
+              "op": "drain_stamina",
+              "value": 2.5,
+              "steal": true
+            },
+            {
+              "op": "gain_stability",
+              "value": 12
+            }
+          ],
+          "if": [
+            {
+              "cond": "enemy_stamina_above_pct",
+              "value": 0.6
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "bonuses": {
+    "attack_flat": 40,
+    "attack_percent": 0,
+    "defence_flat": 40,
+    "defence_percent": 0,
+    "stamina_flat": 66,
+    "stamina_percent": 0.1,
+    "stability_flat": 45,
+    "stability_percent": 0.05,
+    "charge_flat": 0,
+    "charge_percent": 0,
+    "special_move_flat": 0,
+    "special_move_percent": 0,
+    "crit_percent": 0,
+    "dodge_chance": 0,
+    "counter_chance": 0,
+    "multi_hit_power_double": false,
+    "multi_hit_extra_hits": false,
+    "resistance_damage_percent": 0,
+    "resistance_status_chance": 0,
+    "hp_flat": 106,
+    "hp_percent": 0
+  },
+  "generation": "Burst",
+  "_registry_order": 113,
+  "stat_bonus_cap": 0.8
+}
