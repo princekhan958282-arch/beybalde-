@@ -5,7 +5,7 @@
   "type": "stamina",
   "price": 0,
   "description": "A spirited gang captain who rallies when the battle looks difficult.",
-  "image": "",
+  "image": "assets/avatars/ranjiro_kiyama.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

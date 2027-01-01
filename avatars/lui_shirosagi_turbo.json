@@ -5,7 +5,7 @@
   "type": "attack",
   "price": 0,
   "description": "Lui uses relentless reverse-spin power to shatter an opponent’s balance.",
-  "image": "",
+  "image": "assets/avatars/lui_shirosagi_turbo.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

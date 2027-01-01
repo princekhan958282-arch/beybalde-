@@ -5,7 +5,7 @@
   "type": "stamina",
   "price": 0,
   "description": "An aspiring younger Blader who learns from losses and builds toward recovery.",
-  "image": "",
+  "image": "assets/avatars/toko_aoi.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

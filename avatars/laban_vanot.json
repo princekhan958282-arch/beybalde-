@@ -5,7 +5,7 @@
   "type": "attack",
   "price": 0,
   "description": "An intuitive hunter who exploits a rival losing balance or endurance.",
-  "image": "",
+  "image": "assets/avatars/laban_vanot.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

@@ -5,7 +5,7 @@
   "type": "stamina",
   "price": 0,
   "description": "A calm archer who rewards precision and unwavering balance.",
-  "image": "",
+  "image": "assets/avatars/hae_jin_oh.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

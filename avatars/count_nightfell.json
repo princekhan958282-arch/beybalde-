@@ -5,7 +5,7 @@
   "type": "balance",
   "price": 0,
   "description": "A theatrical phantom thief who steals momentum, not physical inventory.",
-  "image": "",
+  "image": "assets/avatars/count_nightfell.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

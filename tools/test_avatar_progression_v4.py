@@ -404,7 +404,7 @@ class RecoveryUITests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(profile['avatar_rewards']),1)
             reward=next(iter(profile['avatar_rewards'].values()))
             self.assertEqual(avatar_engine.get_avatar(reward['avatar_id'])['rarity'],'Blader')
-            self.assertEqual(len(candidates),55)
+            self.assertEqual(len(candidates),53)
             self.assertEqual(reward['sell_value'],30000)
         self.assertEqual(PACK_DISPLAY['burst'],'Beyblade Burst Pack')
 

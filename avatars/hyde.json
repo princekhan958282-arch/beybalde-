@@ -5,7 +5,7 @@
   "type": "balance",
   "price": 0,
   "description": "A dramatic challenger who imposes escalating pressure over time.",
-  "image": "",
+  "image": "assets/avatars/hyde.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

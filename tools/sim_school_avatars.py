@@ -439,7 +439,7 @@ async def suite() -> None:
             ids[a["id"]] += 1
     check("...and the Burst pack can roll nothing else",
           set(got) == {"Blader"}, dict(got))
-    check("all 55 Burst through Turbo cards are reachable from it", len(ids) == 55, len(ids))
+    check("all 53 Burst through Turbo cards are reachable from it", len(ids) == 53, len(ids))
     check("it pulls once, not twice", SHOP.PACK_PULLS["burst"] == 1)
     check("`;avatarpacks` no longer claims every pack gives two",
           "Each pack gives **2 avatars**" not in

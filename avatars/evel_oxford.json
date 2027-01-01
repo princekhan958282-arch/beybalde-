@@ -5,7 +5,7 @@
   "type": "defense",
   "price": 0,
   "description": "An experimenter who converts balance and calculated defense into offense.",
-  "image": "",
+  "image": "assets/avatars/evel_oxford.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

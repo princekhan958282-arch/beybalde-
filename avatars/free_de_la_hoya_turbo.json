@@ -5,7 +5,7 @@
   "type": "stamina",
   "price": 0,
   "description": "Free absorbs momentum, recovers resources and waits for the decisive opening.",
-  "image": "",
+  "image": "assets/avatars/free_de_la_hoya_turbo.jpg",
   "limited": false,
   "available_until": null,
   "draw_chance": null,

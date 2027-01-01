@@ -1,8 +1,8 @@
 # Burst through Turbo – new Bladers
 
-Playable additions for the named competitive cast. The existing eight Season 1 cards remain unchanged. All 27 new Season 1 and 2 portraits supplied by the owner are stored in assets/avatars to avoid expiring Discord CDN links; the Season 3 portraits are pending. Missing art uses the normal fallback. All skills use the standard two-round, energy-based Blader skill window (25/50/75 energy); authored skills are original game mechanics inspired by the characters, not verbatim anime attacks.
+Playable additions for the named competitive cast. The existing eight Season 1 cards remain unchanged. All 42 supplied portraits are stored in assets/avatars to avoid expiring Discord CDN links; Suoh Genji, Kyle Hakim, and Shu Kurenai (Turbo) portraits are pending. Missing art uses the normal fallback. All skills use the standard two-round, energy-based Blader skill window (25/50/75 energy); authored skills are original game mechanics inspired by the characters, not verbatim anime attacks.
 
-All 55 Bladers (18 Burst, 17 Evolution, 20 Turbo) share the Beyblade Burst Pack: `;buypack burst`, 150,000 coins, one random Blader with equal per-card odds. Previous season1/2/3, evolution, god, turbo, and cho-z commands are aliases for the combined pack. Existing story rewards remain unchanged.
+All 53 Bladers (18 Burst, 17 Evolution, 18 Turbo) share the Beyblade Burst Pack: `;buypack burst`, 150,000 coins, one random Blader with equal per-card odds. Previous season1/2/3, evolution, god, turbo, and cho-z commands are aliases for the combined pack. Existing story rewards remain unchanged.
 
 Character references: [Burst](https://beybladewiki.com/anime/burst), [Evolution](https://beybladewiki.com/anime/burst-evolution), [Turbo](https://beybladewiki.com/anime/burst-turbo), [official franchise](https://burst.beyblade.com/).
 
@@ -47,11 +47,9 @@ Character references: [Burst](https://beybladewiki.com/anime/burst), [Evolution]
 |3|Evel Oxford|avatar_s310|Experimental mechanics|Orb Calculation, Gyroscope Lock, Vector Reversal|
 |3|Hyde|avatar_s311|Dread tower pressure|Tower Pressure, Dread Mirror, Hades Descent|
 |3|Count Nightfell|avatar_s312|Phantom thief tactics|Phantom Step, Midnight Trick, Eclipse Heist|
-|3|Koji Konda|avatar_s313|Powerful fundamentals|Power Launch, Garuda Resolve, Heavy Impact|
 |3|Toko Aoi|avatar_s314|Rising rookie|Little Brother Courage, Spiral Rhythm, Treptune Ascend|
-|3|Benimaru|avatar_s315|Gang defense support|Gang Formation, Rough Guard, Regulus Retort|
-|3|Jonji|avatar_s316|Unpredictable timing|Hidden Tempo, False Opening, Mask Unbound|
 |3|Valt Aoi (Turbo)|avatar_s317|High-speed comeback|Wonder Momentum, Champion’s Rally, Turbo Valkyrie Rush|
 |3|Shu Kurenai (Turbo)|avatar_s318|Perfect balance and tactical control|Zeta Reading, Perfect Rotation, Spriggan Triad|
 |3|Lui Shirosagi (Turbo)|avatar_s319|Savage dragon pressure|Bloody Upper, Dragon’s Defiance, Longinus Cataclysm|
 |3|Free De La Hoya (Turbo)|avatar_s320|Absorption and endurance|Geist Absorption, Fafnir’s Recovery, Geist Resonance|
+|3|Phi (Upgraded)|avatar_s321|Dread armor and destructive resurgence|Dread Armor, Phoenix Rebirth, Dread Phoenix Obliteration|
