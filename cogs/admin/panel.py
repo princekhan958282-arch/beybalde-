@@ -97,14 +97,16 @@ class _StaffPanelSpec(K.PanelSpec):
         return f"-# {n} action(s) available to you"
 
     async def execute(self, action, panel, interaction) -> None:
-        if not interaction.response.is_done():
-            await interaction.response.defer(ephemeral=True, thinking=True)
         ctx = A.ActionCtx(bot=panel.bot, guild=panel.guild, invoker=panel.invoker,
                           invoker_id=getattr(panel.invoker, "id", 0), target=panel.target,
                           target_id=panel.target_id, amount=panel.amount, text=panel.text,
                           channel=panel.channel, guild_choice=panel.guild_choice,
                           corruption_form=(getattr(panel, "corruption_form", None)
-                                           if self.scope == "admin" and action.key == "givebey" else None))
+                                           if self.scope == "admin" and action.key == "givebey" else None),
+                          corruption_boost=(getattr(panel, "corruption_boost", None)
+                                            if self.scope == "admin" and action.key == "givebey" else None))
+        if not interaction.response.is_done():
+            await interaction.response.defer(ephemeral=True, thinking=True)
         result = await A.run(action.key, ctx, scope=self.scope)
         log.info("[%s] %s ran %s → %s", self.scope, getattr(panel.invoker, "id", "?"), action.key,
                  "ok" if result.ok else "refused")
@@ -156,6 +158,7 @@ class _CorruptionGrantSelect(discord.ui.Select):
                 or self.panel.action_key != "givebey"):
             return await interaction.response.send_message("Not authorized for this grant.", ephemeral=True)
         self.panel.corruption_form = CA.selection(self.values[0])
+        self.panel.corruption_boost = None
         await self.panel.refresh(interaction)
 
 
@@ -166,6 +169,17 @@ class _AdminGiveBeyModal(K.InputModal):
         self.target_id = panel.target_id
         from utils import corruption_awards as CA
         self.title = f"Give Beyblade ({CA.label(self.chosen) or 'Normal'})"
+        self.boost = None
+        if CA.boost_unlocked(self.chosen):
+            # Five message rows are already used by the admin panel. Put the
+            # actual Boost picker next to the Bey name in the grant modal.
+            self.remove_item(self.text_field)
+            self.add_item(discord.ui.Label(text="Beyblade name or ID", component=self.text_field))
+            self.boost = discord.ui.Select(placeholder="Choose Corruption Boost",
+                min_values=1, max_values=1,
+                options=[discord.SelectOption(label=label, value=key, default=key == "AUTO")
+                         for key, label in CA.boost_choices()])
+            self.add_item(discord.ui.Label(text="Corruption Boost level", component=self.boost))
 
     @K.guard
     async def on_submit(self, interaction):
@@ -174,7 +188,17 @@ class _AdminGiveBeyModal(K.InputModal):
                 or self.panel.target_id != self.target_id
                 or self.panel.corruption_form != self.chosen):
             return await interaction.response.send_message("Grant selection changed. Reopen the action.", ephemeral=True)
-        await super().on_submit(interaction)
+        from utils import corruption_awards as CA
+        raw = self.boost.values[0] if self.boost is not None and self.boost.values else "AUTO"
+        try:
+            selected = None if raw == "AUTO" else CA.validate_boost(self.chosen, raw)
+        except ValueError as exc:
+            return await interaction.response.send_message(f"❌ {exc}", ephemeral=True)
+        self.panel.corruption_boost = selected
+        try:
+            await super().on_submit(interaction)
+        finally:
+            self.panel.corruption_boost = None
 
 
 class _AdminGiveBeyRun(K.RunButton):
@@ -193,11 +217,13 @@ class _AdminGiveBeyRun(K.RunButton):
 class AdminPanel(K.PanelView):
     def __init__(self, bot, invoker, guild, channel):
         self.corruption_form = None
+        self.corruption_boost = None
         super().__init__(AdminSpec(), bot, invoker, guild, channel)
 
     def build(self):
         if self.action_key != "givebey":
             self.corruption_form = None
+            self.corruption_boost = None
         super().build()
         if self.action_key == "givebey" and A.is_owner(self.invoker):
             for child in list(self.children):
@@ -212,6 +238,8 @@ class AdminPanel(K.PanelView):
         if self.action_key == "givebey" and A.is_owner(self.invoker):
             from utils import corruption_awards as CA
             e.add_field(name="Corruption form", value=CA.label(self.corruption_form) or "Normal", inline=False)
+            if CA.boost_unlocked(self.corruption_form):
+                e.add_field(name="Corruption Boost", value="Choose Lv1–10 on Run (default Lv1).", inline=False)
         return e
 
 

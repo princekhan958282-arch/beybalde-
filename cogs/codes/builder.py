@@ -67,6 +67,7 @@ class _BeyRewardModal(discord.ui.Modal, title="Add a Beyblade gift"):
         self.add_item(discord.ui.Label(text="Bey level (1–100)", component=self.level))
         self.quantity = None
         self.corruption = None
+        self.boost = None
         if view.can_issue_corruption:
             self.quantity = discord.ui.TextInput(default="1", max_length=4)
             self.add_item(discord.ui.Label(text="Quantity (1–2000)", component=self.quantity))
@@ -76,6 +77,11 @@ class _BeyRewardModal(discord.ui.Modal, title="Add a Beyblade gift"):
                 options=[discord.SelectOption(label=label, value=key, default=key == CA.NORMAL)
                          for key, label in CA.choices()])
             self.add_item(discord.ui.Label(text="Corruption level", component=self.corruption))
+            self.boost = discord.ui.Select(placeholder="Choose Boost (FC or higher)",
+                min_values=1, max_values=1,
+                options=[discord.SelectOption(label=label, value=key, default=key == "AUTO")
+                         for key, label in CA.boost_choices()])
+            self.add_item(discord.ui.Label(text="Corruption Boost level (FC+)", component=self.boost))
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         view = self.view_ref
@@ -83,7 +89,7 @@ class _BeyRewardModal(discord.ui.Modal, title="Add a Beyblade gift"):
             return
         name = str(self.name.value or "").strip()
         level = str(self.level.value or "").strip()
-        if not name or any(delimiter in name for delimiter in ("@", "#", "*", ",")):
+        if not name or any(delimiter in name for delimiter in ("@", "#", "*", "~", ",")):
             return await interaction.response.send_message(
                 "❌ Use only the Beyblade name or ID here.", ephemeral=True)
         if not level.isascii() or not level.isdecimal() or not 1 <= int(level) <= 100:
@@ -96,6 +102,9 @@ class _BeyRewardModal(discord.ui.Modal, title="Add a Beyblade gift"):
                     "🔒 Admin access is required.", ephemeral=True)
             from utils import corruption_awards as CA
             spec += f"#{self.corruption.values[0] if self.corruption.values else CA.NORMAL}"
+            raw_boost = self.boost.values[0] if self.boost is not None and self.boost.values else "AUTO"
+            if raw_boost != "AUTO":
+                spec += f"~{raw_boost}"
             spec += f"*{str(self.quantity.value or '').strip()}"
         rewards, error = R.parse_rewards(spec, max_rarity=view.max_rarity,
                                          allow_corruption=view.can_issue_corruption)
@@ -316,7 +325,48 @@ class _BeyCorruptionSelect(discord.ui.Select):
             latest["corruption"] = form
         else:
             latest.pop("corruption", None)
+        if not CA.boost_unlocked(form):
+            latest.pop("corruption_boost", None)
         self.view_ref.note_line = f"✅ Set **{latest['value']}** gift to **{CA.label(form) or 'Normal'}**."
+        await self.view_ref.refresh(interaction)
+
+
+class _BeyBoostSelect(discord.ui.Select):
+    """Adjust only the last reward, with a form-bound stale-menu check."""
+    def __init__(self, view, reward):
+        from utils import corruption_awards as CA
+        self.view_ref, self.reward = view, reward
+        self.form = (reward or {}).get("corruption")
+        chosen = str((reward or {}).get("corruption_boost", "AUTO"))
+        unlocked = CA.boost_unlocked(self.form)
+        super().__init__(placeholder="Corruption Boost for last Bey" if unlocked else "Boost locked — requires FC+",
+                         disabled=not unlocked, row=3,
+                         options=[discord.SelectOption(label=label, value=key, default=key == chosen)
+                                  for key, label in CA.boost_choices()])
+
+    async def callback(self, interaction):
+        if not await self.view_ref.guard(interaction):
+            return
+        if not self.view_ref.can_issue_corruption:
+            return await interaction.response.send_message("Corruption rewards are available only through /admin.", ephemeral=True)
+        latest = next((r for r in reversed(self.view_ref.rewards) if r.get("kind") == "blade"), None)
+        if latest is None or latest is not self.reward or latest.get("corruption") != self.form:
+            return await interaction.response.send_message("That reward selection changed. Pick its Boost again.", ephemeral=True)
+        from utils import corruption_awards as CA
+        from utils.character_registry import REGISTRY
+        try:
+            form = CA.validate(REGISTRY.find_bey(latest["value"]), self.form)
+            if not CA.boost_unlocked(form):
+                raise ValueError("Corruption Boost is locked until FC.")
+            raw = self.values[0]
+            level = CA.validate_boost(form, None if raw == "AUTO" else raw)
+        except ValueError as exc:
+            return await interaction.response.send_message(f"❌ {exc}", ephemeral=True)
+        if raw == "AUTO":
+            latest.pop("corruption_boost", None)
+        else:
+            latest["corruption_boost"] = level
+        self.view_ref.note_line = f"✅ Set **{latest['value']}** gift to **{CA.boost_label(level)}**."
         await self.view_ref.refresh(interaction)
 
 
@@ -367,13 +417,14 @@ class CodeBuilderView(discord.ui.View):
         blade = next((r for r in reversed(self.rewards) if r.get("kind") == "blade"), None)
         if self.can_issue_corruption:
             self.add_item(_BeyCorruptionSelect(self, blade))
+            self.add_item(_BeyBoostSelect(self, blade))
 
     def embed(self) -> discord.Embed:
         e = discord.Embed(title="🎟️  Build a gift code", colour=0x9B59B6)
         if self.max_rarity:
             e.description = f"Tier limit: up to **{self.max_rarity}** only."
         elif self.can_issue_corruption:
-            e.description = "Choose **Beyblade** to select its level, quantity (up to 2,000), and Corruption form."
+            e.description = "Choose **Beyblade** to select its level, quantity (up to 2,000), Corruption form, and Boost level (FC+)."
         e.add_field(name="Rewards so far",
                     value=R.describe(self.rewards)[:1024] if self.rewards
                     else "none yet — pick one below",

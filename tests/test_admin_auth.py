@@ -217,6 +217,41 @@ class TestCorruptionAwards(unittest.IsolatedAsyncioTestCase):
         state = CP.owned_record(profile, profile["bey_instances"][-1]["instance_id"])
         self.assertEqual(CP.form(state).code, "HC")
 
+    async def test_direct_admin_modal_boost_and_staff_fail_closed(self):
+        from cogs.admin import panel as P
+        from utils import corruption_progress as CP
+        panel=P.AdminPanel(None,self.admin,None,None)
+        panel.category,panel.action_key="content","givebey"
+        panel.target_id,panel.target=self.player.id,self.player
+        panel.build()
+        form=next(c for c in panel.children if isinstance(c,P._CorruptionGrantSelect))
+        form._values=["CS_TURBO"]
+        await form.callback(self.interaction())
+        run=next(c for c in panel.children if isinstance(c,P._AdminGiveBeyRun))
+        it=self.interaction()
+        await run.callback(it)
+        modal=it.response.send_modal.call_args.args[0]
+        payload=modal.to_dict()
+        self.assertEqual([row["label"] for row in payload["components"]],
+                         ["Beyblade name or ID","Corruption Boost level"])
+        modal.text_field._value="Dranzer"
+        modal.boost._values=["10"]
+        await modal.on_submit(self.interaction())
+        profile=await self.DB.get_user(self.player.id)
+        record=CP.owned_record(profile,profile["bey_instances"][-1]["instance_id"])
+        self.assertEqual(CP.form(record),CP.CS_TURBO)
+        self.assertEqual(CP.boost_level(record),10)
+        self.assertEqual(panel.corruption_boost,None)
+        for who in (self.admin,self.staff):
+            c=self.admin_ctx("MC",who=who)
+            c.corruption_boost=10
+            self.assertFalse((await A.run("givebey",c,scope="staff")).ok)
+        for form,boost in (("HC",5),(None,3),("MC",11),("MC",True)):
+            c=self.admin_ctx(form)
+            c.corruption_boost=boost
+            self.assertFalse((await A.run("givebey",c)).ok)
+        self.assertEqual(len((await self.DB.get_user(self.player.id))["inventory"]),1)
+
     async def test_staff_code_paths_and_corrupt_code_redemption(self):
         from unittest.mock import AsyncMock
         from utils import corruption_progress as P
