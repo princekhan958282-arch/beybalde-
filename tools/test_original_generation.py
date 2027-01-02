@@ -153,7 +153,7 @@ class OriginalGenerationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(og.select('101',1))
         self.assertIsNotNone(og.select('101',2))
         s.moves={'101':'attack','102':'attack'};og.begin_round([])
-        self.assertEqual(og.states['101'].energy,75)
+        self.assertEqual(og.states['101'].energy,60)
         s.round+=1;s.moves={'101':None,'102':None}
         self.assertIn('Ready',og.select('101',1))
         s.round=4;og.states['101'].energy=100
@@ -323,7 +323,7 @@ class OriginalGenerationTests(unittest.IsolatedAsyncioTestCase):
                     s.stamina_manager.gauge['101']=150
                     await s._resolve_round()
                     self.assertEqual(s.round,2)
-                    expected_cost = 100 if slot == 3 else (25, 50)[slot - 1]
+                    expected_cost = (40, 60, 100)[slot - 1]
                     self.assertEqual(s.original_generation.states['101'].energy, 100 - expected_cost)
                     self.assertEqual(AS.energy(await H.DB.get_user(101)),0)
 
@@ -344,7 +344,7 @@ class OriginalGenerationTests(unittest.IsolatedAsyncioTestCase):
                     ai.resolve(a.clone(),b.clone(),'attack',move,simulate=True)
                     self.assertEqual(b.avatar_combat_state,snapshot)
                     ai.resolve(a,b,'attack',move)
-                    expected_cost = 100 if slot == 3 else (25, 50)[slot - 1]
+                    expected_cost = (40, 60, 100)[slot - 1]
                     self.assertEqual(b.avatar_combat_state['states']['b'].energy, 100 - expected_cost)
                     self.assertEqual(b.combat_round,1)
                     self.assertEqual(b.avatar_stat_multipliers,{})
@@ -421,7 +421,7 @@ class OriginalGenerationTests(unittest.IsolatedAsyncioTestCase):
         duplicate=interaction(101);await fresh.children[1].callback(duplicate)
         self.assertEqual(og.states['101'].pending,1)
         self.assertTrue(duplicate.response.send_message.called)
-        self.assertEqual(og.states['101'].energy,75)
+        self.assertEqual(og.states['101'].energy,60)
 
     async def test_battle_panel_and_boss_skill_button(self):
         from types import SimpleNamespace

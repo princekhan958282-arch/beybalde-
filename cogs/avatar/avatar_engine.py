@@ -603,7 +603,10 @@ class AvatarEngine:
         blader = card or (self.get_avatar(prof.get('equipped_avatar')) if prof else None)
         blader_bonuses = NULL_BONUSES
         if blader:
-            scard = scaled_card(prof, blader)
+            # BattleSession already freezes and scales the equipped card at
+            # creation. Reapplying the level multiplier inflated upgraded
+            # bonus-style skills by up to 21% instead of the authored 10%.
+            scard = blader if '_skill_levels' in blader else scaled_card(prof, blader)
             block = AS.bonuses_for(scard, slot)
             for stat, gain in selected_stats(scard, slot).items():
                 key = 'defence_flat' if stat == 'defense' else stat + '_flat'
@@ -614,7 +617,7 @@ class AvatarEngine:
         bb = bb_card or (self.get_avatar(prof.get('equipped_bit_beast')) if prof else None)
         bb_bonuses = NULL_BONUSES
         if bb:
-            scard_bb = scaled_card(prof, bb)
+            scard_bb = bb if '_skill_levels' in bb else scaled_card(prof, bb)
             bb_slot = 0
             block_bb = AS.bonuses_for(scard_bb, bb_slot)
             for stat, gain in selected_stats(scard_bb, bb_slot).items():

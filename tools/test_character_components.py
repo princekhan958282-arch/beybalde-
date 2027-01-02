@@ -26,6 +26,7 @@ HP_CORRECTIONS = json.loads((ROOT / 'docs/hp_balance_regression_baseline.json').
 DEFENSE_CORRECTIONS = json.loads((ROOT / 'docs/defense_balance_regression_baseline.json').read_text(encoding="utf-8"))['beys']
 SKILL_CORRECTIONS = json.loads((ROOT / 'docs/avatar_skill_regression_baseline.json').read_text(encoding="utf-8"))['avatars']
 AVATAR_HP_CORRECTIONS = json.loads((ROOT / 'docs/avatar_hp_regression_baseline.json').read_text(encoding="utf-8"))['avatars']
+BLADER_AUDIT_CORRECTIONS = json.loads((ROOT / 'docs/blader_skill_audit_baseline.json').read_text(encoding="utf-8"))['avatars']
 DRANZER_ADDITIONS = {f'BB{132+i}': name for i, name in enumerate(
     ('Dranzer G', 'Black Dranzer', 'Dranzer F', 'Dranzer V', 'Dranzer V2', 'Dranzer GT', 'Dranzer MS'))}
 OCTOBER_ADDITIONS = {f'BB{139+i}': name for i, name in enumerate(
@@ -97,6 +98,11 @@ class MigrationTests(unittest.TestCase):
                     if avatar_hp_correction:
                         self.assertEqual(avatar_hp_correction['previous_sha256'], expected_hash)
                         expected_hash = avatar_hp_correction['sha256']
+                    blader_correction = BLADER_AUDIT_CORRECTIONS.get(value['id']) if kind == 'avatar' else None
+                    if blader_correction:
+                        self.assertEqual(blader_correction['previous_sha256'], expected_hash)
+                        self.assertEqual(blader_correction['name'], value['name'])
+                        expected_hash = blader_correction['sha256']
                     self.assertEqual(digest({field: value[field] for field in expected['fields']}), expected_hash)
         for folder, number in (('beys', 178), ('avatars', 108), ('parts/disks', 196), ('parts/drivers', 195)):
             self.assertEqual(len(list((ROOT / folder).glob('*.json'))), number)

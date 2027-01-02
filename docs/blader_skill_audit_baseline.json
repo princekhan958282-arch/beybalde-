@@ -1,0 +1,10 @@
+{
+  "reason": "Original Shu's adaptation used 25 as a full-pierce turn count rather than a conditional 25% partial Defense Pierce. Preserve original migration and HP correction hashes.",
+  "avatars": {
+    "avatar_s108": {
+      "name": "Shu Kurenai",
+      "previous_sha256": "7ec3ecd3d72725e2aae5b30b667f9d84c9dac6eefef99cef0a2f4ad8dc286b51",
+      "sha256": "cc9d62c141e721ce6ff76fc660e291861f87cd5f126b5af61e419111a05ecf3e"
+    }
+  }
+}

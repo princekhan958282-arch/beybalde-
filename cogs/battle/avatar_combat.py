@@ -295,7 +295,7 @@ def guard_lethal(session, key: str, incoming: int) -> tuple[int, list[str]]:
     """
     from .turbo_wings import active as wings_active
     av = _av(session, key)
-    if wings_active(session, key) or av is None or av.immortal_rounds <= 0:
+    if wings_active(session, key):
         return incoming, []
 
     state = getattr(session, "_avatar_immortal", None)
@@ -309,6 +309,10 @@ def guard_lethal(session, key: str, incoming: int) -> tuple[int, list[str]]:
     logs: list[str] = []
 
     if entry is None:
+        # Once triggered, Deathless owns its own lifetime. A two-round
+        # activation window expiring must not shorten that survival effect.
+        if av is None or av.immortal_rounds <= 0:
+            return incoming, []
         if incoming < hp:
             return incoming, []           # not lethal yet, save the trigger
         state[key] = now + av.immortal_rounds - 1

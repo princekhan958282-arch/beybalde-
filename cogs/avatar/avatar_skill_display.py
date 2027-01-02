@@ -11,7 +11,7 @@ BONUS_NAMES = {
     'hp': 'HP',
 }
 PERCENT_OPS = {'crit_chance', 'bonus_damage_pct', 'bonus_damage_stat',
-               'ignore_defense', 'reduce_damage_pct', 'heal_pct', 'shield_pct', 'reflect_pct',
+               'ignore_defense', 'ignore_defense_pct', 'reduce_damage_pct', 'heal_pct', 'shield_pct', 'reflect_pct',
                'enemy_debuff_pct'}
 FIXED_OPS = {'gain_stack', 'spend_stacks', 'set_counter', 'prime_crit',
              'add_counter', 'consume_counter', 'reset_counter'}
@@ -36,7 +36,10 @@ def scaled_skill(card, slot, level):
 def skill_description(card, slot, level):
     original = card['skills'][slot - 1]
     scaled = scaled_skill(card, slot, level)
-    bonuses = scaled.get('bonuses') or {}
+    from .avatar_engine import AvatarBonuses, MULTI_HIT_EXTRA_HITS, MULTI_HIT_DAMAGE_MULT
+    bonuses = dict(scaled.get('bonuses') or {})
+    if 'dodge_chance' in bonuses:
+        bonuses['dodge_chance'] = min(AvatarBonuses.DODGE_CAP, bonuses['dodge_chance'])
     lines = []
     handled = set()
     if bonuses.get('nth_hit_interval'):
@@ -61,8 +64,8 @@ def skill_description(card, slot, level):
         if value is True:
             flag = {
                 'ult_adds_attack_stat': "The Bey's full Attack stat is added on top.",
-                'multi_hit_extra_hits': 'Every Special fires an extra hit.',
-                'multi_hit_power_double': 'Double damage per hit.',
+                'multi_hit_extra_hits': f'Every Special adds {MULTI_HIT_EXTRA_HITS} hits.',
+                'multi_hit_power_double': f'+{number((MULTI_HIT_DAMAGE_MULT - 1) * 100)}% damage per hit for multihit Specials.',
             }.get(key)
             if flag:
                 lines.append(flag)

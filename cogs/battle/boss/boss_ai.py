@@ -460,12 +460,15 @@ CRIT_DAMAGE_BONUS = 0.55
 def _raw_damage(src: Fighter, special: bool = False,
                 vs_boss: bool = False, dst: Optional[Fighter] = None,
                 logs: Optional[list] = None, simulate=False, phoenix_damage=None,
-                crit_def_ignore: float = 0.0) -> float:
+                crit_def_ignore: float = 0.0, avatar_pierce_pct: float = 0.0) -> float:
     base = src.eff_attack * DMG_SCALE * src.dmg_mult
     if not special:
         pierce = src.state.pierce() if src.state else 0
         pierce = max(pierce, float(getattr(src, "passive_pierce", 0.0) or 0.0))
         defense = dst.eff_defense * (1 - pierce) if dst else 50
+        if avatar_pierce_pct:
+            neutral = max(1, min(defense, max(1, src.eff_attack)))
+            defense -= (defense - neutral) * min(100, max(0, avatar_pierce_pct)) / 100
         if crit_def_ignore > 0:
             defense *= max(0.0, 1.0 - min(1.0, float(crit_def_ignore)))
         from ..dranzer import version as phoenix_version
@@ -615,12 +618,14 @@ def resolve(a: Fighter, b: Fighter, move_a: str, move_b: str, *, simulate=False)
             elif random.random() < f_crit_chance:
                 f_crit_procced = True
                 f_crit_def_ignore = f_crit_pierce
+        avatar_pierce = (rule_bridge.ability.pierce_pct(tag, rule_bridge.context.blades[tag])
+                         if rule_bridge else 0.0)
         dmg = _raw_damage(src, special,
                           vs_boss=getattr(dst, "special_atk_pct", None) is not None,
                           dst=dst, logs=ability_logs, simulate=simulate,
                           phoenix_damage=(phoenix.special_damage(tag, 'b' if tag == 'a' else 'a', phoenix_hit)
                                           if special and native_phoenix else None),
-                          crit_def_ignore=f_crit_def_ignore)
+                          crit_def_ignore=f_crit_def_ignore, avatar_pierce_pct=avatar_pierce)
         if phoenix:
             other = 'b' if tag == 'a' else 'a'
             if move == MOVE_ATTACK and phoenix.enabled(tag):
@@ -641,7 +646,7 @@ def resolve(a: Fighter, b: Fighter, move_a: str, move_b: str, *, simulate=False)
             if (special and src.special_ignores_defense) or src.avatar_rule_pierce > 0:
                 soak = 0
             if special:
-                soak *= (1 - SPECIAL_PIERCE)
+                soak *= (1 - SPECIAL_PIERCE) * (1 - avatar_pierce / 100)
             guarded = dmg * max(0.15, 1 - soak)
             if avatar_bridge:
                 other = 'b' if tag == 'a' else 'a'

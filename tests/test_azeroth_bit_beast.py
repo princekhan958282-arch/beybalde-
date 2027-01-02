@@ -222,6 +222,7 @@ async def test_public_battle_hides_skill_identity_but_private_picker_keeps_actua
     card = s.bit_beast_cards[A]
     mgr._state_for(A).bit_beast_energy = 50
     mgr._state_for(A).last_charged_turn = s.round
+    s.moves = {A: None, B: None}
     picker = BitBeastSkillPicker(s, A)
     assert card["skills"][2]["name"] in picker.children[2].label
 
