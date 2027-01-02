@@ -307,6 +307,8 @@ class TestCorruptionAwards(unittest.IsolatedAsyncioTestCase):
         real_listing = await A.run("code_list", A.ActionCtx(invoker=self.admin, invoker_id=self.admin.id))
         self.assertIn("Dranzer", real_listing.embed.description)
         self.assertIn("Janus Bahamut", real_listing.embed.description)
+        self.assertIn(f"<@{self.staff.id}> · ID `{self.staff.id}`", real_listing.embed.description)
+        self.assertIn(f"<@{self.admin.id}> · ID `{self.admin.id}`", real_listing.embed.description)
         await self.R.RedeemCog.redeem.callback(self.R.RedeemCog(None), ctx, normal_key)
         self.assertIn("Dranzer", (await self.DB.get_user(self.player.id))["inventory"])
         revoked = await A.run("code_revoke", A.ActionCtx(invoker=self.admin, invoker_id=self.admin.id,
@@ -316,6 +318,23 @@ class TestCorruptionAwards(unittest.IsolatedAsyncioTestCase):
         absent = await A.run("code_revoke", A.ActionCtx(invoker=self.admin, invoker_id=self.admin.id,
                               text="not-a-real-code"), scope="admin")
         self.assertFalse(absent.ok)
+
+    async def test_admin_list_attributes_existing_and_legacy_codes(self):
+        from cogs.codes import code_store as CS
+        key, entry = self.R.create_code([{"kind": "coins", "value": 1000}], 0, 0, "", self.admin.id)
+        # Old records may lack the creator field entirely.
+        data = self.R._load()
+        legacy = dict(entry, display="LEGACY-TEST")
+        legacy.pop("created_by")
+        data["codes"]["legacytest"] = legacy
+        CS.save(CS.REDEEM_PATH, data)
+        result = await A.run("code_list", A.ActionCtx(invoker=self.admin, invoker_id=self.admin.id))
+        self.assertIn("LEGACY-TEST", result.embed.description)
+        self.assertIn("Created by: Unknown (legacy)", result.embed.description)
+        self.assertIn(f"Created by: <@{self.admin.id}> · ID `{self.admin.id}`", result.embed.description)
+        # The staff response is unchanged, even when attribution exists.
+        self.assertEqual(await A.run("code_list", A.ActionCtx(invoker=self.staff, invoker_id=self.staff.id),
+                                    scope="staff"), A.Result(message="OK."))
 
     async def test_admin_code_picker_sets_only_last_reward(self):
         from cogs.codes import builder as B
@@ -332,6 +351,7 @@ class TestCorruptionAwards(unittest.IsolatedAsyncioTestCase):
         await view.create_code_btn.callback(self.interaction())
         entry = next(iter(self.R._load()["codes"].values()))
         self.assertTrue(entry["corruption_authorized"])
+        self.assertEqual(entry["created_by"], self.admin.id)
         self.assertEqual(entry["rewards"][1]["corruption"], "CS")
 
 

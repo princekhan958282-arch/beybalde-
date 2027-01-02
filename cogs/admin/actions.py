@@ -1223,8 +1223,17 @@ async def _code_list(ctx: ActionCtx) -> Result:
         state = ("🚫 revoked" if c.get("revoked")
                  else "⏰ expired" if c.get("expires") and time.time() > c["expires"]
                  else "✅ live")
+        # The creator ID is recorded by both the typed and visual code makers.
+        # A mention renders the Discord name without making slow user lookups.
+        # Old codes may not have a valid creator; never invent an identity.
+        creator_id = str(c.get("created_by") or "").strip()
+        creator = (f"<@{creator_id}> · ID `{creator_id}`"
+                   if creator_id.isascii() and creator_id.isdigit()
+                   and 0 < len(creator_id) <= 20 and int(creator_id) > 0
+                   else "Unknown (legacy)")
         lines.append(f"`{c.get('display', key)}` {state} — "
-                     f"{describe(c['rewards'])[:50]} · {used}/{cap or '∞'}")
+                     f"{describe(c['rewards'])[:50]} · {used}/{cap or '∞'}"
+                     f"\n↳ Created by: {creator}")
     more = f"\n…and {len(codes) - 20} more." if len(codes) > 20 else ""
     return Result(embed=_embed(f"🎟️  Redeem codes ({len(codes)})", 0x9B59B6,
                                "\n".join(lines) + more))
