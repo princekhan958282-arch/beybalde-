@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from cogs.economy import shop
 from utils import database as DB, marketplace_guard as MG
@@ -109,7 +109,8 @@ class MarketplaceGuardTests(unittest.IsolatedAsyncioTestCase):
     async def test_normal_sale_and_shared_snapshot(self):
         cap = MG.price_cap("Dranzer")
         await self.sell(args="Dranzer 1000")
-        with patch.object(shop, "load_users", wraps=DB.load_users) as load:
+        with patch.object(shop, "load_projected_profiles", wraps=DB.load_projected_profiles) as load, \
+             patch.object(self.store, "load_all", side_effect=AssertionError("full scan")):
             a,b = await asyncio.gather(self.cog._listings(), self.cog._listings())
             self.assertEqual(a,b)
             self.assertEqual(load.call_count, 1)
@@ -124,6 +125,96 @@ class MarketplaceGuardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await DB.get_user(1))["coins"], 1_000_950)
         self.assertEqual(await self.cog._listings(), [])
         self.assertGreater(cap, 1000)
+
+    async def test_guild_member_batches_cache_and_coalesce(self):
+        class Guild:
+            chunked = False
+            def __init__(self, gid, allowed):
+                self.id, self.allowed, self.cache = gid, set(allowed), {}
+                self.query_members = AsyncMock(side_effect=self.query)
+                self.fetch_member = AsyncMock(side_effect=AssertionError("no sequential REST"))
+            def get_member(self, uid):
+                return self.cache.get(uid)
+            async def query(self, *, user_ids, limit, cache):
+                self_outer.assertLessEqual(len(user_ids), 100)
+                await asyncio.sleep(.002)
+                found = [self_outer.member(uid) for uid in user_ids if uid in self.allowed]
+                self.cache.update({m.id: m for m in found})
+                return found
+        self_outer = self
+        guild = Guild(21, [1, 101, 205])
+        ids = list(range(1,206))
+        first, second = await asyncio.gather(self.cog._guild_members(guild, ids),
+                                             self.cog._guild_members(guild, ids))
+        self.assertEqual(first, second)
+        self.assertEqual(set(first[0]), {1,101,205})
+        self.assertFalse(first[1])
+        self.assertEqual(guild.query_members.await_count, 3)
+        guild.fetch_member.assert_not_awaited()
+        # Negative results for other guilds never bleed across servers.
+        other = Guild(22, [2])
+        res, incomplete = await self.cog._guild_members(other, ids)
+        self.assertEqual(set(res), {2})
+        self.assertFalse(incomplete)
+        # A seller joining since the negative cache was set is seen immediately.
+        guild.cache[2] = self.member(2)
+        res, _ = await self.cog._guild_members(guild, ids)
+        self.assertIn(2,res)
+        for key in list(self.cog._absent_members):
+            self.cog._absent_members[key] = shop.time.monotonic() - 1
+        await self.cog._guild_members(guild, ids)
+        self.assertGreater(guild.query_members.await_count,3)
+
+    async def test_gateway_failure_does_not_fan_out_or_cache_failure(self):
+        guild = SimpleNamespace(id=23, chunked=False, get_member=lambda uid: None,
+                                query_members=AsyncMock(side_effect=asyncio.TimeoutError),
+                                fetch_member=AsyncMock())
+        ids = list(range(1,31))
+        result, incomplete = await self.cog._guild_members(guild, ids)
+        self.assertEqual(result,{})
+        self.assertTrue(incomplete)
+        guild.fetch_member.assert_not_awaited()
+        self.assertFalse(self.cog._absent_members)
+        await self.cog._guild_members(guild, ids)
+        self.assertEqual(guild.query_members.await_count, 2)
+        ctx=self.ctx(2)
+        ctx.guild=guild
+        with patch.object(self.cog, "_listings", AsyncMock(return_value=[
+            (uid,{"bey_name":"Dranzer","price":1000}) for uid in ids])):
+            await self.cog.marketplace.callback(self.cog, ctx)
+        self.assertIn("Couldn't verify",ctx.send.call_args.args[0])
+
+    async def test_lazy_pages_cheap_and_guard_page_bounds(self):
+        listings=[(self.member(n),dict(bey_name="Dranzer",price=100+n)) for n in range(1,26)]
+        pages=shop.MarketplacePages(listings)
+        self.assertEqual(len(pages),4)
+        with patch.object(MG.REGISTRY,"find_bey",wraps=MG.REGISTRY.find_bey) as lookup:
+            first=pages[0]
+            self.assertEqual(len(first.fields),8)
+            self.assertEqual(lookup.call_count,8)
+            last=pages[3]
+            self.assertEqual(len(last.fields),1)
+            self.assertEqual(lookup.call_count,9)
+        view=shop.ShopView(pages,2)
+        inter=SimpleNamespace(response=SimpleNamespace(edit_message=AsyncMock()))
+        await view.prev_btn.callback(inter)
+        self.assertEqual(view.page,0)
+        for _ in range(6):
+            await view.next_btn.callback(inter)
+        self.assertEqual(view.page,3)
+        view.stop()
+
+    async def test_listing_and_cancel_use_one_atomic_read_each(self):
+        before=await DB.get_user(1)
+        with patch.object(shop,"get_user",side_effect=AssertionError("redundant profile read")):
+            await self.sell(args="Dranzer 1000")
+            await self.cog.cancellisting.callback(self.cog,self.ctx(1),bey_name="Dranzer")
+        after=await DB.get_user(1)
+        self.assertEqual({x["instance_id"] for x in before["bey_instances"]},
+                         {x["instance_id"] for x in after["bey_instances"]})
+        self.assertEqual({x["instance_id"] for x in before["part_instances"]},
+                         {x["instance_id"] for x in after["part_instances"]})
+        self.assertFalse(after["marketplace_listings"])
 
     async def test_timeout_blocks_browse_buy_and_sell_not_cancel(self):
         await self.sell(args="Dranzer 1000")

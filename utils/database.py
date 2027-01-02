@@ -268,6 +268,25 @@ def load_profiles_with_fields(*fields: str) -> dict:
             if isinstance(p, dict) and any(p.get(key) for key in fields)}
 
 
+def load_projected_profiles(*fields: str, required_fields=None) -> dict:
+    """Sparse read-only worker/market summaries, never use them for saving.
+
+    Native backends extract only the requested fields; lightweight simulation
+    stores fall back to the existing candidate scan.
+    """
+    required = tuple(fields if required_fields is None else required_fields)
+    if not fields or not required:
+        return {}
+    if not set(required).issubset(fields):
+        raise ValueError("Required fields must be part of the projection.")
+    fast = getattr(USER_STORE, "load_projected_fields", None)
+    if callable(fast):
+        return fast(fields, required)
+    return {uid: {key: profile[key] for key in fields
+                  if key in profile and profile[key] is not None}
+            for uid, profile in load_profiles_with_fields(*required).items()}
+
+
 def all_user_ids() -> list[int]:
     """Every registered player's id — ids only where the backend supports it.
 

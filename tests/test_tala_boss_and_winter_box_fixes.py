@@ -163,6 +163,9 @@ def _install_discord_stubs(monkeypatch):
     fake_db.get_spawn_channel = lambda gid: None
     fake_db.get_user = fake_get_user
     fake_db.load_users = lambda: copy.deepcopy(store)
+    fake_db.load_projected_profiles = lambda *fields, **kwargs: {
+        uid: {key: copy.deepcopy(p[key]) for key in fields if key in p}
+        for uid, p in store.items() if any(p.get(key) for key in kwargs.get("required_fields", fields))}
     fake_db.mutate_user = fake_mutate_user
     monkeypatch.setitem(sys.modules, "utils.database", fake_db)
 

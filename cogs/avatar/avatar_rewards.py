@@ -172,7 +172,7 @@ class AvatarRewards(commands.Cog):
     async def recover(self):
         from utils import database as DB
         try:
-            profiles = await asyncio.to_thread(DB.load_profiles_with_fields, "avatar_rewards")
+            profiles = await asyncio.to_thread(DB.load_projected_profiles, "avatar_rewards")
         except Exception:
             log.exception('Avatar reward scan failed; retrying next interval')
             return

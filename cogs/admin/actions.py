@@ -943,7 +943,7 @@ async def _find(ctx: ActionCtx) -> Result:
     q = (ctx.text or "").strip().lower()
     bot = ctx.bot
     hits: list[tuple[str, str, dict]] = []
-    for uid, prof in (load_users() or {}).items():
+    for uid, prof in (await asyncio.to_thread(load_users) or {}).items():
         if not isinstance(prof, dict):
             continue
         name = ""
@@ -2410,8 +2410,8 @@ async def _rank_settings(ctx: ActionCtx) -> Result:
     e.add_field(name="Daily pair limit",
                 value=f"**{RK.PAIR_DAILY_LIMIT}** match{plural} per opponent "
                       f"per day", inline=True)
-    ranked_players = sum(1 for u in (load_users() or {}).values()
-                         if isinstance(u, dict) and RK.ranked_games(u) > 0)
+    ranked_players = await asyncio.to_thread(lambda: sum(1 for u in (load_users() or {}).values()
+                         if isinstance(u, dict) and RK.ranked_games(u) > 0))
     e.add_field(name="Players with ranked games", value=f"{ranked_players:,}",
                 inline=True)
     e.add_field(name="Boards",
