@@ -45,6 +45,42 @@ def label(value):
     return "CS Turbo" if value == TURBO else value
 
 
+def boost_unlocked(chosen) -> bool:
+    key = selection(chosen)
+    return key in ("CS", TURBO) or any(
+        f.code == key and stage >= P.BOOST_UNLOCK
+        for stage, f in enumerate(P.FORMS, 1))
+
+
+def validate_boost(chosen, raw=None) -> int:
+    """Omitted boost preserves old defaults; explicit boosts require FC+."""
+    unlocked = boost_unlocked(chosen)
+    if raw is None:
+        return 1 if unlocked else 0
+    if not unlocked:
+        raise P.CorruptionError("Corruption Boost is locked until FC. Select FC or higher.")
+    if isinstance(raw, bool):
+        raise P.CorruptionError(f"Corruption Boost level must be from 1 to {P.BOOST_MAX}.")
+    text = str(raw).strip()
+    if not text.isascii() or not text.isdecimal() or len(text) > len(str(P.BOOST_MAX)):
+        raise P.CorruptionError(f"Corruption Boost level must be from 1 to {P.BOOST_MAX}.")
+    level = int(text)
+    if not 1 <= level <= P.BOOST_MAX:
+        raise P.CorruptionError(f"Corruption Boost level must be from 1 to {P.BOOST_MAX}.")
+    return level
+
+
+def boost_choices():
+    return [("AUTO", "Auto (Lv1 if unlocked)")] + [
+        (str(n), f"Lv{n} (+{round(n * P.BOOST_STEP * 100)}%)")
+        for n in range(1, P.BOOST_MAX + 1)
+    ]
+
+
+def boost_label(level: int) -> str:
+    return f"Boost Lv{level} (+{round(level * P.BOOST_STEP * 100)}%)" if level else ""
+
+
 def validate(blade, chosen, *, recipient=None):
     """Reject unsupported forms/species; do not grant a weaker form silently."""
     key = selection(chosen)
@@ -65,7 +101,7 @@ def validate(blade, chosen, *, recipient=None):
     return key
 
 
-def grant(profile, blade, chosen, *, recipient, level=1, now=None):
+def grant(profile, blade, chosen, *, recipient, level=1, boost=None, now=None):
     """Append one new copy and set only its selected earned form immediately.
 
     Caller must be inside mutate_user; a failed validation raises before any
@@ -74,6 +110,7 @@ def grant(profile, blade, chosen, *, recipient, level=1, now=None):
     key = validate(blade, chosen, recipient=recipient)
     if key is None:
         raise P.CorruptionError("A Corruption award needs an earned form.")
+    validate_boost(key, boost)
     if not can_add(profile):
         return None
     canonical = REGISTRY.find_bey(P.bey_id(blade))
@@ -83,24 +120,25 @@ def grant(profile, blade, chosen, *, recipient, level=1, now=None):
         profile["active_beyblade"] = name
     reconcile(profile)
     iid = profile["bey_instances"][-1]["instance_id"]
-    apply_award_to_new_instance(profile, iid, canonical, key, now=now)
+    apply_award_to_new_instance(profile, iid, canonical, key, boost=boost, now=now)
     progress = BL.entry_for(profile, name)
     progress["xp"] = max(int(progress.get("xp", 0) or 0), BL.xp_for_level(level))
     return iid
 
 
-def apply_award_to_new_instance(profile, iid, canonical, key, *, now=None):
+def apply_award_to_new_instance(profile, iid, canonical, key, *, boost=None, now=None):
     """Apply a validated earned form to a newly allocated physical instance.
 
     Used only by authorized award transactions after their inventory append
     and reconciliation. Never use this to modify an existing fused copy.
     """
+    boost = validate_boost(key, boost)
     now = time.time() if now is None else now
     state, created = P.begin_fusion(profile, iid, canonical["id"], now=now)
     if not created:
         raise P.CorruptionError("The new Corruption copy could not be identified.")
     stage = len(P.FORMS) if key in ("CS", TURBO) else next(i for i, f in enumerate(P.FORMS, 1) if f.code == key)
-    state.update(form=stage, cs=key in ("CS", TURBO), boost=1 if stage >= P.BOOST_UNLOCK else 0,
+    state.update(form=stage, cs=key in ("CS", TURBO), boost=boost,
                  ready_at=now, fusion_seconds=P.FUSION_SECONDS)
     if key == TURBO:
         state["cs_turbo"] = True

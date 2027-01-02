@@ -373,6 +373,7 @@ class ActionCtx:
     max_rarity: Optional[str] = None
     scope: str = "admin"
     corruption_form: Optional[str] = None
+    corruption_boost: Optional[int] = None
 
     def target_name(self) -> str:
         return (getattr(self.target, "display_name", None)
@@ -693,19 +694,22 @@ async def _givebey(ctx: ActionCtx) -> Result:
     cap_err = check_reward_rarity_cap("blade", blade, getattr(ctx, "max_rarity", None))
     if cap_err:
         return Result.fail(cap_err)
-    if getattr(ctx, "corruption_form", None) is not None:
+    if ctx.corruption_form is not None or ctx.corruption_boost is not None:
         if not may_issue_corruption(ctx):
             return Result.fail("🔒 Corruption awards are available only through /admin.")
         from utils import corruption_awards as CA
         from utils.corruption_progress import CorruptionError
         try:
             form = CA.validate(blade, ctx.corruption_form, recipient=ctx.target_id)
+            level = CA.validate_boost(form, ctx.corruption_boost)
             if form is not None:
-                iid = await mutate_user(ctx.target_id, lambda p: CA.grant(p, blade, form, recipient=ctx.target_id))
+                iid = await mutate_user(ctx.target_id, lambda p: CA.grant(
+                    p, blade, form, recipient=ctx.target_id, boost=ctx.corruption_boost))
                 if not iid:
                     return Result.fail("🎒 Their inventory is full (`;beyslots`).")
                 log.info("[admin] %s granted Corruption form %s on %s to %s", ctx.invoker_id, form, blade["id"], ctx.target_id)
-                return Result(message=f"✅ Gave **{blade['name']}** ({CA.label(form)}) to {ctx.target_mention()}.")
+                suffix = f" · {CA.boost_label(level)}" if level else ""
+                return Result(message=f"✅ Gave **{blade['name']}** ({CA.label(form)}{suffix}) to {ctx.target_mention()}.")
         except CorruptionError as exc:
             return Result.fail(str(exc))
     canonical = blade["name"]
@@ -1145,7 +1149,7 @@ async def _t_ban(ctx: ActionCtx) -> Result:
 # ══════════════════════════════════════════════════════════════════════════════
 
 @register("code_create", "Create a code (advanced text)",
-          "type a spec: coins:5000 blade:Name@LEVEL avatar:Name bitbeast:Name bossbey:Name uses:100 days:7",
+          "type a spec: coins:5000 blade:Name@75#MC~10*20 avatar:Name bitbeast:Name uses:100 days:7",
           "codes", needs=("text",), staff_allowed=True)
 async def _code_create(ctx: ActionCtx) -> Result:
     from cogs.codes.redeem import _pretty, create_code, describe, parse_rewards

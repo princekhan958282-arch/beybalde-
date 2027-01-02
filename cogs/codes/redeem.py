@@ -177,6 +177,24 @@ def validate_new_blader_gifts(rewards: list[dict], *, allow_new_blader_gifts: bo
             raise ValueError("New Burst Blader gifts are available only through /admin.")
 
 
+def validate_corruption_rewards(rewards, *, allow_corruption, recipient=None):
+    """Protect both saved and already-prepared gifts, not only text/UI inputs."""
+    from utils import corruption_awards as CA
+    from utils.character_registry import REGISTRY
+    for reward in rewards:
+        if not ("corruption" in reward or "corruption_boost" in reward):
+            continue
+        if not allow_corruption or reward.get("kind") != "blade":
+            raise ValueError("Corruption rewards are available only through /admin.")
+        form = CA.validate(REGISTRY.find_bey(reward.get("value", "")),
+                           reward.get("corruption"), recipient=recipient)
+        if not form:
+            raise ValueError("Invalid Corruption reward; a form is required.")
+        if "corruption_boost" in reward and reward["corruption_boost"] is None:
+            raise ValueError("Invalid Corruption Boost level.")
+        CA.validate_boost(form, reward.get("corruption_boost"))
+
+
 def parse_rewards(spec: str, *,
                   max_rarity: Optional[str] = None,
                   allow_corruption: bool = False,
@@ -205,6 +223,7 @@ def parse_rewards(spec: str, *,
         elif kind in ("blade", "bey", "beyblade"):
             from utils import corruption_awards as CA
             corruption = None
+            boost = None
             quantity = 1
             if "*" in value:
                 value, raw_quantity = value.rsplit("*", 1)
@@ -218,10 +237,15 @@ def parse_rewards(spec: str, *,
                 if not allow_corruption or max_rarity:
                     return None, "🔒 Corruption rewards are available only through /admin."
                 value, raw = value.rsplit("#", 1)
+                raw_form, sep, raw_boost = raw.partition("~")
                 try:
-                    corruption = CA.selection(raw)
+                    corruption = CA.selection(raw_form)
+                    if sep:
+                        boost = CA.validate_boost(corruption, raw_boost)
                 except ValueError as exc:
                     return None, str(exc)
+            elif "~" in value:
+                return None, "Choose a Corruption form before setting its Boost level."
             # Optional starting level: blade:Dranzer@75. Keeping @ out of the
             # Bey name makes old code specs fully backwards compatible.
             blade_value, sep, level_text = value.rpartition("@")
@@ -243,6 +267,8 @@ def parse_rewards(spec: str, *,
             if corruption:
                 try:
                     reward["corruption"] = CA.validate(blade, corruption)
+                    if boost is not None:
+                        reward["corruption_boost"] = boost
                 except ValueError as exc:
                     return None, str(exc)
             rewards.append(reward)
@@ -361,6 +387,13 @@ def describe(rewards: list[dict]) -> str:
             level = max(1, min(100, int(r.get("level", 1) or 1)))
             from utils import corruption_awards as CA
             form = f" · {CA.label(r['corruption'])}" if r.get("corruption") else ""
+            if r.get("corruption"):
+                try:
+                    boost = CA.validate_boost(r["corruption"], r.get("corruption_boost"))
+                    if boost:
+                        form += f" · {CA.boost_label(boost)}"
+                except ValueError:
+                    form += " · Invalid Boost"
             count = bey_quantity(r.get("quantity", 1))
             copies = f" ×{count:,}" if count > 1 else ""
             bits.append(f"🌀 **{r['value']}**{copies} (Lv.{level}{form})")
@@ -395,6 +428,7 @@ async def _grant_bey_batch(user_id, rewards, *, allow_corruption):
 
     try:
         total = validate_bey_quantities(rewards)
+        validate_corruption_rewards(rewards, allow_corruption=allow_corruption, recipient=user_id)
         batches = []
         for index, r in enumerate(rewards):
             if r["kind"] != "blade":
@@ -411,7 +445,7 @@ async def _grant_bey_batch(user_id, rewards, *, allow_corruption):
                 form = CA.validate(blade, r["corruption"], recipient=user_id)
                 if not form:
                     raise ValueError("Invalid Corruption reward.")
-            batches.append((index, blade, count, level, form))
+            batches.append((index, blade, count, level, form, r.get("corruption_boost")))
     except (ValueError, TypeError) as exc:
         raise BeyRewardRefused(str(exc)) from exc
     if not batches:
@@ -424,7 +458,7 @@ async def _grant_bey_batch(user_id, rewards, *, allow_corruption):
                 "Use `;beyslots` or free up space and redeem again. Your code was not used.")
         inventory = profile.setdefault("inventory", [])
         first = len(inventory)
-        for _, blade, count, level, _ in batches:
+        for _, blade, count, level, _, _boost in batches:
             name = blade["name"]
             inventory.extend([name] * count)
             if profile.get("active_beyblade") is None:
@@ -434,7 +468,7 @@ async def _grant_bey_batch(user_id, rewards, *, allow_corruption):
         reconcile(profile)
         cursor = first
         lines = {}
-        for index, blade, count, level, form in batches:
+        for index, blade, count, level, form, boost in batches:
             name = blade["name"]
             entries = profile["bey_instances"][cursor:cursor + count]
             if len(entries) != count or any(entry["name"] != name for entry in entries):
@@ -443,11 +477,13 @@ async def _grant_bey_batch(user_id, rewards, *, allow_corruption):
                 try:
                     CA.validate(blade, form, recipient=user_id)
                     for entry in entries:
-                        CA.apply_award_to_new_instance(profile, entry["instance_id"], blade, form)
+                        CA.apply_award_to_new_instance(profile, entry["instance_id"], blade, form, boost=boost)
                 except ValueError as exc:
                     raise BeyRewardRefused(str(exc)) from exc
             cursor += count
             suffix = f" · {CA.label(form)}" if form else ""
+            if form and (boost_level := CA.validate_boost(form, boost)):
+                suffix += f" · {CA.boost_label(boost_level)}"
             copies = f" ×{count:,}" if count > 1 else ""
             lines[index] = f"🌀 **{name}**{copies} (Lv.{level}{suffix}) added to your collection"
         bump_shop_rewards_revision(profile)
@@ -536,15 +572,8 @@ def create_code(rewards: list[dict], uses: int, days: int, note: str,
     admin_award = allow_corruption and owner
     validate_bey_quantities(rewards, allow_bulk=admin_award)
     validate_new_blader_gifts(rewards, allow_new_blader_gifts=allow_new_blader_gifts and owner)
-    corruption_rewards = [r for r in rewards if "corruption" in r]
-    if corruption_rewards:
-        from utils import corruption_awards as CA
-        from utils.character_registry import REGISTRY
-        if not admin_award:
-            raise ValueError("Corruption rewards are available only through /admin.")
-        for reward in corruption_rewards:
-            if reward.get("kind") != "blade" or not CA.validate(REGISTRY.find_bey(reward["value"]), reward["corruption"]):
-                raise ValueError("Invalid Corruption reward.")
+    corruption_rewards = [r for r in rewards if "corruption" in r or "corruption_boost" in r]
+    validate_corruption_rewards(rewards, allow_corruption=admin_award)
     key = normalise(make_code("BEY"))
     with redeem_lock:
         data = _load()
@@ -615,16 +644,10 @@ class RedeemCog(commands.Cog, name="Codes"):
                 # Validate newly introduced Corruption rewards before consuming
                 # the code slot (ineligible recipient, unavailable engine, etc.).
                 corruption_authorized = entry.get("corruption_authorized") is True
-                from utils import corruption_awards as CA
-                from utils.character_registry import REGISTRY
                 try:
                     validate_bey_quantities(entry["rewards"])
-                    for reward in entry["rewards"]:
-                        if "corruption" in reward:
-                            if not corruption_authorized or reward.get("kind") != "blade":
-                                raise ValueError("That Corruption reward was not authorized.")
-                            if not CA.validate(REGISTRY.find_bey(reward["value"]), reward["corruption"], recipient=ctx.author.id):
-                                raise ValueError("Invalid Corruption reward.")
+                    validate_corruption_rewards(entry["rewards"],
+                        allow_corruption=corruption_authorized, recipient=ctx.author.id)
                 except ValueError as exc:
                     error = f"❌ {exc}"
                 if error is None:
