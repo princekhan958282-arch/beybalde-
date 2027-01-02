@@ -192,6 +192,29 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual(result["9010101"]["coins"], 5)
         self.assertEqual(self.store.load_with_fields(()), {})
 
+    def test_sparse_projection_never_loads_unrelated_profile_data(self):
+        fields=("marketplace_listings","marketplace_timeout_until")
+        listed=[{"bey_name":"Dranzer","price":12345,"component_bundle":{"parts":[1,2]}}]
+        self.store.put_one("9010201",{"coins":5,"inventory":["Dranzer"]*500,
+                                      fields[0]:listed,fields[1]:123.5})
+        self.store.put_one("9010202",{fields[0]:[],fields[1]:987.0})
+        self.store.put_one("9010203",{"other":{fields[0]:listed}})
+        self.store.put_one("9010204",{fields[0]:listed})
+        # Python historically accepts NaN in unrelated legacy JSON fields.
+        # Preserve valid listings even if a native JSON parser rejects the row.
+        self.store.put_one("9010205",{fields[0]:listed,"legacy_number":float("nan")})
+        with patch.object(DB,"USER_STORE",self.store), \
+             patch.object(self.store,"load_all",side_effect=AssertionError("full scan")):
+            result=DB.load_projected_profiles(*fields,required_fields=(fields[0],))
+        self.assertEqual(set(result),{"9010201","9010204","9010205"})
+        self.assertEqual(result["9010201"],{fields[0]:listed,fields[1]:123.5})
+        self.assertEqual(result["9010204"],{fields[0]:listed})
+        self.assertEqual(result["9010205"],{fields[0]:listed})
+        self.assertEqual(len(self.store.get_one("9010201")["inventory"]),500)
+        self.assertEqual(self.store.load_projected_fields((),()),{})
+        with self.assertRaises(ValueError):
+            self.store.load_projected_fields(("coins",),("inventory",))
+
     def test_concurrent_sqlite_connections_pay_once_and_restart_recovers(self):
         self.mutate(self.store,lambda p:enqueue(p,AID,reward_id='one',sell_value=12345))
         stores=[self.new_store(),self.new_store()]

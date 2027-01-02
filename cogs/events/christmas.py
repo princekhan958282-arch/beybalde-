@@ -28,7 +28,7 @@ from utils.database import (
     get_announce_channel,
     get_spawn_channel,
     get_user,
-    load_users,
+    load_projected_profiles,
     mutate_user,
 )
 
@@ -1008,7 +1008,7 @@ class ChristmasCog(commands.Cog, name="Christmas Event"):
     @xmas.command(name="top", aliases=["lb", "leaderboard"])
     async def xmas_top(self, ctx: commands.Context) -> None:
         """Show the top Winter Stadium 2026 Snowflake collectors."""
-        users = await asyncio.to_thread(load_users)
+        users = await asyncio.to_thread(load_projected_profiles, C.EVENT_ID)
         ranked = []
         for uid, prof in (users or {}).items():
             if not isinstance(prof, dict):

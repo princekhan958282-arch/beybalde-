@@ -7,7 +7,7 @@ import logging
 import discord
 
 from utils import corruption_progress as P
-from utils.database import get_user, load_profiles_with_fields, mutate_user
+from utils.database import get_user, load_projected_profiles, mutate_user
 
 log = logging.getLogger(__name__)
 POLL_SECONDS = 60
@@ -68,7 +68,8 @@ class CorruptionNotifications:
 
     async def poll(self):
         try:
-            profiles = await asyncio.to_thread(load_profiles_with_fields, P.KEY, P.REJECTION_NOTICES)
+            profiles = await asyncio.to_thread(load_projected_profiles, P.KEY, P.REJECTION_NOTICES, "bey_instances",
+                                               required_fields=(P.KEY, P.REJECTION_NOTICES))
         except Exception:
             log.exception("Could not scan Corruption notices")
             return

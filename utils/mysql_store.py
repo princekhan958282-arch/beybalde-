@@ -575,6 +575,38 @@ class MySQLStore:
                     continue
         return out
 
+    def load_projected_fields(self, fields, required) -> dict:
+        """Read only requested JSON fields; no full inventory blobs cross the DB boundary.
+
+        A conservative LIKE prefilter narrows work to candidate rows. The
+        JSON projection (with a rare fallback for legacy nonstandard JSON) and validation
+        preserve the top-level field semantics of load_with_fields.
+        """
+        self.ensure_ready()
+        fields, required = tuple(fields), tuple(required)
+        if not fields or not required:
+            return {}
+        if not set(required).issubset(fields):
+            raise ValueError("Required fields must be part of the projection.")
+        pairs = ", ".join("%s, JSON_EXTRACT(data, %s)" for _ in fields)
+        where = " OR ".join("data LIKE %s" for _ in required)
+        params = tuple(item for key in fields for item in (key, "$." + json.dumps(key)))
+        params += tuple("%" + json.dumps(key) + "%" for key in required)
+        sql = ("SELECT user_id, CASE WHEN JSON_VALID(data) "
+               "THEN JSON_OBJECT(" + pairs + ") ELSE data END AS data "
+               "FROM users WHERE " + where)
+        out = {}
+        with self._conn().cursor() as cur:
+            cur.execute(sql, params)
+            for row in cur.fetchall():
+                try:
+                    profile = json.loads(row["data"])
+                    if isinstance(profile, dict) and any(profile.get(key) for key in required):
+                        out[row["user_id"]] = {k: profile[k] for k in fields if k in profile and profile[k] is not None}
+                except (json.JSONDecodeError, ValueError, TypeError):
+                    continue
+        return out
+
     def all_user_ids(self) -> list[int]:
         """Every registered user id, without parsing a single profile blob.
 

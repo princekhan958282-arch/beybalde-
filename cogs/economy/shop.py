@@ -21,6 +21,8 @@ import time
 import json
 import logging
 import random
+from collections import OrderedDict
+from weakref import WeakValueDictionary
 from datetime import datetime, timezone, timedelta
 
 import discord
@@ -29,7 +31,7 @@ from discord import ui
 
 from utils.database import (
     get_user, update_user, load_beyblades, mutate_user, mutate_users,
-    bump_shop_rewards_revision, load_users,
+    bump_shop_rewards_revision, load_projected_profiles,
 )
 from utils.availability import obtainable
 from utils.embeds import RARITY_EMOJIS
@@ -420,13 +422,13 @@ class ShopView(ui.View):
 
     @ui.button(label="◀ Prev", style=discord.ButtonStyle.secondary)
     async def prev_btn(self, i: discord.Interaction, _: ui.Button):
-        self.page -= 1
+        self.page = max(0, self.page - 1)
         self._refresh()
         await i.response.edit_message(embed=self.pages[self.page], view=self)
 
     @ui.button(label="Next ▶", style=discord.ButtonStyle.secondary)
     async def next_btn(self, i: discord.Interaction, _: ui.Button):
-        self.page += 1
+        self.page = min(len(self.pages) - 1, self.page + 1)
         self._refresh()
         await i.response.edit_message(embed=self.pages[self.page], view=self)
 
@@ -1470,6 +1472,48 @@ class BoosterCog(commands.Cog, name="Booster"):
 MARKETPLACE_MIN = MG.MIN_PRICE
 
 
+# Guild member lookups are not global users: keep marketplace visibility
+# guild-scoped without one REST request for every seller on every refresh.
+MARKET_MEMBER_BATCH = 100
+MARKET_MEMBER_TTL = 60.0
+MARKET_NEGATIVE_LIMIT = 10_000
+MARKET_QUERY_BUDGET = 6.0
+
+
+class MarketplacePages:
+    """Render only the page a player opens, not every page in a large market."""
+    PAGE_SIZE = 8
+
+    def __init__(self, listings, incomplete=False):
+        self.listings = listings
+        self.incomplete = incomplete
+
+    def __len__(self):
+        return (len(self.listings) + self.PAGE_SIZE - 1) // self.PAGE_SIZE
+
+    def __getitem__(self, index):
+        if not 0 <= index < len(self):
+            raise IndexError(index)
+        description = ("Beys listed for sale by other players.\n"
+                       "`;buybey @seller <bey name>` to purchase.\n"
+                       + MG.PRICE_RULES + "\n──────────────────────────────────────")
+        if self.incomplete:
+            description += "\n⚠️ Some sellers could not be checked; reopen the market to retry."
+        embed = discord.Embed(title="🏪 Player Marketplace", description=description,
+                              color=discord.Color.purple())
+        start = index * self.PAGE_SIZE
+        for seller, listing in self.listings[start:start + self.PAGE_SIZE]:
+            bey_data = MG.REGISTRY.find_bey(listing["bey_name"]) or {}
+            rarity = bey_data.get("rarity", "Common")
+            emoji = RARITY_EMOJIS.get(rarity, "⚪")
+            embed.add_field(
+                name=f"{emoji} {listing['bey_name']} — **{MG.format_price(listing['price'])} coins**",
+                value=f"Seller: {seller.display_name} | Rarity: {rarity}", inline=False,
+            )
+        embed.set_footer(text=f"Page {index+1}/{len(self)} | {len(self.listings)} listing(s) total")
+        return embed
+
+
 class MarketplaceCog(commands.Cog, name="Marketplace"):
     """Player-to-player Beyblade marketplace."""
 
@@ -1479,6 +1523,8 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
         self._market_snapshot_at = 0.0
         self._market_generation = 0
         self._market_lock = asyncio.Lock()
+        self._guild_locks = WeakValueDictionary()
+        self._absent_members = OrderedDict()
 
     def _invalidate_market(self):
         self._market_generation += 1
@@ -1487,7 +1533,7 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
     async def cog_load(self):
         # One launch sweep of registered profiles, never Discord's full member list.
         try:
-            users = await asyncio.to_thread(load_users)
+            users = await asyncio.to_thread(load_projected_profiles, "marketplace_listings")
             for uid, profile in users.items():
                 if not MG.needs_cleanup(profile):
                     continue
@@ -1502,31 +1548,110 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
         except Exception:
             logger.exception("Marketplace startup scan failed; invalid prices remain blocked")
 
+    @staticmethod
+    def _load_listing_snapshot():
+        users = load_projected_profiles("marketplace_listings", MG.TIMEOUT_FIELD,
+                                        required_fields=("marketplace_listings",))
+        result = []
+        for uid, profile in users.items():
+            try:
+                uid = int(uid)
+            except (ValueError, TypeError):
+                continue
+            if MG.restricted(profile):
+                continue
+            for listing in profile.get("marketplace_listings") or []:
+                if MG.valid_price(listing):
+                    result.append((uid, {"bey_name": listing["bey_name"],
+                                         "price": MG.parse_price(listing["price"])}))
+        result.sort(key=lambda row: row[1]["price"])
+        return result
+
     async def _listings(self):
-        # One shared short-lived snapshot for all guilds; concurrent requests
-        # coalesce instead of walking the guild and creating profiles.
+        # One shared, sorted, short-lived snapshot across guilds. No unrelated
+        # inventory/component/skill data is transferred or decoded.
         async with self._market_lock:
             if self._market_snapshot_at and time.monotonic() - self._market_snapshot_at < 30:
                 return self._market_snapshot
             generation = self._market_generation
-            users = await asyncio.to_thread(load_users)
-            result = []
-            for uid, profile in users.items():
-                try:
-                    uid = int(uid)
-                except (ValueError, TypeError):
-                    continue
-                if MG.restricted(profile):
-                    continue
-                for listing in profile.get("marketplace_listings") or []:
-                    if MG.valid_price(listing):
-                        result.append((uid, {"bey_name": listing["bey_name"],
-                                                   "price": MG.parse_price(listing["price"])}))
-            self._market_snapshot = result
+            result = await asyncio.to_thread(self._load_listing_snapshot)
             if generation == self._market_generation:
+                self._market_snapshot = result
                 self._market_snapshot_at = time.monotonic()
             return result
 
+    def _remember_absent(self, guild_id, uid):
+        key = (guild_id, uid)
+        self._absent_members[key] = time.monotonic() + MARKET_MEMBER_TTL
+        self._absent_members.move_to_end(key)
+        while len(self._absent_members) > MARKET_NEGATIVE_LIMIT:
+            self._absent_members.popitem(last=False)
+
+    async def _guild_members(self, guild, seller_ids):
+        """Resolve only sellers, in gateway batches, with bounded fallback.
+
+        A successful query's omissions are known non-members. Errors/timeouts
+        are never cached as absences and never represented as an empty market.
+        """
+        gid = getattr(guild, "id", id(guild))
+        lock = self._guild_locks.get(gid)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._guild_locks[gid] = lock
+        async with lock:
+            members = {}
+            unresolved = []
+            now = time.monotonic()
+            for uid in dict.fromkeys(seller_ids):
+                member = guild.get_member(uid)
+                if member is not None:
+                    members[uid] = member
+                    self._absent_members.pop((gid, uid), None)
+                elif not guild.chunked:
+                    until = self._absent_members.get((gid, uid), 0)
+                    if until <= now:
+                        self._absent_members.pop((gid, uid), None)
+                        unresolved.append(uid)
+            if not unresolved:
+                return members, False
+
+            query = getattr(guild, "query_members", None)
+            deadline = time.monotonic() + MARKET_QUERY_BUDGET
+            while query and unresolved:
+                batch = unresolved[:MARKET_MEMBER_BATCH]
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                try:
+                    found = await asyncio.wait_for(
+                        query(user_ids=batch, limit=max(5, len(batch)), cache=True), timeout=left)
+                except (asyncio.TimeoutError, discord.HTTPException, discord.ClientException, ValueError):
+                    break
+                batch_ids = set(batch)
+                matched = {member.id: member for member in found if member.id in batch_ids}
+                members.update(matched)
+                for uid in batch_ids - matched.keys():
+                    self._remember_absent(gid, uid)
+                unresolved = unresolved[len(batch):]
+
+            # A gateway outage must not turn into hundreds of serial REST
+            # requests. Small fallback batches are bounded and concurrent.
+            if unresolved and len(unresolved) <= 10:
+                async def fetch(uid):
+                    try:
+                        member = await asyncio.wait_for(guild.fetch_member(uid), timeout=3)
+                    except discord.NotFound:
+                        self._remember_absent(gid, uid)
+                        return True
+                    except (asyncio.TimeoutError, discord.HTTPException):
+                        return False
+                    if member is not None:
+                        members[uid] = member
+                        return True
+                    return False
+                good = await asyncio.gather(*(fetch(uid) for uid in unresolved))
+                return members, not all(good)
+            return members, bool(unresolved)
 
     # ── ;sellbey <bey name> <price> ───────────────────────────────────────────
 
@@ -1570,59 +1695,35 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
                 f"❌ Minimum listing price is **{MG.format_price(MARKETPLACE_MIN)} coins**."
             )
 
-        profile   = await get_user(ctx.author.id)
-        if MG.restricted(profile):
-            return await ctx.send(MG.timeout_message(profile))
-        # Reconciliation normalizes both legacy dictionary and string copies.
-        inventory = [e["name"] for e in profile.get("bey_instances", [])]
-
-        # Case-insensitive match
-        match = next((b for b in inventory if b.lower() == bey_name_input.lower()), None)
-        if not match:
-            return await ctx.send(
-                f"❌ **{bey_name_input}** not found in your inventory.\n"
-                f"Use `;inventory` to see your Beys."
-            )
-
-        # Prevent listing the only copy of an equipped Deck Bey
         from utils.bey_deck import is_equipped_in_deck
-        copies_count = sum(1 for b in inventory if b.lower() == match.lower())
-        deck_slot = is_equipped_in_deck(profile, name=match)
-        if deck_slot is not None and copies_count <= 1:
-            return await ctx.send(
-                f"❌ **{match}** is equipped in **Deck Slot {deck_slot}**!\n"
-                f"Swap or clear it in `;deck` first before listing."
-            )
-
-        # Prevent duplicate listings for the same Bey
-        listings: list[dict] = profile.setdefault("marketplace_listings", [])
-        if any(l["bey_name"].lower() == match.lower() for l in listings):
-            return await ctx.send(
-                f"❌ **{match}** is already listed on the marketplace.\n"
-                f"Use `;cancellisting {match}` to update the price."
-            )
-
         from utils.bey_components import detach_bey
         def create_listing(current):
             if MG.restricted(current):
                 raise ValueError(MG.timeout_message(current))
-            if len(current.get("marketplace_listings") or []) >= MG.MAX_LISTINGS:
-                raise ValueError(f"Maximum {MG.MAX_LISTINGS} active listings. Cancel one before listing another.")
-            cur_count = sum(1 for e in current.get("bey_instances", [])
-                            if e["name"].casefold() == match.casefold())
+            inventory = [e["name"] for e in current.get("bey_instances", [])]
+            match = next((b for b in inventory if b.casefold() == bey_name_input.casefold()), None)
+            if not match:
+                raise ValueError(f"**{bey_name_input}** not found in your inventory.\nUse `;inventory` to see your Beys.")
+            cur_count = sum(1 for name in inventory if name.casefold() == match.casefold())
             slot_num = is_equipped_in_deck(current, name=match)
             if slot_num is not None and cur_count <= 1:
-                raise ValueError(f"Swap or clear the Bey from Deck Slot {slot_num} before listing it.")
+                raise ValueError(f"**{match}** is equipped in **Deck Slot {slot_num}**!\n"
+                                 "Swap or clear it in `;deck` first before listing.")
             listings = current.setdefault("marketplace_listings", [])
-            if any(l["bey_name"].casefold() == match.casefold() for l in listings):
-                raise ValueError("This Bey is already listed.")
+            if any(isinstance(l, dict) and str(l.get("bey_name", "")).casefold() == match.casefold()
+                   for l in listings):
+                raise ValueError(f"**{match}** is already listed on the marketplace.\n"
+                                 f"Use `;cancellisting {match}` to update the price.")
+            if len(listings) >= MG.MAX_LISTINGS:
+                raise ValueError(f"Maximum {MG.MAX_LISTINGS} active listings. Cancel one before listing another.")
             bundle = detach_bey(current, match, prefer_unequipped=True)
             listings.append({"bey_name": match, "price": price,
                              "listed_at": datetime.now(timezone.utc).isoformat(),
                              "component_bundle": bundle})
             bump_shop_rewards_revision(current)
+            return match
         try:
-            await mutate_user(ctx.author.id, create_listing)
+            match = await mutate_user(ctx.author.id, create_listing)
         except ValueError as exc:
             return await ctx.send(f"❌ {exc}")
 
@@ -1644,30 +1745,22 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
     )
     @commands.cooldown(1, 3, commands.BucketType.user)
     async def cancellisting(self, ctx: commands.Context, *, bey_name: str) -> None:
-        profile  = await get_user(ctx.author.id)
-        listings = profile.get("marketplace_listings", [])
-
-        match = next((l for l in listings if l["bey_name"].lower() == bey_name.lower()), None)
-        if not match:
-            return await ctx.send(
-                f"❌ No active listing found for **{bey_name}**."
-            )
-
         def cancel(current):
             listing = next((l for l in current.get("marketplace_listings", [])
-                            if l["bey_name"].casefold() == bey_name.casefold()), None)
+                            if isinstance(l, dict) and str(l.get("bey_name", "")).casefold() == bey_name.casefold()), None)
             if not listing:
-                raise ValueError("Listing is no longer available.")
+                raise ValueError(f"No active listing found for **{bey_name}**.")
             MG.restore_listing(current, listing)
             bump_shop_rewards_revision(current)
+            return listing["bey_name"]
         try:
-            await mutate_user(ctx.author.id, cancel)
+            cancelled_name = await mutate_user(ctx.author.id, cancel)
         except ValueError as exc:
             return await ctx.send(f"❌ {exc}")
 
         self._invalidate_market()
         await ctx.send(
-            f"↩️ Listing for **{match['bey_name']}** cancelled.\n"
+            f"↩️ Listing for **{cancelled_name}** cancelled.\n"
             f"It's been returned to your inventory."
         )
 
@@ -1689,59 +1782,18 @@ class MarketplaceCog(commands.Cog, name="Marketplace"):
         profile = await get_user(ctx.author.id)
         if MG.restricted(profile):
             return await ctx.send(MG.timeout_message(profile))
-        all_listings: list[tuple[discord.Member, dict]] = []
-        members = {}
-        for uid, listing in await self._listings():
-            if uid not in members:
-                member = ctx.guild.get_member(uid)
-                if member is None and not ctx.guild.chunked:
-                    try:
-                        member = await ctx.guild.fetch_member(uid)
-                    except discord.HTTPException:
-                        member = None
-                members[uid] = member
-            member = members[uid]
-            if member is not None and not member.bot:
-                all_listings.append((member, listing))
-
+        listings = await self._listings()
+        members, incomplete = await self._guild_members(ctx.guild, [uid for uid, _ in listings])
+        all_listings = [(members[uid], listing) for uid, listing in listings
+                        if uid in members and not members[uid].bot]
         if not all_listings:
+            if incomplete:
+                return await ctx.send("⚠️ Couldn't verify all marketplace sellers. Please try again shortly.")
             return await ctx.send(
                 "🏪 The marketplace is empty right now.\n"
                 "List your own Beys with `;sellbey <bey name> <price>`!\n" + MG.PRICE_RULES
             )
-
-        # Sort cheapest first
-        all_listings.sort(key=lambda x: x[1]["price"])
-
-        ITEMS_PER_PAGE = 8
-        chunks = [all_listings[i:i + ITEMS_PER_PAGE] for i in range(0, len(all_listings), ITEMS_PER_PAGE)]
-        pages: list[discord.Embed] = []
-        all_beys_cache = load_beyblades()
-
-        for idx, chunk in enumerate(chunks):
-            embed = discord.Embed(
-                title="🏪 Player Marketplace",
-                description=(
-                    "Beys listed for sale by other players.\n"
-                    "`;buybey @seller <bey name>` to purchase.\n"
-                    + MG.PRICE_RULES + "\n──────────────────────────────────────"
-                ),
-                color=discord.Color.purple(),
-            )
-            for seller, listing in chunk:
-                bey_data    = all_beys_cache.get(listing["bey_name"], {})
-                rarity      = bey_data.get("rarity", "Common")
-                r_emoji     = RARITY_EMOJIS.get(rarity, "⚪")
-                embed.add_field(
-                    name=f"{r_emoji} {listing['bey_name']} — **{MG.format_price(listing['price'])} coins**",
-                    value=f"Seller: {seller.display_name} | Rarity: {rarity}",
-                    inline=False,
-                )
-            embed.set_footer(
-                text=f"Page {idx+1}/{len(chunks)} | {len(all_listings)} listing(s) total"
-            )
-            pages.append(embed)
-
+        pages = MarketplacePages(all_listings, incomplete)
         await ctx.send(embed=pages[0], view=ShopView(pages, ctx.author.id))
 
     # ── ;buybey @seller <bey name> ────────────────────────────────────────────
