@@ -102,6 +102,64 @@ class GiftCodeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             R.create_code(rewards, 1, 0, "", self.staff.id, allow_corruption=True)
 
+    async def test_new_burst_blader_gifts_admin_only(self):
+        from cogs.avatar import avatar_engine
+        cards = [c for c in avatar_engine.get_all_avatars() if c.get("burst_season") in (1, 2, 3)]
+        self.assertEqual(len(cards),45)
+        for card in cards:
+            spec = f"avatar:{card['id']}@5#8"
+            self.assertIsNotNone(R.parse_rewards(spec, max_rarity="Ultimate")[1])
+            self.assertIsNotNone(R.parse_rewards(spec, allow_new_blader_gifts=True,max_rarity="Ultimate")[1])
+            result, err = R.parse_rewards(spec,allow_new_blader_gifts=True)
+            self.assertIsNone(err,card['name'])
+            self.assertEqual(result[0]['value'],card['id'])
+        # Admin-only option is not shown by /staff, even when opened by an owner.
+        for user,scope,allowed in ((self.admin,"admin",True),(self.staff,"staff",False),(self.admin,"staff",False)):
+            result=await A.run("code_builder",A.ActionCtx(invoker=user,invoker_id=user.id),scope=scope)
+            self.assertTrue(result.ok)
+            view=result.view
+            picker=next(c for c in view.children if isinstance(c,B.RewardKindSelect))
+            self.assertEqual(any("Burst Blader" in opt.label for opt in picker.options),allowed)
+            picker._values=["avatar"]
+            it=self.interaction(user)
+            await picker.callback(it)
+            modal=it.response.send_modal.call_args.args[0]
+            modal.name._value="Phi (Upgraded)"
+            modal.level._value="5"
+            modal.stars._value="8"
+            it=self.interaction(user)
+            await modal.on_submit(it)
+            if allowed:
+                self.assertEqual(view.rewards[0]['value'],'avatar_s321')
+                await view.create_code_btn.callback(self.interaction(user))
+                self.assertEqual(len(R._load()['codes']),1)
+            else:
+                self.assertEqual(view.rewards,[])
+                self.assertIn("/admin",it.response.send_message.call_args.args[0])
+            text_res=await A.run("code_create",A.ActionCtx(invoker=user,invoker_id=user.id,text="avatar:Shu Kurenai (Turbo)@5#8 uses:1"),scope=scope)
+            self.assertEqual(text_res.ok,allowed)
+        self.assertEqual(len(R._load()['codes']),2)
+        # Minting already prepared reward objects cannot bypass owner/scope.
+        rewards,_=R.parse_rewards("avatar:Phi (Upgraded)@5#8",allow_new_blader_gifts=True)
+        for user,flag in ((self.staff,True),(self.admin,False)):
+            with self.assertRaisesRegex(ValueError,"only through /admin"):
+                R.create_code(rewards,1,0,"",user.id,allow_new_blader_gifts=flag)
+        old,err=R.parse_rewards("avatar:Shu Kurenai@5#8",max_rarity="Ultimate")
+        self.assertIsNone(err)
+        self.assertEqual(old[0]['value'],'avatar_s108')
+        # Player redemption and keep still grant the exact variant and requested progress.
+        key=next(key for key,entry in R._load()['codes'].items() if entry['rewards'][0]['value']=='avatar_s321')
+        await self.redeem(key)
+        profile=await DB.get_user(self.player.id)
+        from cogs.avatar import avatar_rewards as AR, avatar_progress as AP, avatar_collection as AC
+        pending=next(r for r in profile['avatar_rewards'].values() if r['avatar_id']=='avatar_s321')
+        await DB.mutate_user(self.player.id,lambda p: AR.decide(p,pending['id'],'keep'))
+        profile=await DB.get_user(self.player.id)
+        self.assertIn('avatar_s321',profile['avatar_inventory'])
+        self.assertEqual(AP.card_level(profile,'avatar_s321'),5)
+        self.assertEqual(AC.stars(profile,'avatar_s321'),8)
+        self.assertNotIn('avatar_s304',profile['avatar_inventory'])
+
     async def test_quantity_validation_and_modal_total_limit(self):
         for spec in ("blade:Dranzer*0", "blade:Dranzer*-1", "blade:Dranzer*2001",
                      "blade:Dranzer*" + "9" * 6000, "blade:Dranzer*1001,blade:Draciel F*1000"):

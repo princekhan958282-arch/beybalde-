@@ -1172,12 +1172,14 @@ async def _code_create(ctx: ActionCtx) -> Result:
             spec_parts.append(token)
 
     rewards, err = parse_rewards(",".join(spec_parts), max_rarity=getattr(ctx, "max_rarity", None),
-                                 allow_corruption=may_issue_corruption(ctx))
+                                 allow_corruption=may_issue_corruption(ctx),
+                                 allow_new_blader_gifts=may_issue_corruption(ctx))
     if err:
         return Result.fail(f"❌ {err}")
 
     key, entry = create_code(rewards, uses, days, note, ctx.invoker_id,
-                             allow_corruption=may_issue_corruption(ctx))
+                             allow_corruption=may_issue_corruption(ctx),
+                             allow_new_blader_gifts=may_issue_corruption(ctx))
 
     e = _embed("🎟️  Code created", 0x2ECC71,
                f"## `{_pretty(key)}`\n\n{describe(rewards)}")
@@ -1205,10 +1207,13 @@ async def _code_builder(ctx: ActionCtx) -> Result:
 @register("code_list", "List redeem codes", "newest first, with usage",
           "codes", staff_allowed=True)
 async def _code_list(ctx: ActionCtx) -> Result:
+    # Keep the staff option available, but do not even open the code store.
+    # The same private acknowledgement works whether any codes exist or not.
+    if not may_issue_corruption(ctx):
+        return Result(message="OK.")
     from cogs.codes.redeem import _load, describe
     data = _load()
-    codes = sorted(((key, code) for key, code in data["codes"].items()
-                    if may_issue_corruption(ctx) or not any("corruption" in r for r in code.get("rewards", []))),
+    codes = sorted(data["codes"].items(),
                    key=lambda kv: -float(kv[1].get("created_at", 0)))
     if not codes:
         return Result(message="No codes exist yet.")
@@ -1218,8 +1223,17 @@ async def _code_list(ctx: ActionCtx) -> Result:
         state = ("🚫 revoked" if c.get("revoked")
                  else "⏰ expired" if c.get("expires") and time.time() > c["expires"]
                  else "✅ live")
+        # The creator ID is recorded by both the typed and visual code makers.
+        # A mention renders the Discord name without making slow user lookups.
+        # Old codes may not have a valid creator; never invent an identity.
+        creator_id = str(c.get("created_by") or "").strip()
+        creator = (f"<@{creator_id}> · ID `{creator_id}`"
+                   if creator_id.isascii() and creator_id.isdigit()
+                   and 0 < len(creator_id) <= 20 and int(creator_id) > 0
+                   else "Unknown (legacy)")
         lines.append(f"`{c.get('display', key)}` {state} — "
-                     f"{describe(c['rewards'])[:50]} · {used}/{cap or '∞'}")
+                     f"{describe(c['rewards'])[:50]} · {used}/{cap or '∞'}"
+                     f"\n↳ Created by: {creator}")
     more = f"\n…and {len(codes) - 20} more." if len(codes) > 20 else ""
     return Result(embed=_embed(f"🎟️  Redeem codes ({len(codes)})", 0x9B59B6,
                                "\n".join(lines) + more))
@@ -1230,14 +1244,17 @@ async def _code_list(ctx: ActionCtx) -> Result:
           confirm="The code stops working for everyone immediately.",
           staff_allowed=True)
 async def _code_revoke(ctx: ActionCtx) -> Result:
+    # The staff path must not look up, reveal, or mutate any code, including
+    # one that the staff member created. Only the real /admin scope may revoke.
+    if not may_issue_corruption(ctx):
+        return Result(message="OK.")
     from cogs.codes.code_store import REDEEM_PATH, normalise, redeem_lock, save
     from cogs.codes.redeem import _load, _pretty
     key = normalise(ctx.text or "")
     with redeem_lock:
         data = _load()
         code = data["codes"].get(key)
-        found = code is not None and (may_issue_corruption(ctx) or not any(
-            "corruption" in r for r in code.get("rewards", [])))
+        found = code is not None
         if found:
             data["codes"][key]["revoked"] = True
             save(REDEEM_PATH, data)
