@@ -254,16 +254,16 @@ class TestCorruptionAwards(unittest.IsolatedAsyncioTestCase):
         await self.R.RedeemCog.redeem.callback(self.R.RedeemCog(None), ctx, key)
         self.assertEqual(len((await self.DB.get_user(self.player.id))["inventory"]), 2)
 
-    async def test_corrupted_code_not_visible_or_revocable_through_staff_and_bound_recipient_gate(self):
-        from unittest.mock import AsyncMock
+    async def test_all_codes_not_visible_or_revocable_through_staff_and_bound_recipient_gate(self):
+        from unittest.mock import AsyncMock, patch
         rewards, err = self.R.parse_rewards("blade:Janus Bahamut#CS", allow_corruption=True)
         self.assertIsNone(err)
         key, _ = self.R.create_code(rewards, 1, 0, "", self.admin.id, allow_corruption=True)
         for who in (self.admin, self.staff):
             listing = await A.run("code_list", A.ActionCtx(invoker=who, invoker_id=who.id), scope="staff")
-            self.assertEqual(listing.message, "No codes exist yet.")
+            self.assertEqual(listing, A.Result(message="OK."))
             revoked = await A.run("code_revoke", A.ActionCtx(invoker=who, invoker_id=who.id, text=key), scope="staff")
-            self.assertFalse(revoked.ok)
+            self.assertEqual(revoked, listing)
         admin_listing = await A.run("code_list", A.ActionCtx(invoker=self.admin, invoker_id=self.admin.id))
         self.assertIn("Janus Bahamut", admin_listing.embed.description)
         ctx = SimpleNamespace(author=self.player, channel=SimpleNamespace(id=5), send=AsyncMock())
@@ -277,13 +277,45 @@ class TestCorruptionAwards(unittest.IsolatedAsyncioTestCase):
                             text="blade:Dranzer uses:1"), scope="staff")
         self.assertTrue(normal.ok)
         normal_key = next(k for k in self.R._load()["codes"] if k != key)
-        staff_listing = await A.run("code_list", A.ActionCtx(invoker=self.staff, invoker_id=self.staff.id), scope="staff")
-        self.assertIn("Dranzer", staff_listing.embed.description)
-        self.assertNotIn("Janus Bahamut", staff_listing.embed.description)
-        revoked = await A.run("code_revoke", A.ActionCtx(invoker=self.staff, invoker_id=self.staff.id,
-                              text=normal_key), scope="staff")
+        # No store read or write, not even to check whether a guessed code
+        # exists. An owner using the staff panel gets the same no-op.
+        before = self.R._load()
+        from cogs.codes import code_store as CS
+        from cogs.admin import panel as P
+        for who in (self.staff, self.admin):
+            self.assertTrue({"code_create", "code_builder", "code_list", "code_revoke"} <=
+                            {a.key for a in P.StaffSpec().actions("codes", who)})
+            with patch.object(self.R, "_load", side_effect=AssertionError("staff read")), \
+                 patch.object(CS, "save", side_effect=AssertionError("staff write")):
+                listing = await A.run("code_list", A.ActionCtx(invoker=who, invoker_id=who.id), scope="staff")
+                self.assertEqual(listing, A.Result(message="OK."))
+                for code in (key, normal_key, "not-a-real-code"):
+                    revoked = await A.run("code_revoke", A.ActionCtx(invoker=who, invoker_id=who.id, text=code), scope="staff")
+                    self.assertEqual(revoked, listing)
+                # Exercise the actual staff panel execution/ephemeral response.
+                for action_key in ("code_list", "code_revoke"):
+                    panel = SimpleNamespace(bot=None, guild=None, invoker=who, target=None,
+                        target_id=None, amount=None, text=normal_key, channel=None, guild_choice=None)
+                    interaction = self.interaction(who)
+                    await P.StaffSpec().execute(A.REGISTRY[action_key], panel, interaction)
+                    interaction.response.send_message.assert_awaited_once_with(content="OK.", ephemeral=True)
+        self.assertEqual(self.R._load(), before)
+
+        # Staff cannot use /admin directly. Actual admin list/revoke still works.
+        denied = await A.run("code_list", A.ActionCtx(invoker=self.staff, invoker_id=self.staff.id))
+        self.assertFalse(denied.ok)
+        real_listing = await A.run("code_list", A.ActionCtx(invoker=self.admin, invoker_id=self.admin.id))
+        self.assertIn("Dranzer", real_listing.embed.description)
+        self.assertIn("Janus Bahamut", real_listing.embed.description)
+        await self.R.RedeemCog.redeem.callback(self.R.RedeemCog(None), ctx, normal_key)
+        self.assertIn("Dranzer", (await self.DB.get_user(self.player.id))["inventory"])
+        revoked = await A.run("code_revoke", A.ActionCtx(invoker=self.admin, invoker_id=self.admin.id,
+                              text=normal_key), scope="admin")
         self.assertTrue(revoked.ok)
         self.assertTrue(self.R._load()["codes"][normal_key]["revoked"])
+        absent = await A.run("code_revoke", A.ActionCtx(invoker=self.admin, invoker_id=self.admin.id,
+                              text="not-a-real-code"), scope="admin")
+        self.assertFalse(absent.ok)
 
     async def test_admin_code_picker_sets_only_last_reward(self):
         from cogs.codes import builder as B
